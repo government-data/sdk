@@ -56,7 +56,8 @@ module_spec() {
     docs) M_REPO="$SRC/docs" M_IMAGES=(web=docker:Dockerfile) ;;
     orchestrator)
       M_REPO="$SRC/orchestrator" M_DIR=modules/orchestrator M_FILES=(.)
-      M_IMAGES=(orchestrator=rust:orchestrator-server:orchestrator) ;;
+      # With its people's web (modules/orchestrator/Dockerfile's web stage).
+      M_IMAGES=(orchestrator=rust:orchestrator-server:orchestrator:modules/orchestrator/web=/usr/share/orchestrator/web) ;;
     engine-trino)
       M_REPO="$SRC/orchestrator" M_DIR=modules/engine-trino M_FILES=(.)
       M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK"
@@ -111,8 +112,9 @@ wait_for_builds() { # no build of another session at the same time (AGENTS.md)
   done
 }
 
-rust_image() { # TAG REPO PACKAGE BINS(+-separated): built capped, in a container
-  local tag=$1 repo=$2 pkg=$3 bins=$4 b
+rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped, in a container
+  # WEB_DIR=DEST: a pnpm web in the repository, built and copied to DEST.
+  local tag=$1 repo=$2 pkg=$3 bins=$4 web=${5:-} b
   local ctx="$DEV/build/$pkg"
   wait_for_builds
   docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
@@ -129,7 +131,16 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated): built capped, in a containe
     copy+=("COPY $b /usr/local/bin/$b")
     [ -n "$first" ] || first=$b
   done
-  printf 'FROM %s\n%s\nUSER nonroot\nENTRYPOINT ["/usr/local/bin/%s"]\n' "$DISTROLESS" \
+  local stage=""
+  if [ -n "$web" ]; then # built on this host (Docker Hub limits pulls of a node image)
+    mkdir -p "$ctx/web"
+    tar -C "$repo/${web%%=*}" --exclude=node_modules --exclude=dist -cf - . | tar -C "$ctx/web" -xf -
+    wait_for_builds
+    (cd "$ctx/web" && nice -n 19 ionice -c3 pnpm install --frozen-lockfile --silent &&
+      nice -n 19 ionice -c3 pnpm run build) >&2 || return 1
+    copy+=("COPY web/dist ${web#*=}")
+  fi
+  printf '%sFROM %s\n%s\nUSER nonroot\nENTRYPOINT ["/usr/local/bin/%s"]\n' "$stage" "$DISTROLESS" \
     "$(printf '%s\n' "${copy[@]}")" "$first" >"$ctx/Dockerfile"
   docker build -q -t "$tag" "$ctx" >/dev/null || return 1
 }
@@ -175,9 +186,11 @@ images() {
         echo "building $ref from $M_REPO" >&2
         nice -n 19 docker build -q -f "$M_REPO/${src#docker:}" -t "$ref" "$M_REPO" >/dev/null || return 1 ;;
       rust:*)
-        local rest="${src#rust:}"
+        local rest="${src#rust:}" bins web=""
+        bins="${rest#*:}"
+        [ "${bins#*:}" = "$bins" ] || { web="${bins#*:}"; bins="${bins%%:*}"; }
         ref="qd-dev/$m-$name:$stamp"
-        rust_image "$ref" "$M_REPO" "${rest%%:*}" "${rest#*:}" || return 1 ;;
+        rust_image "$ref" "$M_REPO" "${rest%%:*}" "$bins" "$web" || return 1 ;;
       lake-admin) ref="$(lake_admin_image)" || return 1 ;;
     esac
     echo "$name=$ref" >>"$file.new"
