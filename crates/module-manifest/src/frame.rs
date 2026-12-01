@@ -16,6 +16,7 @@
 //!         path: api/user/preferences             # under the module's route
 //!         body: { language: "{lang}" }
 //!       reload: true
+//!     bar: { selector: header, room: 10 }        # `crate::Bar`
 //! ```
 
 use std::collections::BTreeMap;
@@ -41,6 +42,9 @@ pub struct Frame {
     pub theme: Option<Follow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<Follow>,
+    /// The app's own top bar, which carries the shell's avatar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar: Option<crate::Bar>,
 }
 
 /// How one preference reaches the app.
@@ -95,6 +99,9 @@ pub(crate) fn validate(frame: &Frame) -> Result<(), ManifestError> {
     }
     if let Some(lang) = &frame.lang {
         validate_follow("menu.frame.lang", "lang", &["es", "en"], lang)?;
+    }
+    if let Some(bar) = &frame.bar {
+        crate::bar::validate(bar)?;
     }
     Ok(())
 }
