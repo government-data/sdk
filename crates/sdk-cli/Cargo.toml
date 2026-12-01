@@ -22,6 +22,10 @@ path = "src/main.rs"
 [dependencies]
 agent.workspace = true
 aws-client.workspace = true
+# An entity's configuration release, packed by `qsdk config pack` (decision 0024).
+config-model.workspace = true
+flate2.workspace = true
+tar.workspace = true
 base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
@@ -39,6 +43,3 @@ toml.workspace = true
 x509-cert.workspace = true
 
 [dev-dependencies]
-# Module packages built in the publish tests (decision 0009, Q11).
-flate2.workspace = true
-tar.workspace = true
