@@ -40,6 +40,7 @@ use agent::modules::rotate::rotate;
 use agent::modules::{adapters, add, remove, ModuleHost, Provision};
 use agent::package_files::PackageFiles;
 use agent::paths::Paths;
+use agent::role_secrets;
 use module_manifest::Manifest;
 use updater::engine::{Installed, Offer, OfferedPackage};
 use updater::state::{Module, Modules};
@@ -130,6 +131,7 @@ impl ModuleHost for Offline {
         };
         let installed = self.compose.installed()?;
         let mut modules = Vec::new();
+        let mut manifests = Vec::new();
         for (name, m) in &installed.modules {
             let manifest = self.manifest(name)?;
             let mut told = InstalledModule::new(name, &m.version, manifest.as_ref(), &features);
@@ -143,9 +145,16 @@ impl ModuleHost for Offline {
                 }
             }
             modules.push(told);
+            manifests.extend(manifest);
         }
         match &self.api {
-            Some(api) => api.put_modules(&modules),
+            Some(api) => {
+                api.put_modules(&modules)?;
+                if features.has(Features::ROLE_SECRETS) {
+                    self.hand_role_secrets(api, &modules, &manifests)?;
+                }
+                Ok(())
+            }
             None => {
                 let body = serde_json::json!({ "modules": modules });
                 println!("{body}");
@@ -160,6 +169,31 @@ impl ModuleHost for Offline {
     }
     /// No AWS: nothing is reported.
     fn report(&self, _kind: &str, _platform: &str, _module: &str, _version: &str, _detail: &str) {}
+}
+
+impl Offline {
+    /// Each module's roles' declared secrets to the core after the list,
+    /// as the agent's `tell_modules` does (decision 0013, ruling 44): the
+    /// core makes the query engine's lake user from them.
+    fn hand_role_secrets(
+        &self,
+        api: &UpdaterApi,
+        modules: &[InstalledModule],
+        manifests: &[Manifest],
+    ) -> Result<(), String> {
+        let read = |owner: &str, name: &str| self.provisioner.secret(owner, name);
+        for manifest in manifests {
+            let Some(told) = modules.iter().find(|m| m.name == manifest.name) else {
+                continue;
+            };
+            if let Some(body) =
+                role_secrets::of(&manifest.name, manifest, &told.roles, manifests, &read)
+            {
+                api.put_role_secrets(&manifest.name, &body)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn main() -> ExitCode {
