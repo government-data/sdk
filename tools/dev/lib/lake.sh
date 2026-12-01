@@ -39,7 +39,7 @@ lake_up() { # PACKAGE_DIR IMAGES_FILE: lake-rustfs's role on the lake machine
   chmod -R a+rX "$DEV/lake"
   {
     sed -n 's/^rustfs=/IMAGE_RUSTFS=/p; s/^gate=/IMAGE_GATE=/p' "$images"
-    echo "IMAGE_ADMIN=lake-rustfs-admin:$(git -C "$SRC/lake-rustfs" rev-parse HEAD)"
+    echo "IMAGE_ADMIN=lake-rustfs-admin:$(git -C "$SRC/rustfs" rev-parse HEAD)"
     echo "RUSTFS_ACCESS_KEY=$(openssl rand -hex 10)"
     echo "RUSTFS_SECRET_KEY=$(openssl rand -hex 20)"
     echo "QD_MACHINE_NAME=$LAKE"

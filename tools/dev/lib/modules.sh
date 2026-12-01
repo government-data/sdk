@@ -136,8 +136,14 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped
     mkdir -p "$ctx/web"
     tar -C "$repo/${web%%=*}" --exclude=node_modules --exclude=dist -cf - . | tar -C "$ctx/web" -xf -
     wait_for_builds
-    (cd "$ctx/web" && nice -n 19 ionice -c3 pnpm install --frozen-lockfile --silent &&
-      nice -n 19 ionice -c3 pnpm run build) >&2 || return 1
+    # pnpm by its real path: NixOS's /usr/bin (envfs) resolves a name for the caller only,
+    # and pnpm's script, read again by node, is not found there.
+    local pnpm
+    pnpm="${QD_DEV_PNPM:-$(type -ap pnpm | grep -v -E '^/(usr/)?bin/' | head -1)}"
+    pnpm="$(readlink -f "${pnpm:-$(command -v pnpm)}")"
+    (cd "$ctx/web" && nice -n 19 ionice -c3 "$pnpm" install --frozen-lockfile --silent &&
+      nice -n 19 ionice -c3 "$pnpm" run build) >&2 || return 1
+    chmod -R a+rX "$ctx/web/dist" # read by the image's nonroot user (this shell's umask is tighter)
     copy+=("COPY web/dist ${web#*=}")
   fi
   printf '%sFROM %s\n%s\nUSER nonroot\nENTRYPOINT ["/usr/local/bin/%s"]\n' "$stage" "$DISTROLESS" \
