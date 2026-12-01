@@ -151,3 +151,39 @@ fn routes_sync_keeps_a_gate_route_s_file() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_gate_route_with_s3_also_takes_the_signed_requests_on_any_path() {
+    let m = Manifest::parse(&format!(
+        "name: lake-rustfs\nversion: 0.6.0\n{}",
+        LAKE.replace("via: gate }", "via: gate, s3: true }")
+    ))
+    .unwrap();
+    let route = m.route.as_ref().unwrap();
+    let text = render(
+        "lake-rustfs",
+        route,
+        &gates("lake-1", "10.0.1.11").roles["lake"],
+        &site().unwrap(),
+    )
+    .unwrap();
+    for line in [
+        "    module-lake-rustfs-s3:",
+        "      rule: \"Host(`qd.example.test`) && (HeaderRegexp(`Authorization`, `^AWS4-HMAC-SHA256 `) || QueryRegexp(`X-Amz-Algorithm`, `^AWS4-HMAC-SHA256$`))\"",
+        "      priority: 100",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}\n---\n{text}");
+    }
+    let s3 = text.split("module-lake-rustfs-s3:").nth(1).unwrap();
+    let s3 = s3.split("  services:").next().unwrap();
+    assert!(s3.contains("service: module-lake-rustfs\n"), "{s3}");
+    assert!(!s3.contains("middlewares"), "no browser chain on S3: {s3}");
+    let plain = render(
+        "lake-rustfs",
+        &lake().route.unwrap(),
+        &gates("lake-1", "10.0.1.11").roles["lake"],
+        &site().unwrap(),
+    )
+    .unwrap();
+    assert!(!plain.contains("-s3:"), "{plain}");
+}

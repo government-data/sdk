@@ -258,3 +258,28 @@ fn internal_hosts_are_tcp_routers_passed_through_on_websecure() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_route_with_s3_also_takes_the_signed_requests_on_any_path() {
+    let m = manifest(
+        "lake",
+        "route: { path: /lake, service: s3, port: 9000, s3: true }\n",
+    )
+    .unwrap();
+    let text = render("lake", m.route.as_ref().unwrap(), m.auth, false, &site());
+    assert!(text.contains(
+        "    module-lake-s3:\n      rule: \"Host(`qd.example.test`) && (HeaderRegexp(`Authorization`, \
+         `^AWS4-HMAC-SHA256 `) || QueryRegexp(`X-Amz-Algorithm`, `^AWS4-HMAC-SHA256$`))\"\n      \
+         entryPoints: [websecure]\n      tls:\n        certResolver: \"letsencrypt\"\n      \
+         priority: 100\n      service: module-lake\n  services:"
+    ), "{text}");
+    let docs = manifest("docs", DOCS).unwrap();
+    let plain = render(
+        "docs",
+        docs.route.as_ref().unwrap(),
+        docs.auth,
+        false,
+        &site(),
+    );
+    assert!(!plain.contains("-s3:"), "{plain}");
+}

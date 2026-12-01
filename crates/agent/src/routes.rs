@@ -62,6 +62,7 @@ pub fn render(
         (String::new(), String::new())
     };
     let (domain, resolver) = (&site.domain, site.resolver);
+    let s3 = s3_router(&name, route, site);
     format!(
         r#"# Written by quality-data-agent from the module {module:?}'s manifest
 # (module.yaml); rewritten after every start, removed with the module.
@@ -75,12 +76,34 @@ http:
       priority: 50
       service: {name}
       middlewares: {middlewares}
-{internal_router}  services:
+{s3}{internal_router}  services:
     {name}:
       loadBalancer:
         servers:
           - url: "{server}"
 {internal_middlewares}"#
+    )
+}
+
+/// The router of a route with `s3`: a request signed with SigV4 (header or
+/// presigned URL), whatever its path, to the route's service, above the
+/// module routes and the web's catch-all. No middleware: the rate limit,
+/// headers and compression of `module-chain` are a browser page's, and S3
+/// answers its signed requests itself. Empty without `s3`.
+pub(crate) fn s3_router(name: &str, route: &Route, site: &Site) -> String {
+    if !route.s3 {
+        return String::new();
+    }
+    let (domain, resolver) = (&site.domain, site.resolver);
+    format!(
+        r#"    {name}-s3:
+      rule: "Host(`{domain}`) && (HeaderRegexp(`Authorization`, `^AWS4-HMAC-SHA256 `) || QueryRegexp(`X-Amz-Algorithm`, `^AWS4-HMAC-SHA256$`))"
+      entryPoints: [websecure]
+      tls:
+        certResolver: "{resolver}"
+      priority: 100
+      service: {name}
+"#
     )
 }
 
