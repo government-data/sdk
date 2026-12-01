@@ -11,7 +11,9 @@
 # lake's name (Docker's DNS reads no /etc/hosts); and lake_role_backups
 # answers the core's role backups (decision 0020) as qd-node would: each
 # volume asked is dumped (tar) under $DEV/lake-dumps, read back, and
-# reported with its size and SHA-256.
+# reported with its size and SHA-256. The machine's address in the core is
+# LAKE_FWD's (lake_address), so its console route (via its gate, 443)
+# reaches the gate.
 #
 
 LAKE=qd-dev-lake
@@ -69,6 +71,51 @@ tcp:
   services: { s3: { loadBalancer: { servers: [{ address: "$ip:9000" }] } } }
 EOF
   chmod 0644 "$DEV/fwd/fwd.yml"
+}
+
+lake_address() { # the machine's address in the core: LAKE_FWD's, which takes 443 to the gate as the lake
+  # machine's own 443 does (the core keeps the join's source, this host's gateway)
+  local ip
+  ip="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$CN-net\").IPAddress}}" "$LAKE_FWD" 2>/dev/null)"
+  [ -n "$ip" ] && core_sql "update machines set address = '$ip' where name = '$LAKE'" >/dev/null
+}
+
+lake_oidc() { # the console's sign-in with Quality Data, as the lake machine gets it on an installation:
+  # the role's secret oidc-people-secret is the master's (the core's client lake-rustfs holds the
+  # same), the issuer the core's own, and RustFS trusts the web's CA (an installation's web
+  # certificate is ACME's or the person's; here the installation's CA signed it). RustFS reaches
+  # the issuer's host, localhost, through its forwarder (loopbacks). Never printed.
+  local src="$R/opt/quality-data/lake-rustfs/secrets/oidc-people-secret" dst="$DEV/lake/secrets/oidc-people-secret"
+  local issuer host changed=""
+  sudo -n test -s "$src" && [ -f "$DEV/lake/.env" ] || return 0
+  issuer="$(core_web /api/.well-known/openid-configuration | jq -r '.issuer // empty')"
+  [ -n "$issuer" ] || { say "the core's OIDC issuer did not answer: the lake console's sign-in stays as it was"; return 0; }
+  host="${issuer#https://}" host="${host%%/*}" host="${host%:*}"
+  if ! sudo -n cmp -s "$src" "$dst"; then
+    sudo -n cat "$src" >"$dst.new" && chmod 0644 "$dst.new" && mv -f "$dst.new" "$dst" && changed=1
+  fi
+  if ! grep -qxF "QD_OIDC_ISSUER=$issuer" "$DEV/lake/.env"; then
+    sed -i '/^QD_OIDC_ISSUER=/d; /^QD_OIDC_HOST=/d' "$DEV/lake/.env"
+    printf 'QD_OIDC_ISSUER=%s\nQD_OIDC_HOST=%s\n' "$issuer" "$host" >>"$DEV/lake/.env"
+    changed=1
+  fi
+  if [ ! -s "$DEV/lake/compose.override.yml" ]; then
+    cat /etc/ssl/certs/ca-certificates.crt "$DEV/traefik/machines-ca.crt" >"$DEV/lake/dev-ca.pem"
+    chmod 0644 "$DEV/lake/dev-ca.pem"
+    cat >"$DEV/lake/compose.override.yml" <<'EOF'
+# The dev platform's: RustFS trusts the web's certificate (signed by the installation's CA).
+services:
+  rustfs:
+    environment:
+      SSL_CERT_FILE: /etc/qd/dev-ca.pem
+    volumes:
+      - ./dev-ca.pem:/etc/qd/dev-ca.pem:ro
+EOF
+    changed=1
+  fi
+  [ -z "$changed" ] && return 0
+  lake_compose up --detach --wait --wait-timeout 180 rustfs >>"$DEV/logs/lake-up" 2>&1 ||
+    say "the lake's RustFS did not start again: $(tail -2 "$DEV/logs/lake-up")"
 }
 
 lake_call() { # METHOD PATH [curl args]: as the lake machine, on the internal entry point

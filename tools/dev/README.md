@@ -149,18 +149,21 @@ What a development machine does differently, with the reason:
   left out, its name an alias on engine-trino's network; the role's secrets
   `from: trino-cluster` are read from engine-trino's on the master (the
   agent's service round would send them; `module_offline` does not run it).
-- The worker's `spill` volume is made for uid 1000 first, and
-  orchestrator's internal routes also get the caller's subject header, so
-  an update's drain is answered (both below).
+- The worker's `spill` volume is made for uid 1000 first (below).
+- An update recreates the core's PostgreSQL on its own project's network:
+  each round of forwarders (`loopbacks`, after `up`, `reload`, `refresh`)
+  puts it back on `qd-dev-db` under its name, where the modules reach it.
+- Routes `via: gate` (lake-rustfs's console) are written by the agent's
+  service round, which does not run here: `module_offline gate-routes`
+  writes them with each round of forwarders, after the lake machine's
+  address in the core is set to `qd-dev-lake-dns` (the join records this
+  host's gateway; the forwarder takes 443 to the gate, as the lake
+  machine's own 443 does) and the master's machine certificate is copied
+  to Traefik's folder as `app-machine.pem` (the core's package does it on
+  an installation).
 
 ## Found while building it (not fixed here)
 
-- **orchestrator and the agent's internal router**: orchestrator reads the
-  caller in `X-Forwarded-Tls-Client-Cert-Info`; the agent's internal
-  router passes only `X-Forwarded-Tls-Client-Cert` (the PEM). The core's
-  drain of orchestrator is refused 401, so an update waits its 30 minutes
-  of drain and is postponed. The platform adds a router passing both
-  (`internal/dev.yml`).
 - **engine-trino's runner cannot register**: it calls orchestrator's
   `/internal/engines/…` with its certificate alone; orchestrator wants a
   module token too (`InternalCaller`): 401 "not a machine of this
@@ -178,9 +181,43 @@ What a development machine does differently, with the reason:
   its token).
 - Alloy's pushes from the host network, and the `every_machine` services on
   the other machines (no node agent).
-- The pilot's own release path (signed index in S3, ECR, `install.sh`): the
-  agent and `qsdk` reach AWS only at its fixed endpoints (no endpoint
-  override) and through IAM Roles Anywhere, which Floci does not emulate.
+- `up --floci`'s install on this machine beside the platform (below).
+
+## The release path against Floci: `up --floci`
+
+The agent and `qsdk` have a development mode (`QD_DEV_AWS_ENDPOINT`): every
+AWS call goes to that endpoint with the environment's credentials, no Roles
+Anywhere (`tools/verify/floci.sh` says what Floci 2.3.0 does of each call).
+`up --floci` uses it:
+
+1. Floci (`qd-dev-floci`, `127.0.0.1:${QD_DEV_FLOCI_PORT:-4566}`, on its own
+   network: on Docker's default bridge its ECR proxy answers 503), the
+   bucket `qd-dev-releases` and the index's key `alias/qd-dev-index`
+   (ECC P-256); its public key in `$DEV/floci/index-key.pem`.
+2. A copy of the platform version (`QD_DEV_FLOCI_RELEASE`, default the
+   pilot's `~/qd-first-install/release/1.4.0.toml`, never edited) with its
+   packages where they are and its images in Floci's ECR
+   (`000000000000.dkr.ecr.us-east-1.localhost:4566`): an image pulled here
+   by its digest is copied from its registry as it is (skopeo), the same
+   digest; one built only in a release run (the core's API and web, docs,
+   the lake adapter, orchestrator, engine-trino, Superset: their digests
+   are in the real ECR alone) is replaced by a local equivalent
+   (`FLOCI_STAND_INS` in `lib/floci.sh`, `QD_DEV_FLOCI_IMAGES`, or the
+   platform's newest `qd-dev/<module>-<name>` build), pushed, and the
+   copy's digest rewritten. The helper image is copied at the agent's
+   pinned digest. Then the real `qsdk publish`, signed by Floci's KMS.
+3. Unless `--no-install`: the master installed by the real `install.sh`
+   (`--code` from `qsdk new-installation --outputs` of Floci's values,
+   under `$DEV/floci/root`) with the agent of this checkout, its enrolment
+   signed by a dev CA in `$DEV/floci/ca` (never traded: no Roles
+   Anywhere). install.sh names its Compose project `quality-data`, as the
+   platform's core does, so it refuses while the platform exists.
+
+```sh
+cargo build -j 2 -p sdk-cli --bin qsdk && cargo build -j 2 -p agent --bin quality-data-agent
+tools/dev/platform.sh up --floci --no-install   # beside the platform: Floci and the published version
+tools/dev/platform.sh down --purge && tools/dev/platform.sh up --floci   # the install too
+```
 
 ## Run
 

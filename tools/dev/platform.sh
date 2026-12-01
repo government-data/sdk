@@ -6,6 +6,7 @@
 # packages and images). No AWS, no ECR, no account. See tools/dev/README.md.
 #
 #   tools/dev/platform.sh up [--without-trino] [--core-image REF | --core-checkout DIR]
+#   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
 #   tools/dev/platform.sh reload MODULE [--no-build]
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
 #   tools/dev/platform.sh down [--purge]
@@ -37,6 +38,8 @@ WORK="$DEV"
 . "$HERE/lib/lake.sh"
 # shellcheck source=tools/dev/lib/node.sh
 . "$HERE/lib/node.sh"
+# shellcheck source=tools/dev/lib/floci.sh
+. "$HERE/lib/floci.sh"
 WORKER=qd-dev-trino-1
 R="$DEV/root"
 CORE="$R/opt/quality-data/quality-data"
@@ -48,6 +51,7 @@ METRICS=qd-dev-metrics
 PGVOL=qd-dev-core-pgdata
 BIN="$DEV/bin"
 STATE="$DEV/platform.env"
+EXAMPLES_DIR="${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}"
 ADMIN_EMAIL=qd-dev-setup@example.test
 ADMIN_PASSWORD="Qd-Dev-$(openssl rand -hex 12)-Pw1"
 
@@ -195,24 +199,6 @@ tcp:
       service: qd-dev-internal
   services:
     qd-dev-internal: { loadBalancer: { servers: [{ address: "127.0.0.1:$IPORT" }] } }
-# orchestrator reads the caller's subject in X-Forwarded-Tls-Client-Cert-Info;
-# the agent's internal router passes only the PEM (X-Forwarded-Tls-Client-Cert),
-# so the core's drain is refused 401. Until one of them changes, this router
-# (above the agent's) passes both, so an update's drain is answered.
-http:
-  routers:
-    qd-dev-orchestrator-internal:
-      rule: "Host(\`$INTERNAL_DOMAIN\`) && PathPrefix(\`/modules/orchestrator/\`)"
-      priority: 1000
-      entryPoints: [internal]
-      tls: { options: machines }
-      service: module-orchestrator@file
-      middlewares: [module-orchestrator-internal-strip@file, qd-dev-cert-info]
-  middlewares:
-    qd-dev-cert-info:
-      passTLSClientCert:
-        pem: true
-        info: { serialNumber: true, subject: { organization: true, organizationalUnit: true, commonName: true } }
 EOF
 }
 
@@ -242,6 +228,10 @@ web_cert() {
 # (Alloy: the host's 127.0.0.1:443 is the core's Traefik already). Made
 # again after anything recreates or restarts a module's containers.
 loopbacks() {
+  # What an update or a restart undoes, made again first (every caller is after one).
+  db_net
+  gate_routes
+  lake_oidc
   [ "$DOMAIN" = localhost ] || return 0
   mkdir -p "$DEV/loop" && chmod 0755 "$DEV/loop"
   cat >"$DEV/loop/loop.yml" <<EOF
@@ -255,9 +245,10 @@ EOF
     [ "$(docker inspect -f '{{index .Config.Labels "qd-dev.joins"}}' "$c")" = \
       "$(docker inspect -f '{{.Id}}' "${c#qd-dev-loop-}" 2>/dev/null)" ] || docker rm -f "$c" >/dev/null 2>&1
   done
-  for m in $(installed_modules) "${1:-}"; do
+  for m in $(installed_modules) "${1:-}" "$LAKEP"; do
     [ -n "$m" ] || continue
     for c in $(docker ps --filter "label=com.docker.compose.project=$m" --format '{{.Names}}'); do
+      case "$m:$c" in "$LAKEP:$LAKEP-rustfs-"*) ;; "$LAKEP:"*) continue ;; esac # the lake: RustFS's sign-in only
       case "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" in host | container:*) continue ;; esac
       case "$c" in engine-trino-coordinator-*) continue ;; esac
       docker container inspect "qd-dev-loop-$c" >/dev/null 2>&1 && continue
@@ -367,6 +358,29 @@ EOF
   done
 }
 
+gate_routes() { # the routes via a role machine's gate (lake-rustfs's console), as the service round writes them
+  # A build of the examples that has gate-routes (the shared target may hold an older one).
+  grep -qa 'gate-routes needs --api' "$EXAMPLES_DIR/module_offline" 2>/dev/null &&
+    ! cmp -s "$EXAMPLES_DIR/module_offline" "$BIN/module_offline" &&
+    cp "$EXAMPLES_DIR/module_offline" "$EXAMPLES_DIR/update_offline" "$BIN/" 2>/dev/null
+  grep -qa 'gate-routes needs --api' "$BIN/module_offline" ||
+    { say "module_offline has no gate-routes: cargo build -j 2 -p agent --example module_offline"; return 0; }
+  lake_address
+  # The master's machine certificate, which the core's Traefik presents to a gate (on an
+  # installation the core's package copies it there at each start).
+  [ -s "$DEV/app/machine.pem" ] && install -m 0600 "$DEV/app/machine.pem" "$CORE/internal/.app-machine.pem.new" &&
+    mv -f "$CORE/internal/.app-machine.pem.new" "$CORE/internal/app-machine.pem"
+  # Its own log: reload's last line is the agent log's.
+  sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" gate-routes \
+    >"$DEV/logs/gate-routes" 2>&1 || say "the routes through a gate were not written: $(tail -1 "$DEV/logs/gate-routes")"
+}
+
+db_net() { # the core's PostgreSQL on the modules' database network, by its name:
+  # an update recreates it on its own project's network only (Compose).
+  docker inspect -f '{{json .NetworkSettings.Networks}}' "$CN-postgres" 2>/dev/null | grep -q "\"$DBNET\"" ||
+    docker network connect --alias "$CN-postgres" "$DBNET" "$CN-postgres" || say "PostgreSQL is not on $DBNET"
+}
+
 start_all() { # a platform made before: start what down stopped
   check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
   docker start "$CN-postgres" >/dev/null
@@ -385,10 +399,12 @@ start_all() { # a platform made before: start what down stopped
 }
 
 cmd_up() {
-  WITH_TRINO=1 CORE_IMAGE="" CORE_CHECKOUT=""
+  WITH_TRINO=1 CORE_IMAGE="" CORE_CHECKOUT="" FLOCI_MODE="" FLOCI_INSTALL=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --without-trino) WITH_TRINO=0 ;;
+      --floci) FLOCI_MODE=1 ;;
+      --no-install) FLOCI_INSTALL="" ;;
       --core-image) CORE_IMAGE="${2:?}"; shift ;;
       --core-checkout) CORE_CHECKOUT="$(cd "${2:?}" && pwd)"; shift ;;
       *) die "up: unknown option $1" ;;
@@ -396,6 +412,7 @@ cmd_up() {
     shift
   done
   sudo -n true || die "sudo without a password is needed: the agent runs as root"
+  if [ -n "$FLOCI_MODE" ]; then cmd_up_floci; return; fi
   wait_alone
   if [ -f "$STATE" ] && docker container inspect "$CN-api" >/dev/null 2>&1; then
     say "starting the platform made before (down --purge to make it again)"
@@ -514,6 +531,7 @@ cmd_down() {
     docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
     docker compose -p "$WORKER" stop >/dev/null 2>&1
     docker stop "$LAKE_FWD" "$CN-traefik" "$CN-web" "$CN-api" "$CN-dolt" "$CN-postgres" >/dev/null 2>&1
+    docker stop "$FLOCI" >/dev/null 2>&1
     say "stopped; volumes and state kept in $DEV (up starts it again, down --purge removes it)"
     return
   fi
@@ -522,6 +540,7 @@ cmd_down() {
   for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP" "$WORKER"; do remove_project "$m"; done
   [ -f "$CORE/current/compose.yml" ] && core_down
   docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" "$CN-dolt" >/dev/null 2>&1
+  floci_down purge
   docker network rm "$DBNET" "$CATNET" "$EDGE" "$CN-net" >/dev/null 2>&1
   # The build caches (qd-dev-cargo, qd-dev-target-*) stay: docker volume rm them to free the disk.
   docker volume ls -q | grep -E '^qd-dev-' | grep -v -E '^qd-dev-(cargo|target-)' |
