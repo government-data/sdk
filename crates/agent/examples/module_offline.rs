@@ -18,6 +18,10 @@
 //! internal entry point under DIR, as `[api] url` and `connect` would: the
 //! modules are put, and the clients, the purge and the audit go to it.
 //!
+//! `config init|apply|status|round` (for `tools/dev/platform.sh config`):
+//! an entity's configuration release applied as `qd config` applies it;
+//! `round` takes it on as the service's round would.
+//!
 //! `reload` (for `tools/dev/platform.sh reload`) puts an installed
 //! module's new package and images in place of its own, alone: it marks
 //! the module as an `add` that stopped and runs `add`, which resumes it
@@ -260,6 +264,16 @@ fn main() -> ExitCode {
             marked.and_then(|()| add(&host, name).map(|a| a.warnings))
         }
         [action] if action == "gate-routes" => gate_routes(&host),
+        // An entity's configuration release (decision 0024), as `qd config`
+        // does, confirmed without asking; `round` as the service's round.
+        [action, more @ ..] if action == "config" => {
+            let mut yes = |_: &str| true;
+            agent::configuration::cli::command_with(&host.paths, host.api.as_ref(), more, &mut yes)
+                .map(|lines| {
+                    lines.iter().for_each(|l| println!("{l}"));
+                    Vec::new()
+                })
+        }
         [action, name] if action == "remove" => remove(&host, name),
         [action, name] if action == "rotate" => rotate(&host, name),
         [action, name, flag, typed] if action == "purge" && flag == "--confirm" => {
@@ -323,6 +337,7 @@ fn usage() -> ExitCode {
          PACKAGE.tar.gz IMAGE=REF...\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] remove|rotate NAME\n       \
          module_offline --root DIR --api URL [--connect IP:PORT] gate-routes\n       \
+         module_offline --root DIR --api URL [--connect IP:PORT] config init|apply|status|round ...\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME"
     );
     ExitCode::from(2)
