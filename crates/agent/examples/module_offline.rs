@@ -137,6 +137,10 @@ impl ModuleHost for Offline {
             if let Some(manifest) = &manifest {
                 told.roles = Compose::roles(&self.compose, name, manifest);
                 told.events = Compose::events(&self.compose, name, manifest);
+                // Its menu icon, as the agent tells it (decision 0022).
+                if let Some(menu) = told.menu.as_mut() {
+                    menu.icon = Compose::menu_icon(&self.compose, name, manifest);
+                }
             }
             modules.push(told);
         }

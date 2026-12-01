@@ -54,8 +54,15 @@ and Traefik 3.6 with the core's `middlewares.yml` and `internal.yml` at the
 release's commit. It has no node agent and no worker. `--core-image REF`
 takes a release (`v1.4.0`), a core commit whose CI images are still kept (a
 week), or a tag `T` of local images `qd-api:T` and `qd-web:T`.
-`--core-checkout DIR` builds both images from a checkout: heavy (the API is
-a Rust release build); it waits for no other compiler first.
+`--core-checkout DIR` builds both images from a checkout, not with the
+core's Dockerfiles (they build Rust on every CPU and pull node and nginx
+from Docker Hub, which limits pulls; `lib/core.sh`): `server` and
+`node-agent` in `rust:1.90-bookworm` capped at 2 CPUs (cache volumes
+`qd-dev-cargo`, `qd-dev-target-core`) on the distroless base, and the web's
+pnpm workspace built on this host with the pnpm the core pins (corepack's
+cache, `QD_DEV_CORE_PNPM`) on the newest local `qd-web` image's nginx
+(`QD_DEV_WEB_BASE`; a `--core-image` run leaves one). The core's files
+are the checkout's. It waits for no other compiler first.
 
 A package is made as the module's release makes it (the same files, mode
 `u=rwX,go=rX`, owner 0, GNU tar: no pax global header, named

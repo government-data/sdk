@@ -68,8 +68,13 @@ if [ "${QD_DEV_PLATFORM:-}" != 1 ] && docker ps -a --format '{{.Names}}' | grep 
   exit 2
 fi
 
-# The core's files at CORE_FILES_REF, read through gh (no checkout needed).
+# The core's files at CORE_FILES_REF, read through gh (no checkout needed),
+# or from the checkout CORE_FILES_DIR.
 core_file() { # PATH DEST
+  if [ -n "${CORE_FILES_DIR:-}" ]; then
+    cp "$CORE_FILES_DIR/$1" "$2"
+    return
+  fi
   gh api "repos/government-data/core/contents/$1?ref=${CORE_FILES_REF:-main}" --jq .content | base64 -d >"$2"
 }
 

@@ -38,6 +38,8 @@ WORK="$DEV"
 . "$HERE/lib/lake.sh"
 # shellcheck source=tools/dev/lib/node.sh
 . "$HERE/lib/node.sh"
+# shellcheck source=tools/dev/lib/core.sh
+. "$HERE/lib/core.sh"
 # shellcheck source=tools/dev/lib/floci.sh
 . "$HERE/lib/floci.sh"
 WORKER=qd-dev-trino-1
@@ -115,17 +117,9 @@ ci_images() { # SHA: core's CI artifacts image-api and image-web of that commit,
   return 1
 }
 
-core_images() { # [--core-image REF | --core-checkout DIR]: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_REF
-  if [ -n "${CORE_CHECKOUT:-}" ]; then
-    wait_for_builds
-    say "building the core's API and web from $CORE_CHECKOUT (heavy: minutes, and the API is a Rust build)"
-    local v
-    v="$(tr -d '[:space:]' <"$CORE_CHECKOUT/version.txt")"
-    for i in api web; do
-      nice -n 19 docker build -q -f "$CORE_CHECKOUT/infra/docker/$i.Dockerfile" -t "qd-dev/core-$i:local" \
-        --build-arg "APP_VERSION=$v" "$CORE_CHECKOUT" >/dev/null || die "the core's $i image did not build"
-    done
-    QD_API_IMAGE=qd-dev/core-api:local CORE_WEB_IMAGE=qd-dev/core-web:local CORE_FILES_REF=main
+core_images() { # [--core-image REF | --core-checkout DIR]: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_REF|DIR
+  if [ -n "${CORE_CHECKOUT:-}" ]; then # lib/core.sh: capped, no Docker Hub pull
+    core_checkout_images "$CORE_CHECKOUT"
     return
   fi
   local ref="${CORE_IMAGE:-latest}" sha
@@ -317,7 +311,7 @@ fresh_up() {
     images "$m" --build >/dev/null || die "the images of $m"
   done
   printf 'QD_API_IMAGE=%s\nCORE_WEB_IMAGE=%s\nCORE_FILES_REF=%s\nWITH_TRINO=%s\n' \
-    "$QD_API_IMAGE" "$CORE_WEB_IMAGE" "$CORE_FILES_REF" "$WITH_TRINO" >"$STATE"
+    "$QD_API_IMAGE" "$CORE_WEB_IMAGE" "${CORE_FILES_REF:-${CORE_FILES_DIR:-}}" "$WITH_TRINO" >"$STATE"
   core_settings
   core_preflight || die "the core's names or ports are taken"
   say "starting the core"
