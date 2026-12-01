@@ -1,0 +1,104 @@
+//! Which files a configuration release may carry (decision 0024, point 2):
+//! only `.yaml` files under these folders, each at most [`MAX_FILE`] bytes,
+//! the package at most [`MAX_PACKAGE`].
+//!
+//! ```text
+//! configuration.yaml
+//! catalog/datasets/<dataset>.yaml
+//! catalog/rules/<dataset>/<file>.yaml
+//! dashboards/metadata.yaml
+//! dashboards/{dashboards,charts,datasets}/<file>.yaml
+//! ```
+//!
+//! No `dashboards/databases/`: the entity's dashboards name the module's
+//! connection by its UUID, never a database of their own.
+
+use crate::Refusal;
+
+/// A file's limit: 1 MiB.
+pub const MAX_FILE: u64 = 1024 * 1024;
+/// A package's limit, archive and files unpacked alike: 16 MiB.
+pub const MAX_PACKAGE: u64 = 16 * 1024 * 1024;
+
+/// What a path is, once allowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// `configuration.yaml`.
+    Manifest,
+    /// A dataset's mapping, `catalog/datasets/<dataset>.yaml`.
+    Mapping { dataset: String },
+    /// A dataset's rules file, `catalog/rules/<dataset>/<file>.yaml`.
+    Rules { dataset: String, file: String },
+    /// A file of the dashboards' export, under `dashboards/`.
+    Dashboards,
+}
+
+/// What `path` is, or why it is not allowed.
+pub fn classify(path: &str) -> Result<Kind, Refusal> {
+    let refuse = |why: &str| Refusal::NotAllowed {
+        path: path.to_string(),
+        why: why.to_string(),
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.iter().any(|p| !valid_part(p)) {
+        return Err(refuse(
+            "each part a name of letters, digits, '_', '-' or '.'",
+        ));
+    }
+    let last = parts[parts.len() - 1];
+    let Some(stem) = last.strip_suffix(".yaml") else {
+        return Err(refuse("only .yaml files"));
+    };
+    match parts.as_slice() {
+        ["configuration.yaml"] => Ok(Kind::Manifest),
+        ["catalog", "datasets", _] => Ok(Kind::Mapping {
+            dataset: stem.to_string(),
+        }),
+        ["catalog", "rules", dataset, file] => Ok(Kind::Rules {
+            dataset: (*dataset).to_string(),
+            file: (*file).to_string(),
+        }),
+        ["dashboards", "metadata.yaml"] => Ok(Kind::Dashboards),
+        ["dashboards", "databases", _] => Err(refuse(
+            "a database definition: the dashboards use the module's connection",
+        )),
+        ["dashboards", "dashboards" | "charts" | "datasets", _] => Ok(Kind::Dashboards),
+        _ => Err(refuse(
+            "outside catalog/datasets, catalog/rules/<dataset> and dashboards",
+        )),
+    }
+}
+
+/// A path's part: not empty, not `.` or `..`, not hidden, a plain name.
+fn valid_part(part: &str) -> bool {
+    !part.is_empty()
+        && !part.starts_with('.')
+        && part.len() <= 128
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// `path`'s size within [`MAX_FILE`].
+pub fn check_size(path: &str, size: u64) -> Result<(), Refusal> {
+    if size > MAX_FILE {
+        return Err(Refusal::TooLarge {
+            path: path.to_string(),
+            size,
+            limit: MAX_FILE,
+        });
+    }
+    Ok(())
+}
+
+/// A package's (or its files') total within [`MAX_PACKAGE`].
+pub fn check_package_size(name: &str, size: u64) -> Result<(), Refusal> {
+    if size > MAX_PACKAGE {
+        return Err(Refusal::TooLarge {
+            path: name.to_string(),
+            size,
+            limit: MAX_PACKAGE,
+        });
+    }
+    Ok(())
+}
