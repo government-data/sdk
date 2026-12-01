@@ -199,13 +199,32 @@ pub fn status(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
 }
 
 /// `qd config init|apply|status`, on this installation's files and its
-/// `updater/v1`; what a person reads.
+/// `updater/v1` (`agent.toml`'s); what a person reads.
 pub fn command(
     paths: &crate::paths::Paths,
     rest: &[String],
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Vec<String>, String> {
-    use super::files::{agent_host, ConfigFiles};
+    if let [action, ..] = rest {
+        if action == "init" {
+            return command_with(paths, None, rest, confirm);
+        }
+    }
+    let api = crate::update::client(paths)?;
+    command_with(paths, Some(&api), rest, confirm)
+}
+
+/// [`command`] with `api` (`init` needs none). `round` takes an open
+/// release on, as the service's round does (for the development platform,
+/// where no service runs).
+pub fn command_with(
+    paths: &crate::paths::Paths,
+    api: Option<&crate::api::UpdaterApi>,
+    rest: &[String],
+    confirm: &mut dyn FnMut(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    use super::files::{with_api, ConfigFiles};
+    let api = || api.ok_or_else(|| "config needs quality-data's API".to_string());
     match rest {
         [action, repository] if action == "init" => {
             init(&ConfigFiles::new(paths), repository, false)
@@ -223,9 +242,15 @@ pub fn command(
                 yes,
                 operator: &operator,
             };
-            agent_host(paths, |host| run_apply(host, &args, confirm))
+            with_api(paths, api()?, |host| run_apply(host, &args, confirm))
         }
-        [action] if action == "status" => agent_host(paths, status),
+        [action] if action == "status" => with_api(paths, api()?, status),
+        [action] if action == "round" => with_api(paths, api()?, |host| {
+            Ok(match super::round(host)? {
+                Some(c) => phase(&c),
+                None => vec!["release     nothing to take on".into()],
+            })
+        }),
         _ => Err(
             "config needs init OWNER/REPO [--replace], apply ARCHIVE (--sha256 HEX | \
                   --sums FILE) [--dry-run] [--yes], or status"

@@ -29,6 +29,7 @@ use updater::state::Modules;
 
 use crate::command::{Cmd, Runner};
 
+pub mod dashboards;
 mod health;
 mod hosts;
 mod master;

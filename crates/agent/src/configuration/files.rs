@@ -258,26 +258,17 @@ impl ConfigHost for AgentConfigHost<'_> {
     }
 }
 
-/// Runs `f` with the real host: the API `agent.toml` names, with the
-/// agent's certificate.
-pub fn agent_host<T>(
-    paths: &Paths,
-    f: impl FnOnce(&dyn ConfigHost) -> Result<T, String>,
-) -> Result<T, String> {
-    let api = crate::update::client(paths)?;
-    with_api(paths, &api, f)
-}
-
 /// Runs `f` with the real host and `api`.
 pub fn with_api<T>(
     paths: &Paths,
     api: &UpdaterApi,
     f: impl FnOnce(&dyn ConfigHost) -> Result<T, String>,
 ) -> Result<T, String> {
+    let compose = crate::compose::DockerCompose::new(paths);
     let host = AgentConfigHost {
         files: ConfigFiles::new(paths),
         api,
-        dashboards: &NoDashboards,
+        dashboards: &compose,
     };
     f(&host)
 }

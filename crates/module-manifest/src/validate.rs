@@ -114,6 +114,9 @@ impl Manifest {
         crate::topology::validate(self.topology.as_ref(), &required)?;
         crate::stores::validate(&self.name, &self.requires.capabilities)?;
         crate::internal_hosts::validate(&self.internal_hosts)?;
+        if let Some(c) = &self.configuration {
+            crate::configuration::validate(c, &self.health.oneshot)?;
+        }
         crate::route::validate_via(self.route.as_ref(), self.topology.as_ref())?;
         crate::events::validate(&self.name, &self.provides.events, &self.consumes.events)?;
         crate::secrets::validate_secrets(&self.secrets)?;
