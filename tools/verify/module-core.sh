@@ -23,7 +23,8 @@
 #
 # Optional, set by the caller before core_up: CORE_API_ARGS (an array of
 # more `docker run` arguments for the API), CORE_ENTRYPOINTS (more lines of
-# Traefik's entryPoints), and CORE_APP_MACHINE=1: the master's machine of
+# Traefik's entryPoints), CORE_TRAEFIK_STATIC (more top-level lines of
+# Traefik's static configuration), and CORE_APP_MACHINE=1: the master's machine of
 # role `app` made by `server app-machine` as the installer does, named
 # INTERNAL_DOMAIN (then one label, as a machine name is:
 # QS_VERIFY_INTERNAL_DOMAIN), its files (ca.crt, machine.pem, …) in
@@ -288,6 +289,7 @@ ${CORE_ENTRYPOINTS:-}
 ping: {}
 providers:
   file: { directory: /etc/traefik/dynamic, watch: true }
+${CORE_TRAEFIK_STATIC:-}
 EOF
   docker network create "$EDGE" >/dev/null
   docker create --name "$CN-traefik" "${restart[@]}" ${CORE_TRAEFIK_ARGS[@]+"${CORE_TRAEFIK_ARGS[@]}"} \
