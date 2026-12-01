@@ -57,3 +57,14 @@ fn via_is_gate_or_nothing() {
         format!("route: {{ path: /console, service: gate, port: 443, via: tunnel }}\n{ROLES}");
     assert!(manifest(&rest).is_err());
 }
+
+#[test]
+fn s3_is_off_unless_the_route_says_so() {
+    let on = manifest(&format!(
+        "route: {{ path: /console, service: gate, port: 443, via: gate, s3: true }}\n{ROLES}"
+    ))
+    .unwrap();
+    assert!(on.route.unwrap().s3);
+    let off = manifest("route: { path: /docs, service: web, port: 8080 }\n").unwrap();
+    assert!(!off.route.unwrap().s3);
+}
