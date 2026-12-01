@@ -60,6 +60,9 @@ EDGE="${QS_VERIFY_EDGE:-data-quality-edge}"
 WEB="https://$DOMAIN"
 [ "$PORT" = 443 ] || WEB="$WEB:$PORT"
 API_URL="https://$INTERNAL_DOMAIN:$IPORT/api"
+# Where the API hands jobs to the orchestrator: the core package's default
+# (its internal name, here with the internal entry point's port).
+ORCHESTRATOR_URL="https://$INTERNAL_DOMAIN:$IPORT/modules/orchestrator/internal"
 ADMIN_EMAIL=admin@qs-verify.test
 ADMIN_PASSWORD="Qs-Verify-$RANDOM$RANDOM-Pw1"
 ALPINE="${ALPINE_IMAGE:-alpine:3}"
@@ -197,6 +200,7 @@ EOF
   local apienv=(-e APP_HOST=0.0.0.0 -e APP_PORT=8080 -e "DATABASE_URL=$db"
     -e "APP_PUBLIC_URL=$WEB" -e "OAUTH_REDIRECT_BASE=$WEB/api" -e "INTERNAL_DOMAIN=$INTERNAL_DOMAIN"
     -e "TRAEFIK_INTERNAL_PORT=$IPORT" -e INTERNAL_CLIENT_CERT_HEADER=trusted
+    -e "ORCHESTRATOR_INTERNAL_URL=$ORCHESTRATOR_URL"
     -e CA_CERT_FILE=/run/qd-ca/ca.crt -e CA_KEY_FILE=/run/qd-ca/ca.key
     -e "SETTINGS_ENCRYPTION_KEY=$settings" -e OIDC_SIGNING_KEY_FILE=/run/secrets/oidc-signing-key
     -e OIDC_SIGNING_KEY_ES256_FILE=/run/secrets/oidc-signing-key-es256 -v "$WORK/secrets:/run/secrets:ro"

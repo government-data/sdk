@@ -178,7 +178,7 @@ core_recreate() {
 # core-update --core-checkout DIR: the running platform's core on images
 # built from DIR (core_checkout_images), with the labelled metrics ports:
 # Dolt, the API, the web and Traefik made again one by one with what they
-# had; PostgreSQL, every volume and the modules are not touched. The API
+# had (the API with module-core.sh's ORCHESTRATOR_URL too); PostgreSQL, every volume and the modules are not touched. The API
 # runs the checkout's migrations at its start.
 cmd_core_update() {
   local dir="" c
@@ -199,7 +199,8 @@ cmd_core_update() {
   dolt_metrics_tls "$DEV/dolt/config.yaml"
   core_recreate "$CN-dolt" "$(docker inspect -f '{{.Config.Image}}' "$CN-dolt")" "${DOLT_METRICS[@]}" ||
     die "Dolt was not made again (the old one runs)"
-  core_recreate "$CN-api" "$QD_API_IMAGE" "${API_METRICS[@]}" || die "the API was not made again (the old one runs)"
+  core_recreate "$CN-api" "$QD_API_IMAGE" "${API_METRICS[@]}" -e "ORCHESTRATOR_INTERNAL_URL=$ORCHESTRATOR_URL" ||
+    die "the API was not made again (the old one runs)"
   for _ in $(seq 60); do
     core_agent_call GET /updater/v1/version | jq -e .version >/dev/null 2>&1 && break
     sleep 1
