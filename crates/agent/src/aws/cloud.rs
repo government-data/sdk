@@ -66,8 +66,10 @@ impl AwsCloud {
             Box::new(Cached::new(helper)),
             Box::new(Https::default()),
         )?;
+        // On standard error, which every command has (`check` sets up no
+        // log) and the service's journal keeps.
         if let Some(dev) = &dev {
-            tracing::warn!("{}", dev.warning());
+            eprintln!("warning: {}", dev.warning());
         }
         let account = Rc::new(account);
         Ok(Self {
