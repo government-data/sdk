@@ -1,0 +1,247 @@
+//! `qd config init|apply|status` (decision 0024, point 4): `qd` hands the
+//! request to the agent's configuration steps and shows their answer; it
+//! writes no catalog itself.
+//!
+//! ```text
+//! qd config init OWNER/REPO [--replace]
+//! qd config apply ARCHIVE (--sha256 HEX | --sums SHA256SUMS) [--dry-run] [--yes]
+//! qd config status
+//! ```
+
+use std::path::Path;
+
+use config_model::sums;
+
+use super::state::{ConfigPhase, Current};
+use super::{apply, describe, Applied, Apply, ConfigHost};
+use crate::api::configuration::Answer;
+
+/// Where the archive's SHA-256 comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Checksum {
+    /// `--sha256 HEX`.
+    Given(String),
+    /// `--sums FILE`: the archive's line in it.
+    Sums(std::path::PathBuf),
+}
+
+/// `qd config apply`'s options.
+#[derive(Debug, Clone)]
+pub struct ApplyArgs<'a> {
+    pub archive: &'a Path,
+    pub checksum: Checksum,
+    pub dry_run: bool,
+    pub yes: bool,
+    pub operator: &'a str,
+}
+
+/// The local user who runs `qd`: who `sudo` was run by, else the login.
+pub fn operator() -> String {
+    ["SUDO_USER", "USER", "LOGNAME"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// The options after `config apply`.
+pub fn parse_apply(rest: &[String]) -> Result<(String, Checksum, bool, bool), String> {
+    let (mut archive, mut checksum) = (None, None);
+    let (mut dry_run, mut yes) = (false, false);
+    let mut args = rest.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--sha256" => {
+                let v = args.next().ok_or("--sha256 needs the archive's SHA-256")?;
+                checksum = Some(Checksum::Given(v.clone()));
+            }
+            "--sums" => {
+                let v = args.next().ok_or("--sums needs the SHA256SUMS file")?;
+                checksum = Some(Checksum::Sums(v.into()));
+            }
+            "--dry-run" => dry_run = true,
+            "--yes" => yes = true,
+            other if other.starts_with("--") => return Err(format!("unknown option {other}")),
+            other if archive.is_none() => archive = Some(other.to_string()),
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let archive = archive.ok_or("config apply needs the release's archive")?;
+    if archive.starts_with("https://") || archive.starts_with("http://") {
+        return Err(
+            "applying a release by its URL is not supported: download the archive \
+                    and its SHA256SUMS, then apply the file"
+                .into(),
+        );
+    }
+    let checksum = checksum.ok_or("no checksum, no apply: give --sha256 HEX or --sums FILE")?;
+    Ok((archive, checksum, dry_run, yes))
+}
+
+/// The SHA-256 the operator gave for `archive`.
+fn given(archive: &Path, checksum: &Checksum) -> Result<String, String> {
+    match checksum {
+        Checksum::Given(hex) => Ok(hex.trim().to_string()),
+        Checksum::Sums(file) => {
+            let text =
+                std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let name = archive
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("the archive's name is not UTF-8")?;
+            sums::sum_for(&text, name).map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// `qd config apply`: the release shown, confirmed (unless `yes`), then
+/// applied; what a person reads.
+pub fn run_apply(
+    host: &dyn ConfigHost,
+    a: &ApplyArgs<'_>,
+    confirm: &mut dyn FnMut(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    let bytes = std::fs::read(a.archive).map_err(|e| format!("{}: {e}", a.archive.display()))?;
+    let sha256 = given(a.archive, &a.checksum)?;
+    config_model::sums::check(&sha256, &config_model::sha256_hex(&bytes))
+        .map_err(|e| e.to_string())?;
+    let release = describe(&bytes, host)?;
+    let m = &release.manifest;
+    let shown = format!(
+        "repository  {}\nversion     {}\ntag         {}\ncommit      {}\nsha256      {}\n\
+         files       {}",
+        m.repository,
+        m.version,
+        m.source_tag,
+        m.source_commit,
+        sha256,
+        m.files.len()
+    );
+    let mut lines: Vec<String> = shown.lines().map(str::to_string).collect();
+    if !a.dry_run && !a.yes && !confirm(&format!("{shown}\napply this release? [y/N] ")) {
+        return Err("not applied".into());
+    }
+    let request = Apply {
+        bytes: &bytes,
+        sha256: &sha256,
+        operator: a.operator,
+        dry_run: a.dry_run,
+    };
+    match apply(host, &request)? {
+        Applied::Checked(answer) => lines.extend(checked(&answer)),
+        Applied::Phase(c) => lines.extend(phase(&c)),
+    }
+    Ok(lines)
+}
+
+/// A dry run's answer.
+fn checked(a: &Answer) -> Vec<String> {
+    let mut out = vec![format!("dry run     {}", a.state)];
+    if let Some(r) = &a.reason {
+        out.push(format!("refused     {r}"));
+    }
+    out.extend(a.changes.iter().map(|c| format!("changes     {c}")));
+    out.extend(
+        a.conflicts
+            .iter()
+            .map(|c| format!("conflict    {}/{}", c.dataset, c.file)),
+    );
+    out.extend(missing(&a.missing_sources));
+    out
+}
+
+fn missing(sources: &[String]) -> Vec<String> {
+    sources
+        .iter()
+        .map(|s| format!("warning     the source {s} is not on this installation yet"))
+        .collect()
+}
+
+/// Where a release stopped, as a person reads it.
+pub fn phase(c: &Current) -> Vec<String> {
+    let mut out = vec![format!("release     {} {}", c.version, c.phase.name())];
+    match c.phase {
+        ConfigPhase::Approved => out.push(
+            "waiting     a draft of the whole release waits for a steward's approval in the \
+             catalog; the agent goes on once it is approved"
+                .into(),
+        ),
+        ConfigPhase::Done => {
+            if let Some(main) = &c.main_commit {
+                out.push(format!("main        {main}"));
+            }
+            if let Some(d) = &c.dashboards {
+                out.push(format!(
+                    "dashboards  {}",
+                    serde_json::to_string(d).unwrap_or_default()
+                ));
+            }
+        }
+        ConfigPhase::Refused => out.push(format!("refused     {}", c.detail)),
+        _ => {}
+    }
+    out
+}
+
+/// `qd config status`: the repository and the current release, from the
+/// files here.
+pub fn status(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
+    let mut out = vec![format!(
+        "repository  {}",
+        host.repository()?
+            .unwrap_or_else(|| "none (qd config init OWNER/REPO)".into())
+    )];
+    let state = host.load()?;
+    match &state.current {
+        Some(c) => out.extend(phase(c)),
+        None => out.push("release     none applied".into()),
+    }
+    Ok(out)
+}
+
+/// `qd config init|apply|status`, on this installation's files and its
+/// `updater/v1`; what a person reads.
+pub fn command(
+    paths: &crate::paths::Paths,
+    rest: &[String],
+    confirm: &mut dyn FnMut(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    use super::files::{agent_host, ConfigFiles};
+    match rest {
+        [action, repository] if action == "init" => {
+            init(&ConfigFiles::new(paths), repository, false)
+        }
+        [action, repository, flag] if action == "init" && flag == "--replace" => {
+            init(&ConfigFiles::new(paths), repository, true)
+        }
+        [action, more @ ..] if action == "apply" => {
+            let (archive, checksum, dry_run, yes) = parse_apply(more)?;
+            let operator = operator();
+            let args = ApplyArgs {
+                archive: Path::new(&archive),
+                checksum,
+                dry_run,
+                yes,
+                operator: &operator,
+            };
+            agent_host(paths, |host| run_apply(host, &args, confirm))
+        }
+        [action] if action == "status" => agent_host(paths, status),
+        _ => Err(
+            "config needs init OWNER/REPO [--replace], apply ARCHIVE (--sha256 HEX | \
+                  --sums FILE) [--dry-run] [--yes], or status"
+                .into(),
+        ),
+    }
+}
+
+/// `qd config init`.
+fn init(
+    files: &super::files::ConfigFiles,
+    repository: &str,
+    replace: bool,
+) -> Result<Vec<String>, String> {
+    Ok(match files.init(repository, replace)? {
+        Some(before) => vec![format!("repository  {repository} (was {before})")],
+        None => vec![format!("repository  {repository}")],
+    })
+}

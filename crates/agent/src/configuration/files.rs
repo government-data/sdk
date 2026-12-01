@@ -94,9 +94,11 @@ impl ConfigFiles {
         let before = self.repository()?;
         match &before {
             Some(r) if r == repository => return Ok(None),
-            Some(r) if !replace => return Err(format!(
+            Some(r) if !replace => {
+                return Err(format!(
                 "this installation takes {r}; `qd config init {repository} --replace` changes it"
-            )),
+            ))
+            }
             _ => {}
         }
         let text = format!(
