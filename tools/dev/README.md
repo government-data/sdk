@@ -74,12 +74,21 @@ administrator, deleted right after: the installation has no administrator
 until you run `server admin-access`.
 
 `reload MODULE` packages the module again (and rebuilds its own image),
-then runs the update engine as `quality-data-agent update` does, the
-platform's version one patch higher: drain, back up (every database, every
-critical volume, and the lake's role volume, which the lake machine dumps
-as qd-node would), put the package, provision, start every module, check.
-It takes about 4 minutes (`reload docs`): the engine restarts and checks
-every module, not only the one changed.
+then puts that module alone in place: `module_offline reload`, the agent's
+`module add` resumed over the installed module (its package and images
+put, its provisioning run again, which changes nothing that is done, its
+containers recreated, its volumes and data kept, the core told). No
+backup, no drain, and no other module is restarted. Build the example
+first (`cargo build -j 2 -p agent --example module_offline`); a newer one
+is copied in on each reload.
+
+`reload MODULE --full` runs the update engine instead, as
+`quality-data-agent update` does, the platform's version one patch higher:
+drain, back up (every database, every critical volume, and the lake's role
+volume, which the lake machine dumps as qd-node would), put the package,
+provision, start every module, check. It takes minutes; use it to test an
+update, or for a module whose roles run on another machine (query-trino's
+worker is not placed again by a plain reload).
 
 ## Hot reload of the core's web
 
