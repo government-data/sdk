@@ -8,6 +8,7 @@
 #   tools/dev/platform.sh up [--without-trino] [--core-image REF | --core-checkout DIR]
 #   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
 #   tools/dev/platform.sh reload MODULE [--no-build] [--full]
+#   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
 #   tools/dev/platform.sh down [--purge]
 #
@@ -162,6 +163,11 @@ core_settings() {
     CORE_ENTRYPOINTS+=$'\n'"  web: { address: \":80\", http: { redirections: { entryPoint: { to: websecure, scheme: https } } } }"
     CORE_TRAEFIK_ARGS+=(-p 127.0.0.1:80:80)
   fi
+  core_metrics # lib/core.sh: the labelled metrics ports, as the core's package
+  CORE_API_ARGS+=("${API_METRICS[@]}")
+  CORE_TRAEFIK_ARGS+=("${TRAEFIK_METRICS[@]}")
+  CORE_ENTRYPOINTS+=$'\n'"$METRICS_ENTRYPOINTS"
+  CORE_TRAEFIK_STATIC=$TRAEFIK_STATIC
 }
 
 # Dolt, the catalog, as the core's infra/dolt (without its TLS): the API
@@ -171,13 +177,14 @@ dolt_up() {
   local d="$DEV/dolt" pw
   mkdir -p "$d/init"
   for f in init/10-app-user.sh init/20-catalog.sh config.yaml; do core_file "infra/dolt/$f" "$d/$f"; done
+  dolt_metrics_tls "$d/config.yaml"
   chmod 0755 "$d" "$d/init" "$d"/init/* && chmod 0644 "$d/config.yaml"
   pw="$(openssl rand -hex 16)"
   docker network create --internal "$CATNET" >/dev/null
   docker run -d --name "$CN-dolt" --restart unless-stopped --network "$CATNET" \
     -e "DOLT_ROOT_PASSWORD=$(openssl rand -hex 16)" -e DOLT_ROOT_HOST=localhost -e DOLT_APP_USER=qd_app \
     -e "DOLT_APP_PASSWORD=$pw" -e DOLT_LOG_LEVEL=warning -e DOLT_MAX_CONNECTIONS=200 \
-    -v "$CN-dolt:/var/lib/dolt" -v "$d/config.yaml:/etc/dolt/servercfg.d/config.yaml:ro" \
+    "${DOLT_METRICS[@]}" -v "$CN-dolt:/var/lib/dolt" -v "$d/config.yaml:/etc/dolt/servercfg.d/config.yaml:ro" \
     -v "$d/init:/docker-entrypoint-initdb.d:ro" "$DOLT_IMAGE" >/dev/null || return 1
   for _ in $(seq 60); do
     docker exec "$CN-dolt" dolt sql -q 'SELECT 1' >/dev/null 2>&1 && break
@@ -590,10 +597,11 @@ cmd_down() {
 case "${1:-}" in
   up) shift; cmd_up "$@" ;;
   reload) shift; cmd_reload "$@" ;;
+  core-update) shift; cmd_core_update "$@" ;;
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
   refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand
   down) shift; cmd_down "$@" ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

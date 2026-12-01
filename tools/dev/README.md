@@ -64,6 +64,23 @@ cache, `QD_DEV_CORE_PNPM`) on the newest local `qd-web` image's nginx
 (`QD_DEV_WEB_BASE`; a `--core-image` run leaves one). The core's files
 are the checkout's. It waits for no other compiler first.
 
+`core-update --core-checkout DIR` puts a running platform's core on images
+built that way from DIR, without `down`: Dolt, the API, the web and
+Traefik are made again one by one with what each had (environment less
+its image's, mounts, networks and aliases, ports, restart policy; the
+whole configuration saved first, `0600`, in `$QD_DEV_HOME/recreated/`),
+the old container started again if the new one does not run.
+PostgreSQL, every volume and the modules are not touched; the API runs
+the checkout's migrations at its start. Reload the browser after.
+
+The core's containers carry the labelled metrics ports of the core's
+package (`qd.metrics.port`, `qd.metrics.scheme=https`), which the
+observability module's Alloy scrapes with the master's machine
+certificate: the API on 9464 (`QD_METRICS_ADDR`, `$QD_DEV_HOME/app` as its
+TLS folder), Traefik on its entry point `metrics` (9445, internal.yml's
+TCP router), Dolt on 11228 (only its metrics over TLS; the catalog's
+listener stays plain).
+
 A package is made as the module's release makes it (the same files, mode
 `u=rwX,go=rX`, owner 0, GNU tar: no pax global header, named
 `<version>.tar.gz`) but from the working tree, committed or not. Images:
