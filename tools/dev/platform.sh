@@ -275,6 +275,9 @@ module_env() { # MODULE: what a development machine adds to its .env before the 
   mkdir -p "$d"
   case "$1" in
     bi-superset) printf 'QD_DB_SSLMODE=disable\nQD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
+    # Grafana exchanges the sign-in code with the core over the web entry
+    # point, whose certificate the development CA signs.
+    observability) printf 'QD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
     orchestrator) printf 'QD_DB_SSLMODE=disable\nQD_METRICS_VOLUME=%s\n' "$METRICS" >>"$d/.env" ;;
     # The smallest tier: Trino's heap at most 6 GB (the module exposes no
     # smaller knob in its compose; what it takes idle is measured in README).
