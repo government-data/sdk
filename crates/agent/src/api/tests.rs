@@ -201,6 +201,36 @@ fn the_installed_modules_are_put_whole() {
     assert!(!no_answer(&err), "{err}");
 }
 
+#[test]
+fn the_menu_frame_goes_to_the_core_as_the_manifest_declares_it() {
+    let board = module_manifest::Manifest::parse(
+        "name: board\nversion: 1.0.0\nroute: { path: /board, service: web, port: 3000 }\n\
+         menu:\n  label: { en: Board, es: Tablero }\n  frame:\n    \
+         theme: { values: { light: default }, storage: { theme-mode: '{theme}' } }\n    \
+         lang: { request: { method: PATCH, path: api/prefs, body: { language: '{lang}' } }, \
+         reload: true }\n",
+    )
+    .unwrap();
+    let m = InstalledModule::new("board", "1.0.0", Some(&board), &Features::default());
+    let body = serde_json::to_value(&m).unwrap();
+    assert_eq!(
+        body["menu"]["frame"],
+        json!({
+            "theme": {"values": {"light": "default"}, "storage": {"theme-mode": "{theme}"},
+                      "reload": false},
+            "lang": {"request": {"method": "PATCH", "path": "api/prefs",
+                                 "body": {"language": "{lang}"}},
+                     "reload": true},
+        })
+    );
+    // Without one, the menu has no `frame` (the other test's body).
+    let plain = BI.replace(", requires: 'bi:Author'", "");
+    let plain = module_manifest::Manifest::parse(&plain).unwrap();
+    let m = InstalledModule::new("bi", "1.0.0", Some(&plain), &Features::default());
+    let body = serde_json::to_value(&m).unwrap();
+    assert!(body["menu"].get("frame").is_none(), "{body}");
+}
+
 /// A module with a menu condition and permissions (invented).
 const BI: &str = "name: bi\nversion: 1.0.0\nroute: { path: /bi, service: web, port: 8080 }\n\
     menu: { label: { en: BI, es: BI }, requires: 'bi:Author' }\n\

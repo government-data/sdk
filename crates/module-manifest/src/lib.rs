@@ -32,6 +32,7 @@ mod data;
 mod endpoint;
 mod error;
 mod events;
+mod frame;
 mod internal_hosts;
 mod model;
 mod oidc;
@@ -48,6 +49,7 @@ pub use error::ManifestError;
 pub use events::{
     ConsumedEvent, Consumes, ProvidedEvent, CORE_TOPIC_PREFIX, MAX_EVENTS, MAX_TOPIC_LEN,
 };
+pub use frame::{Follow, Frame, Method, Request, CORE_STORAGE_KEYS, MAX_FRAME_STORAGE};
 pub use internal_hosts::{InternalHost, MAX_INTERNAL_HOSTS};
 pub use model::{
     Backup, Check, ConsumerHold, Data, Database, Drain, Health, Key, Manifest, ProvidedCapability,
