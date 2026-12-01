@@ -9,6 +9,7 @@
 #   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
 #   tools/dev/platform.sh reload MODULE [--no-build] [--full]
 #   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
+#   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
 #   tools/dev/platform.sh down [--purge]
 #
@@ -527,6 +528,29 @@ reload_full() { # MODULE PACKAGE IMAGE=REF...
   [ "$rc" = 0 ] || die "the update failed: $(tail -3 "$DEV/logs/agent")"
 }
 
+# --- an entity's configuration release (sdk decision 0024) -------------------------
+cmd_config() { # init|apply|status|round ...: `qd config`, by the agent's own code
+  local ex
+  [ -f "$STATE" ] || die "no platform: up first"
+  ex="${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}/module_offline"
+  [ "$ex" -nt "$BIN/module_offline" ] && cp "$ex" "$BIN/module_offline"
+  case "${1:-}" in
+    apply) # the archive and its sums read by root: absolute paths
+      local a out=()
+      for a in "${@:2}"; do
+        if [ -f "$a" ]; then a="$(realpath "$a")"; fi
+        out+=("$a")
+      done
+      set -- apply "${out[@]}"
+      ;;
+    init | status | round) ;;
+    *) die "config: init OWNER/REPO, apply ARCHIVE --sums SHA256SUMS [--dry-run], status or round" ;;
+  esac
+  # As `qd config`, confirmed without asking; the service's round does not
+  # run here: `config round` takes an approved release on (its dashboards).
+  sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" config "$@"
+}
+
 # --- status, logs, web-dev, down -----------------------------------------------------
 memory_mib() { # the platform's containers' memory, in MiB
   local names
@@ -616,10 +640,11 @@ case "${1:-}" in
   up) shift; cmd_up "$@" ;;
   reload) shift; cmd_reload "$@" ;;
   core-update) shift; cmd_core_update "$@" ;;
+  config) shift; cmd_config "$@" ;;
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
   refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand
   down) shift; cmd_down "$@" ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

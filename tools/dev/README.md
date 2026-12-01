@@ -162,6 +162,7 @@ tools/dev/platform.sh status
 tools/dev/platform.sh logs MODULE|core|lake|agent [ARGS]
 tools/dev/platform.sh reload MODULE [--no-build] [--full]
 tools/dev/platform.sh core-update --core-checkout DIR
+tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
 tools/dev/platform.sh refresh [MODULE]
 tools/dev/platform.sh web-dev on|off
 tools/dev/platform.sh down [--purge]
@@ -190,6 +191,14 @@ tools/dev/platform.sh down [--purge]
   package, provision, start every module, check. It takes minutes; use it
   to test an update, or for a module whose roles run on another machine
   (query-trino's worker is not placed again by a plain reload).
+- **`config …`** runs `qd config` with the agent's own code
+  (`module_offline config`): `init` the entity repository the platform
+  takes, `apply` a configuration release's archive with its `SHA256SUMS`
+  (confirmed without asking; `--dry-run` only checks), `status`. No
+  service runs on the dev platform: once a steward approved the release's
+  draft, `round` takes it on, as the service's round would (its
+  dashboards imported by the module that consumes them). Pack a release
+  from an entity repository with `qsdk config pack` (sdk decision 0024).
 - **`core-update --core-checkout DIR`** puts a running platform's core on
   images built from DIR (as `up --core-checkout` builds them), without
   `down`: Dolt, the API, the web and Traefik are made again one by one
