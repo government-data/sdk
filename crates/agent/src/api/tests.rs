@@ -231,6 +231,32 @@ fn the_menu_frame_goes_to_the_core_as_the_manifest_declares_it() {
     assert!(body["menu"].get("frame").is_none(), "{body}");
 }
 
+#[test]
+fn the_frame_bar_goes_to_the_core_with_its_optional_parts_left_out() {
+    let parse = |bar: &str| {
+        module_manifest::Manifest::parse(&format!(
+            "name: board\nversion: 1.0.0\nroute: {{ path: /board, service: web, port: 3000 }}\n\
+             menu:\n  label: {{ en: Board, es: Tablero }}\n  frame:\n    bar: {bar}\n"
+        ))
+        .unwrap()
+    };
+    let body = |m: &module_manifest::Manifest| {
+        let m = InstalledModule::new("board", "1.0.0", Some(m), &Features::default());
+        serde_json::to_value(&m).unwrap()
+    };
+    let full = parse("{ selector: header, hide: ['header > :last-child', '#x'], room: 10 }");
+    assert_eq!(
+        body(&full)["menu"]["frame"],
+        json!({"bar": {"selector": "header", "hide": ["header > :last-child", "#x"],
+                       "room": 10}})
+    );
+    let bare = parse("{ selector: 'header:not(.page-header)' }");
+    assert_eq!(
+        body(&bare)["menu"]["frame"],
+        json!({"bar": {"selector": "header:not(.page-header)"}})
+    );
+}
+
 /// A module with a menu condition and permissions (invented).
 const BI: &str = "name: bi\nversion: 1.0.0\nroute: { path: /bi, service: web, port: 8080 }\n\
     menu: { label: { en: BI, es: BI }, requires: 'bi:Author' }\n\
