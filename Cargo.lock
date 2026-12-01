@@ -15,6 +15,7 @@ dependencies = [
  "aws-client",
  "base64 0.22.1",
  "chrono",
+ "config-model",
  "flate2",
  "hex",
  "hmac",

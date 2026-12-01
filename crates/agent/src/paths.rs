@@ -154,6 +154,18 @@ impl Paths {
             .join(format!("{module}.json"))
     }
 
+    /// An entity's configuration releases as the agent applies them
+    /// (decision 0024): `state.json`, `packages/`, `releases/`, `backups/`.
+    pub fn configuration_dir(&self) -> PathBuf {
+        self.data.join("configuration")
+    }
+
+    /// The repository whose releases this installation takes
+    /// (`configuration.yaml`, written by `qd config init`).
+    pub fn configuration_file(&self) -> PathBuf {
+        self.config_dir().join("configuration.yaml")
+    }
+
     /// The backups taken before applying.
     pub fn backups_dir(&self) -> PathBuf {
         self.data.join("backups")
