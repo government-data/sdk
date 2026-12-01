@@ -342,8 +342,10 @@ pub fn configuration_round(paths: &Paths) {
     if !state.is_ok_and(|s| s.current.is_some_and(|c| c.phase.open())) {
         return;
     }
-    let done = crate::configuration::files::agent_host(paths, |host| {
-        crate::configuration::round(host).map(|_| ())
+    let done = crate::update::client(paths).and_then(|api| {
+        crate::configuration::files::with_api(paths, &api, |host| {
+            crate::configuration::round(host).map(|_| ())
+        })
     });
     if let Err(err) = done {
         tracing::warn!("the configuration release's round: {err}");

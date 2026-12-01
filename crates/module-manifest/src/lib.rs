@@ -24,11 +24,15 @@
 //! Its events (`provides.events`, `consumes.events`, decision 0017): the
 //! topics it publishes with their schema files, and the topics it reads.
 //!
+//! The part of an entity's configuration release it imports
+//! (`configuration`, quality-sdk decision 0024): its dashboards.
+//!
 //! Pure: it reads text and answers values. Reading `module.yaml`, backing
 //! up and checking health belong to the agent.
 
 mod bar;
 mod checks;
+mod configuration;
 mod data;
 mod endpoint;
 mod error;
@@ -46,6 +50,7 @@ mod validate;
 
 pub use bar::{check_selector, Bar, BAR_ROOM, MAX_BAR_HIDE, MAX_SELECTOR};
 pub use checks::{lost_on_removal, unmet, Loss, Unmet, Why};
+pub use configuration::{Configuration, CONSUMABLE};
 pub use endpoint::{expand as expand_endpoint, Endpoint, CORE_PLACEHOLDER, ENDPOINT};
 pub use error::ManifestError;
 pub use events::{
