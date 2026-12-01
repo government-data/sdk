@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use module_manifest::{Manifest, Permissions};
+use module_manifest::{Frame, Manifest, Permissions};
 use serde::Serialize;
 
 /// What a core understands beyond the first `updater/v1` calls (decision
@@ -122,6 +122,11 @@ pub struct ModuleMenu {
     /// by the host, which reads it from the package.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// How its app follows the shell's theme and language, its manifest's
+    /// `menu.frame` (decision 0094 of the core; absent: none; an older
+    /// core ignores it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
 }
 
 /// A text in each language the web speaks.
@@ -161,6 +166,7 @@ impl InstalledModule {
                     },
                     requires: menu.requires.clone(),
                     icon: None,
+                    frame: menu.frame.clone(),
                 }
             });
         Self {
