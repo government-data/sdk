@@ -221,6 +221,7 @@ fn main() -> ExitCode {
             };
             marked.and_then(|()| add(&host, name).map(|a| a.warnings))
         }
+        [action] if action == "gate-routes" => gate_routes(&host),
         [action, name] if action == "remove" => remove(&host, name),
         [action, name] if action == "rotate" => rotate(&host, name),
         [action, name, flag, typed] if action == "purge" && flag == "--confirm" => {
@@ -240,6 +241,18 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The routes `via: gate` written from the core's machines, as the agent's
+/// service round does before each round (it does not run here).
+fn gate_routes(host: &Offline) -> Result<Vec<String>, String> {
+    let api = host.api.as_ref().ok_or("gate-routes needs --api")?;
+    let failed = host.compose.sync_gate_routes(&|module| api.gates(module))?;
+    Ok(failed
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(module, err)| format!("{module}: its route through the gate: {err}"))
+        .collect())
 }
 
 /// `module`, installed, marked as an `add` that stopped, so `add` takes
@@ -271,6 +284,7 @@ fn usage() -> ExitCode {
         "usage: module_offline --root DIR [--api URL [--connect IP:PORT]] add|reload NAME \
          PACKAGE.tar.gz IMAGE=REF...\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] remove|rotate NAME\n       \
+         module_offline --root DIR --api URL [--connect IP:PORT] gate-routes\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME"
     );
     ExitCode::from(2)
