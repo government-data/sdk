@@ -47,7 +47,7 @@ module_spec() {
   M_DIR=. M_FILES=(module.yaml compose.yml) M_IMAGES=()
   case "$1" in
     lake-rustfs)
-      M_REPO="$SRC/lake-rustfs" M_FILES=(module.yaml compose.yml compose)
+      M_REPO="$SRC/rustfs" M_FILES=(module.yaml compose.yml compose)
       M_IMAGES=("rustfs=pin:$PIN_RUSTFS" "gate=pin:$PIN_TRAEFIK" admin=lake-admin) ;;
     observability)
       M_REPO="$SRC/grafana" M_FILES=(module.yaml compose.yml config locales)
@@ -62,10 +62,10 @@ module_spec() {
       M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK"
         "engine-trino=rust:engine-trino-service:trino-job-runner+trino-rules") ;;
     query-trino)
-      M_REPO="$SRC/query-trino" M_FILES=(module.yaml compose.yml proxy trino)
+      M_REPO="$SRC/trino" M_FILES=(module.yaml compose.yml proxy trino)
       M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK") ;;
     bi-superset)
-      M_REPO="$SRC/bi-superset" M_IMAGES=(superset=docker:image/Dockerfile "valkey=pin:$PIN_VALKEY") ;;
+      M_REPO="$SRC/superset" M_IMAGES=(superset=docker:image/Dockerfile "valkey=pin:$PIN_VALKEY") ;;
     qd-dev-sql) # a stand-in provider of sql-query without Trino
       M_REPO="$HERE" M_DIR=sql-query M_IMAGES=("coordinator=pin:$PIN_BUSYBOX") ;;
     *) echo "unknown module $1 (modules: $(modules_of 1) qd-dev-sql)" >&2; return 1 ;;
@@ -136,7 +136,7 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated): built capped, in a containe
 
 lake_admin_image() { # the adapter of the checkout's commit: local, CI's, or built
   local sha
-  sha="$(git -C "$SRC/lake-rustfs" rev-parse HEAD)"
+  sha="$(git -C "$SRC/rustfs" rev-parse HEAD)"
   local tag="lake-rustfs-admin:$sha"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     local run
@@ -147,7 +147,7 @@ lake_admin_image() { # the adapter of the checkout's commit: local, CI's, or bui
       docker load -i "$DEV"/build/ci/*.tar >/dev/null && break
     done
   fi
-  docker image inspect "$tag" >/dev/null 2>&1 || rust_image "$tag" "$SRC/lake-rustfs" lake-rustfs-admin lake-rustfs-admin ||
+  docker image inspect "$tag" >/dev/null 2>&1 || rust_image "$tag" "$SRC/rustfs" lake-rustfs-admin lake-rustfs-admin ||
     return 1
   # Loaded or built here, it has no registry digest: named by its id, as
   # module.sh does (the master runs none of lake-rustfs's services).
