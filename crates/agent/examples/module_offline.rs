@@ -5,7 +5,7 @@
 //! a module only from the signed index.
 //!
 //! ```text
-//! module_offline --root DIR [--api URL [--connect IP:PORT]] add NAME PACKAGE.tar.gz IMAGE=REF...
+//! module_offline --root DIR [--api URL [--connect IP:PORT]] add|reload NAME PACKAGE.tar.gz IMAGE=REF...
 //! module_offline --root DIR [--api URL [--connect IP:PORT]] remove|rotate NAME
 //! module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME
 //! ```
@@ -17,6 +17,13 @@
 //! `updater/v1` at URL is called with the agent's certificate for the
 //! internal entry point under DIR, as `[api] url` and `connect` would: the
 //! modules are put, and the clients, the purge and the audit go to it.
+//!
+//! `reload` (for `tools/dev/platform.sh reload`) puts an installed
+//! module's new package and images in place of its own, alone: it marks
+//! the module as an `add` that stopped and runs `add`, which resumes it
+//! (every step again, changing nothing that is done, then the module's
+//! containers recreated, its volumes kept). No backup, no drain and no
+//! other module touched: a development shortcut, not an update.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,6 +33,7 @@ use agent::compose::DockerCompose;
 use agent::config::ApiSettings;
 use agent::host::Api;
 use agent::host::{Compose, Features, InstalledModule, Packages};
+use agent::modules::provision::Progress;
 use agent::modules::provisioner::Provisioner;
 use agent::modules::purge::purge;
 use agent::modules::rotate::rotate;
@@ -196,7 +204,9 @@ fn main() -> ExitCode {
         images: Vec::new(),
     };
     let done = match rest {
-        [action, name, package, images @ ..] if action == "add" && !images.is_empty() => {
+        [action, name, package, images @ ..]
+            if (action == "add" || action == "reload") && !images.is_empty() =>
+        {
             for image in images {
                 let Some((n, r)) = image.split_once('=') else {
                     return usage();
@@ -204,7 +214,12 @@ fn main() -> ExitCode {
                 host.images.push((n.to_string(), r.to_string()));
             }
             host.package = PathBuf::from(package);
-            add(&host, name).map(|a| a.warnings)
+            let marked = if action == "reload" {
+                mark_reload(&host, name)
+            } else {
+                Ok(())
+            };
+            marked.and_then(|()| add(&host, name).map(|a| a.warnings))
         }
         [action, name] if action == "remove" => remove(&host, name),
         [action, name] if action == "rotate" => rotate(&host, name),
@@ -227,9 +242,33 @@ fn main() -> ExitCode {
     }
 }
 
+/// `module`, installed, marked as an `add` that stopped, so `add` takes
+/// it again.
+fn mark_reload(host: &Offline, module: &str) -> Result<(), String> {
+    let (installed, _) = host.installed()?;
+    let m = installed
+        .modules
+        .get(module)
+        .ok_or_else(|| format!("{module} is not installed"))?;
+    let p = host.provision();
+    match p.progress(module)? {
+        Some(pr) if pr.operation == "adding" => return Ok(()), // a reload that stopped
+        Some(pr) => return Err(format!("{module} has {} under way", pr.operation)),
+        None => {}
+    }
+    p.save_progress(
+        module,
+        &Progress {
+            operation: "adding".into(),
+            version: m.version.clone(),
+            step: "prepared".into(),
+        },
+    )
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: module_offline --root DIR [--api URL [--connect IP:PORT]] add NAME \
+        "usage: module_offline --root DIR [--api URL [--connect IP:PORT]] add|reload NAME \
          PACKAGE.tar.gz IMAGE=REF...\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] remove|rotate NAME\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME"

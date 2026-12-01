@@ -83,6 +83,14 @@ package() {
   (cd "$src" && git ls-files -co --exclude-standard -z -- "${M_FILES[@]}") |
     (cd "$src" && tar --null -T - -cf -) | tar -x -C "$stage"
   if [ "${M_FILES[*]}" = . ]; then rm -rf -- "${stage:?}/Dockerfile" "${stage:?}/crates"; fi
+  # The menu icon the manifest names (menu.icon, a file of the package),
+  # whatever the module's file list says.
+  local icon
+  icon="$(sed -n 's/^[[:space:]]*icon:[[:space:]]*["'"'"']\{0,1\}\([^"'"'"' #]*\).*$/\1/p' "$src/module.yaml" | head -1)"
+  case "$icon" in
+    "" | /* | *..*) ;;
+    *) [ -f "$src/$icon" ] && mkdir -p "$stage/$(dirname "$icon")" && cp "$src/$icon" "$stage/$icon" ;;
+  esac
   local f
   for f in "$stage"/compose.yml "$stage"/*.yml; do
     [ -f "$f" ] || continue

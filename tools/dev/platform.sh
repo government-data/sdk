@@ -6,7 +6,7 @@
 # packages and images). No AWS, no ECR, no account. See tools/dev/README.md.
 #
 #   tools/dev/platform.sh up [--without-trino] [--core-image REF | --core-checkout DIR]
-#   tools/dev/platform.sh reload MODULE [--no-build]
+#   tools/dev/platform.sh reload MODULE [--no-build] [--full]
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
 #   tools/dev/platform.sh down [--purge]
 #
@@ -417,9 +417,22 @@ summary() {
 }
 
 # --- reload -----------------------------------------------------------------------
+# reload MODULE: that module alone, by module_offline's `reload` (the
+# agent's `add`, resumed over the installed module): its package and images
+# put, its containers recreated, its volumes kept; no backup, no drain, no
+# other module restarted. --full: a whole-platform update by the update
+# engine instead (every module backed up and restarted, minutes), e.g. for
+# a module whose roles run on another machine.
 cmd_reload() {
-  local m=${1:?reload MODULE} build=--build pkg next imgs=() pid start rc
-  [ "${2:-}" = --no-build ] && build=""
+  local m=${1:?reload MODULE} build=--build full="" pkg imgs=() start a
+  shift
+  for a in "$@"; do
+    case "$a" in
+      --no-build) build="" ;;
+      --full) full=1 ;;
+      *) die "reload: unknown option $a" ;;
+    esac
+  done
   [ -f "$STATE" ] || die "no platform: up first"
   installed_modules | grep -qx "$m" || die "$m is not installed (installed: $(installed_modules | tr '\n' ' '))"
   start=$SECONDS
@@ -427,22 +440,45 @@ cmd_reload() {
   pkg="$(package "$m")" || die "the package of $m"
   images "$m" $build >/dev/null || die "the images of $m"
   mapfile -t imgs <"$DEV/images/$m"
-  next="$(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
-  say "updating $m (platform $next) by the agent's update engine"
-  # shellcheck disable=SC2024 # the log is this user's
-  sudo -n "$BIN/update_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" --helper "$PIN_BUSYBOX" \
-    "$next" "$pkg" "${imgs[@]}" >>"$DEV/logs/agent" 2>&1 &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do lake_role_backups; sleep 3; done # the lake machine's part
-  wait "$pid"
-  rc=$?
-  [ "$rc" = 0 ] || die "the update failed: $(tail -3 "$DEV/logs/agent")"
+  if [ -n "$full" ]; then
+    reload_full "$m" "$pkg" "${imgs[@]}"
+  else
+    reload_one "$m" "$pkg" "${imgs[@]}"
+  fi
   if [ "$m" = lake-rustfs ]; then # the lake machine runs the new package too
     cp -r "$DEV/packages/lake-rustfs"/. "$DEV/lake/" && lake_compose up --detach --wait >>"$DEV/logs/lake-up" 2>&1
     lake_fwd
   fi
   loopbacks
   say "$m reloaded in $((SECONDS - start)) s: $(tail -1 "$DEV/logs/agent")"
+}
+
+reload_one() { # MODULE PACKAGE IMAGE=REF...
+  local m=$1 pkg=$2 ex
+  shift 2
+  ex="${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}/module_offline"
+  [ "$ex" -nt "$BIN/module_offline" ] && cp "$ex" "$BIN/module_offline"
+  # The agent extracts a version's folder again only when its file list
+  # changed: removed first, so a file changed at the same version is taken.
+  sudo -n rm -rf -- "$R/opt/quality-data/$m/$(basename "$pkg" .tar.gz)"
+  say "reloading $m alone (module_offline reload)"
+  agent reload "$m" "$pkg" "$@" ||
+    die "the reload failed: $(tail -3 "$DEV/logs/agent") (an older module_offline? cargo build -j 2 -p agent --example module_offline)"
+}
+
+reload_full() { # MODULE PACKAGE IMAGE=REF...
+  local m=$1 pkg=$2 next pid rc
+  shift 2
+  next="$(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
+  say "updating $m (platform $next) by the agent's update engine"
+  # shellcheck disable=SC2024 # the log is this user's
+  sudo -n "$BIN/update_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" --helper "$PIN_BUSYBOX" \
+    "$next" "$pkg" "$@" >>"$DEV/logs/agent" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do lake_role_backups; sleep 3; done # the lake machine's part
+  wait "$pid"
+  rc=$?
+  [ "$rc" = 0 ] || die "the update failed: $(tail -3 "$DEV/logs/agent")"
 }
 
 # --- status, logs, web-dev, down -----------------------------------------------------
