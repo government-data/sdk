@@ -230,8 +230,9 @@ web_cert() {
 # module container on qd-dev-edge gets a forwarder in its own network
 # namespace, 127.0.0.1:443 to the core's Traefik on host-gateway (TLS
 # passed through), so the module reaches the issuer as a browser does. Not
-# where a service listens on 443 itself (Trino), nor on the host's network
-# (Alloy: the host's 127.0.0.1:443 is the core's Traefik already). Made
+# where a service listens on 443 itself (Trino's coordinator: see
+# coordinator_issuer), nor on the host's network (Alloy: the host's
+# 127.0.0.1:443 is the core's Traefik already). Made
 # again after anything recreates or restarts a module's containers.
 loopbacks() {
   # What an update or a restart undoes, made again first (every caller is after one).
@@ -256,7 +257,7 @@ EOF
     for c in $(docker ps --filter "label=com.docker.compose.project=$m" --format '{{.Names}}'); do
       case "$m:$c" in "$LAKEP:$LAKEP-rustfs-"*) ;; "$LAKEP:"*) continue ;; esac # the lake: RustFS's sign-in only
       case "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" in host | container:*) continue ;; esac
-      case "$c" in engine-trino-coordinator-*) continue ;; esac
+      case "$c" in engine-trino-coordinator-*) coordinator_issuer "$c"; continue ;; esac
       docker container inspect "qd-dev-loop-$c" >/dev/null 2>&1 && continue
       docker run -d --name "qd-dev-loop-$c" --restart unless-stopped --network "container:$c" \
         --label "qd-dev.joins=$(docker inspect -f '{{.Id}}' "$c")" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
@@ -264,6 +265,23 @@ EOF
         say "no forwarder for $c"
     done
   done
+}
+
+# Trino's coordinator listens on 443 itself, so it gets no forwarder, and curl
+# takes `localhost` for the loopback whatever /etc/hosts says: the
+# coordinator could not fetch the issuer's keys (https://localhost/api/oauth/jwks)
+# and refused every job token. Its entrypoint fetches them with curl, as the
+# image's user, whose HOME is /tmp: a .curlrc there connects `localhost` on
+# the web's port to the core's Traefik on host-gateway, the way an
+# installation maps the issuer's host (QD_OIDC_HOST) to host-gateway. Only
+# that curl reads it (Trino itself is Java); the name, its certificate and
+# the Host header stay the issuer's. In the container's own layer: made
+# again with each round of forwarders; the keys load at the entrypoint's
+# next refresh (TRINO_JWKS_REFRESH_SECONDS, 300 s).
+coordinator_issuer() { # CONTAINER
+  local rc="connect-to = \"localhost:$PORT:$GW:$PORT\""
+  [ "$(docker exec "$1" cat /tmp/.curlrc 2>/dev/null)" = "$rc" ] && return 0
+  docker exec -i "$1" bash -c 'cat >/tmp/.curlrc' <<<"$rc" || say "no issuer route for $1"
 }
 
 # --- up -------------------------------------------------------------------------

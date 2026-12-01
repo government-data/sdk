@@ -172,7 +172,12 @@ What a development machine does differently, with the reason:
   Each module container gets a forwarder in its network namespace
   (`qd-dev-loop-<container>`, about 16 MiB each), 127.0.0.1:443 to the
   core's Traefik. Not for Trino's coordinator (it listens on 443) nor Alloy
-  (host network). `refresh` makes them again.
+  (host network). `refresh` makes them again. The coordinator fetches the
+  issuer's keys with curl, which takes `localhost` for its own loopback:
+  a `.curlrc` in its HOME (`/tmp`, the container's layer) connects
+  `localhost:443` to the core's Traefik on host-gateway, as an
+  installation maps the issuer's host there; made with the forwarders,
+  the keys load at the next refresh (5 min).
 - PostgreSQL and Dolt have no TLS (`QD_DB_SSLMODE=disable` in those
   modules' `.env`).
 - No node agent: the lake machine's role runs from its package, its name
