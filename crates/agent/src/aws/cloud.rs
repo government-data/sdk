@@ -9,7 +9,7 @@ use index_model::IndexKey;
 use updater::engine::{is_newer, CloudError, Offer, OfferedPackage};
 use updater::state::Outcome;
 
-use super::client::{Account, AwsError, Bucket};
+use super::client::{AwsError, Bucket};
 use super::credentials::{Cached, SigningHelper};
 use super::ecr::Ecr;
 use super::http::Https;
@@ -59,11 +59,17 @@ impl AwsCloud {
             role_arn: config.aws.role_arn.clone(),
             region: config.aws.region.clone(),
         };
-        let account = Rc::new(Account::new(
+        // The development mode (decision 0023): an emulator's endpoint and
+        // the environment's credentials, only while its variable is set.
+        let (account, dev) = aws_client::dev::account(
             &config.aws.region,
             Box::new(Cached::new(helper)),
             Box::new(Https::default()),
-        ));
+        )?;
+        if let Some(dev) = &dev {
+            tracing::warn!("{}", dev.warning());
+        }
+        let account = Rc::new(account);
         Ok(Self {
             installation: config.installation.clone(),
             bucket: Bucket::new(account.clone(), &config.aws.bucket),
@@ -75,7 +81,7 @@ impl AwsCloud {
             },
             packages_dir: paths.packages_dir(),
             puller: Box::new(Docker::default()),
-            tools: vec![config.helper_image()],
+            tools: vec![config.helper_image_in(dev.as_ref())],
         })
     }
 }

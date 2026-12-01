@@ -7,6 +7,7 @@ use std::rc::Rc;
 use chrono::Utc;
 
 use crate::credentials::CredentialSource;
+use crate::dev::DevEndpoint;
 use crate::http::{Request, Response, Transport};
 use crate::sigv4::{payload_hash, sign, uri_encode};
 
@@ -38,12 +39,15 @@ pub struct Account {
     region: String,
     credentials: Box<dyn CredentialSource>,
     transport: Box<dyn Transport>,
+    /// The development mode's one endpoint ([`crate::dev`]), or AWS's own.
+    endpoint: Option<DevEndpoint>,
 }
 
 impl std::fmt::Debug for Account {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Account")
             .field("region", &self.region)
+            .field("endpoint", &self.endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -58,11 +62,35 @@ impl Account {
             region: region.into(),
             credentials,
             transport,
+            endpoint: None,
         }
+    }
+
+    /// Every call to `endpoint` instead of AWS's own endpoints (the
+    /// development mode, [`crate::dev`]); `None` keeps AWS's.
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: Option<DevEndpoint>) -> Self {
+        self.endpoint = endpoint;
+        self
     }
 
     pub fn region(&self) -> &str {
         &self.region
+    }
+
+    /// The development mode's endpoint, when the account is in it.
+    pub fn endpoint(&self) -> Option<&DevEndpoint> {
+        self.endpoint.as_ref()
+    }
+
+    /// The base URL of a service whose AWS host is
+    /// `<prefix>.<region>.amazonaws.com` (`kms`, `api.ecr`, …), without a
+    /// trailing `/`: the development endpoint when there is one.
+    pub fn service_url(&self, prefix: &str) -> String {
+        match &self.endpoint {
+            Some(e) => e.url().to_string(),
+            None => format!("https://{prefix}.{}.amazonaws.com", self.region),
+        }
     }
 
     /// Sign `request` for `service` and send it; `what` names it in errors.
@@ -114,13 +142,20 @@ impl Bucket {
         }
     }
 
+    /// The bucket's URL, without a trailing `/`: virtual-hosted at AWS,
+    /// path style at the development endpoint (an emulator's one host).
+    fn base(&self) -> String {
+        match &self.account.endpoint {
+            Some(e) => format!("{}/{}", e.url(), self.bucket),
+            None => format!(
+                "https://{}.s3.{}.amazonaws.com",
+                self.bucket, self.account.region
+            ),
+        }
+    }
+
     fn url(&self, key: &str) -> String {
-        format!(
-            "https://{}.s3.{}.amazonaws.com/{}",
-            self.bucket,
-            self.account.region,
-            uri_encode(key, true)
-        )
+        format!("{}/{}", self.base(), uri_encode(key, true))
     }
 
     /// `GetObject`.
@@ -187,12 +222,9 @@ impl Bucket {
         request
             .headers
             .push(("x-amz-content-sha256".into(), payload_hash(&request.body)));
-        let what = format!(
-            "{} s3://{}{}",
-            request.method,
-            self.bucket,
-            path_of(&request.url)
-        );
+        let base = self.base();
+        let path = request.url.strip_prefix(&base).unwrap_or(&request.url);
+        let what = format!("{} s3://{}{path}", request.method, self.bucket);
         (what, request)
     }
 }
@@ -216,11 +248,6 @@ fn elements(xml: &str, tag: &str) -> Vec<String> {
         rest = &after[end + close.len()..];
     }
     out
-}
-
-fn path_of(url: &str) -> &str {
-    url.find(".amazonaws.com")
-        .map_or(url, |i| &url[i + ".amazonaws.com".len()..])
 }
 
 /// A 2xx answer, or the error its status and S3 code say.

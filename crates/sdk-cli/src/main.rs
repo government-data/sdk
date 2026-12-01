@@ -45,7 +45,11 @@ commands:
       its modules' packages, sign the index with the KMS key (the SHA-256,
       MessageType=DIGEST) and write it with its .sig once the signature
       verifies with the index key (FILE, PEM, or else KMS's public key).
-      AWS credentials come from the environment.";
+      AWS credentials come from the environment.
+
+Development only: with QD_DEV_AWS_ENDPOINT=http://host:port set, publish and
+revoke call that AWS emulator (Floci) instead of AWS; new-installation calls
+no AWS and takes the emulator's outputs file. Never set it for a real account.";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -104,9 +108,21 @@ fn new_installation(args: &Args) -> Result<(), String> {
     use rand_core::RngCore;
     use sdk_cli::new_installation::{default_outputs, make, Request};
 
-    let outputs = match args.get("outputs") {
-        Some(file) => PathBuf::from(file),
-        None => default_outputs(std::env::var_os("HOME").as_deref())?,
+    // The development mode (decision 0023) never takes the real outputs'
+    // default: its code is for the emulator's outputs file.
+    let dev = aws_client::dev::DevEndpoint::from_env()?;
+    if let Some(dev) = &dev {
+        eprintln!("warning   {}", dev.warning());
+    }
+    let outputs = match (args.get("outputs"), &dev) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(_)) => {
+            return Err(format!(
+                "--outputs is required while {} is set: the emulator's outputs file",
+                aws_client::dev::VARIABLE
+            ))
+        }
+        (None, None) => default_outputs(std::env::var_os("HOME").as_deref())?,
     };
     let text = pki::read(&outputs)?;
     let mut random = [0u8; 10];
@@ -213,11 +229,7 @@ fn revoke(args: &Args) -> Result<(), String> {
         next.number,
         next.serials.len()
     );
-    let account = std::rc::Rc::new(aws_client::client::Account::new(
-        region,
-        Box::new(aws_client::credentials::Environment),
-        Box::new(aws_client::http::Https::default()),
-    ));
+    let account = std::rc::Rc::new(dev_account(region)?);
     let ra = aws_client::rolesanywhere::RolesAnywhere::new(account);
     let name = args.get("name").unwrap_or("installations");
     match upload(&ra, name, trust_anchor, &next.pem).map_err(|e| format!("Roles Anywhere: {e}"))? {
@@ -230,8 +242,22 @@ fn revoke(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// The account the environment's credentials reach: AWS, or the emulator
+/// of the development mode (decision 0023), said loudly.
+fn dev_account(region: &str) -> Result<aws_client::client::Account, String> {
+    let (account, dev) = aws_client::dev::account(
+        region,
+        Box::new(aws_client::credentials::Environment),
+        Box::new(aws_client::http::Https::default()),
+    )?;
+    if let Some(dev) = dev {
+        eprintln!("warning   {}", dev.warning());
+    }
+    Ok(account)
+}
+
 fn publish(args: &Args) -> Result<(), String> {
-    use aws_client::client::{Account, Bucket};
+    use aws_client::client::Bucket;
     use aws_client::kms::Kms;
     use index_model::{Channel, IndexKey};
 
@@ -241,11 +267,7 @@ fn publish(args: &Args) -> Result<(), String> {
         other => return Err(format!("--channel {other:?}: stable or patch")),
     };
     let release = sdk_cli::publish::input::read(Path::new(args.one("a platform version file")?))?;
-    let account = std::rc::Rc::new(Account::new(
-        args.required("region")?,
-        Box::new(aws_client::credentials::Environment),
-        Box::new(aws_client::http::Https::default()),
-    ));
+    let account = std::rc::Rc::new(dev_account(args.required("region")?)?);
     let kms = Kms::new(account.clone(), args.required("kms-key")?);
     let key = match args.get("index-key") {
         Some(file) => IndexKey::from_public_key_pem(&pki::read(Path::new(file))?),

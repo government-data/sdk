@@ -70,7 +70,7 @@ impl Kms {
         body: &serde_json::Value,
         what: &str,
     ) -> Result<T, AwsError> {
-        let url = format!("https://kms.{}.amazonaws.com/", self.account.region());
+        let url = format!("{}/", self.account.service_url("kms"));
         let mut request = Request::new("POST", &url);
         request.headers.extend([
             ("content-type".into(), "application/x-amz-json-1.1".into()),

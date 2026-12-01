@@ -158,16 +158,28 @@ impl Config {
 impl Config {
     /// The helper image: the file's, or busybox mirrored in the
     /// installation's registry (the account of `aws.role_arn`, in
-    /// `aws.region`), pinned by [`HELPER_DIGEST`].
+    /// `aws.region`), pinned by [`HELPER_DIGEST`]. In the development mode
+    /// (decision 0023) that registry is the emulator's.
     pub fn helper_image(&self) -> String {
+        self.helper_image_in(
+            aws_client::dev::DevEndpoint::from_env()
+                .ok()
+                .flatten()
+                .as_ref(),
+        )
+    }
+
+    /// [`Config::helper_image`] with the development endpoint given.
+    pub fn helper_image_in(&self, dev: Option<&aws_client::dev::DevEndpoint>) -> String {
         if let Some(image) = &self.helper_image {
             return image.clone();
         }
         let account = self.aws.role_arn.split(':').nth(4).unwrap_or_default();
-        format!(
-            "{account}.dkr.ecr.{}.amazonaws.com/{HELPER_REPOSITORY}@{HELPER_DIGEST}",
-            self.aws.region
-        )
+        let host = match dev {
+            Some(dev) => dev.registry_host(account, &self.aws.region),
+            None => format!("{account}.dkr.ecr.{}.amazonaws.com", self.aws.region),
+        };
+        format!("{host}/{HELPER_REPOSITORY}@{HELPER_DIGEST}")
     }
 }
 
@@ -304,9 +316,17 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
     #[test]
     fn the_helper_image_defaults_to_busybox_in_the_installation_s_registry() {
         assert_eq!(
-            Config::parse(EXAMPLE).unwrap().helper_image(),
+            Config::parse(EXAMPLE).unwrap().helper_image_in(None),
             format!(
                 "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/tools/busybox@{HELPER_DIGEST}"
+            )
+        );
+        // The development mode's registry is the emulator's (decision 0023).
+        let dev = aws_client::dev::DevEndpoint::parse("http://127.0.0.1:4566").unwrap();
+        assert_eq!(
+            Config::parse(EXAMPLE).unwrap().helper_image_in(Some(&dev)),
+            format!(
+                "123456789012.dkr.ecr.us-east-1.localhost:4566/quality-data/tools/busybox@{HELPER_DIGEST}"
             )
         );
         let own = format!("r.example:5000/tools/bb@sha256:{}", "b".repeat(64));

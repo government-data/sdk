@@ -51,10 +51,7 @@ impl RolesAnywhere {
     }
 
     fn url(&self, path: &str) -> String {
-        format!(
-            "https://rolesanywhere.{}.amazonaws.com{path}",
-            self.account.region()
-        )
+        format!("{}{path}", self.account.service_url("rolesanywhere"))
     }
 
     /// `ListCrls`, every page.

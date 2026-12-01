@@ -71,7 +71,7 @@ impl Ecr {
     }
 
     fn request(&self, action: &str, body: &serde_json::Value) -> Request {
-        let url = format!("https://api.ecr.{}.amazonaws.com/", self.account.region());
+        let url = format!("{}/", self.account.service_url("api.ecr"));
         let mut request = Request::new("POST", &url);
         request.headers.extend([
             ("content-type".into(), "application/x-amz-json-1.1".into()),
@@ -143,6 +143,7 @@ impl Ecr {
         let host = data
             .proxy_endpoint
             .trim_start_matches("https://")
+            .trim_start_matches("http://")
             .trim_end_matches('/')
             .to_string();
         let expires_at = data
