@@ -54,7 +54,10 @@ DOMAIN="${QS_VERIFY_DOMAIN:-qd.qs-verify.test}"
 INTERNAL_DOMAIN="${QS_VERIFY_INTERNAL_DOMAIN:-qs-verify-internal.test}"
 CN="${QS_VERIFY_CORE_NAME:-qs-verify-core}"
 EDGE="${QS_VERIFY_EDGE:-data-quality-edge}"
-WEB="https://$DOMAIN:$PORT"
+# The public origin as browsers send it: no port when it is the default 443,
+# or OAuth redirect URIs registered with ":443" never match a module's.
+WEB="https://$DOMAIN"
+[ "$PORT" = 443 ] || WEB="$WEB:$PORT"
 API_URL="https://$INTERNAL_DOMAIN:$IPORT/api"
 ADMIN_EMAIL=admin@qs-verify.test
 ADMIN_PASSWORD="Qs-Verify-$RANDOM$RANDOM-Pw1"
