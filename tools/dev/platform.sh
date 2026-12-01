@@ -54,6 +54,11 @@ ADMIN_PASSWORD="Qd-Dev-$(openssl rand -hex 12)-Pw1"
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "quality-data")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
+# The agent reads Docker's group from the socket under its root and writes
+# it into every module's .env as QD_DOCKER_GID; under $R there is none, so
+# Alloy got the compose file's default group and could not read the
+# containers' logs. A link to the host's socket gives the agent its group.
+docker_socket_link() { mkdir -p "$R/var/run" && ln -sfn /var/run/docker.sock "$R/var/run/docker.sock"; }
 # shellcheck disable=SC2024 # the log is this user's, written by this shell
 agent() { sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" "$@" >>"$DEV/logs/agent" 2>&1; }
 
@@ -342,6 +347,7 @@ fresh_up() {
   cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
 {"version": "1.0.0", "modules": {"quality-data": {"version": "$api", "images": {}}}, "order": ["quality-data"]}
 EOF
+  docker_socket_link
   # Its files as the agent lays a module out (a backup packs them): the
   # version's folder and `current` a link to it.
   mv "$CORE/current" "$CORE/$api" && ln -s "$api" "$CORE/current"
@@ -424,6 +430,7 @@ cmd_reload() {
   installed_modules | grep -qx "$m" || die "$m is not installed (installed: $(installed_modules | tr '\n' ' '))"
   start=$SECONDS
   wait_for_builds
+  docker_socket_link
   pkg="$(package "$m")" || die "the package of $m"
   images "$m" $build >/dev/null || die "the images of $m"
   mapfile -t imgs <"$DEV/images/$m"
