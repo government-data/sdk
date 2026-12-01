@@ -18,6 +18,7 @@
 //! | a module's clients, purge and audit | [`modules`] (decision 0009) |
 //! | `GET /updater/v1/modules/{module}/gates` | a route `via: gate`'s machine ([`crate::gate_routes`], decision 0009) |
 //! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
+//! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
 
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ use updater::state::State;
 
 use crate::host::{Api, Features, InstalledModule};
 
+pub mod configuration;
 pub mod internal_files;
 pub mod modules;
 pub mod renew;
