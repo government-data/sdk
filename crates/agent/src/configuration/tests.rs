@@ -17,7 +17,7 @@ const REPOSITORY: &str = "example-org/example-config";
 
 /// A release's archive: one dataset, its rules and a dashboard, version
 /// `version`, with `rule` as its rules file's text.
-fn archive(version: &str, rule: &str) -> Vec<u8> {
+pub(super) fn archive(version: &str, rule: &str) -> Vec<u8> {
     let mut files: BTreeMap<String, Vec<u8>> = [
         ("catalog/datasets/people.yaml", "dataset: people\n"),
         ("catalog/rules/people/Email.yaml", rule),
@@ -53,13 +53,13 @@ fn archive(version: &str, rule: &str) -> Vec<u8> {
 /// The core as the tests want it: what a `PUT` answers, then what `GET`
 /// says of each release.
 #[derive(Default)]
-struct Fake {
+pub(super) struct Fake {
     busy_engine: Cell<bool>,
-    repository: RefCell<Option<String>>,
-    state: RefCell<ConfigState>,
+    pub(super) repository: RefCell<Option<String>>,
+    pub(super) state: RefCell<ConfigState>,
     kept: RefCell<BTreeMap<String, Vec<u8>>>,
     submitted: RefCell<Vec<Submission>>,
-    put_answer: RefCell<String>,
+    pub(super) put_answer: RefCell<String>,
     core: RefCell<BTreeMap<String, String>>,
     imported: Cell<u32>,
     reported: Cell<u32>,
@@ -69,7 +69,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let f = Self::default();
         *f.repository.borrow_mut() = Some(REPOSITORY.into());
         *f.put_answer.borrow_mut() = "applied".into();

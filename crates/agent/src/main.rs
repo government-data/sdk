@@ -43,6 +43,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
         rest: Vec::new(),
     };
     while let Some(arg) = args.next() {
+        // `config init|apply|status` take their own options.
+        if a.command.as_deref() == Some("config") && !matches!(arg.as_str(), "-h" | "--help") {
+            a.rest.push(arg);
+            continue;
+        }
         match arg.as_str() {
             "--root" => match args.next() {
                 Some(dir) => a.paths = Paths::under(&PathBuf::from(dir)),
@@ -101,7 +106,8 @@ fn main() -> ExitCode {
     let paths = &a.paths;
     match a.command.as_deref() {
         Some("enrol") => enrol(paths, a.installation.as_deref()),
-        Some("config") => config(paths),
+        Some("config") if a.rest.is_empty() => config(paths),
+        Some("config") => configuration(paths, &a.rest),
         Some("check") => match agent::check::run(paths, a.installed.as_deref(), a.download) {
             Ok(()) => {
                 println!("check           PASS");
@@ -216,6 +222,31 @@ fn enrol(paths: &Paths, installation: Option<&str>) -> ExitCode {
     );
     print!("{}", done.request_pem);
     ExitCode::SUCCESS
+}
+
+/// `config init|apply|status`: an entity's configuration release
+/// (decision 0024), applied by this agent.
+fn configuration(paths: &Paths, rest: &[String]) -> ExitCode {
+    let mut confirm = |question: &str| {
+        use std::io::Write;
+        print!("{question}");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        matches!(answer.trim(), "y" | "Y" | "yes")
+    };
+    match agent::configuration::cli::command(paths, rest, &mut confirm) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Read and check the settings, and say what they point at.

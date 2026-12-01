@@ -24,6 +24,7 @@ use config_model::{sha256_hex, sums, Expected, Release};
 use crate::api::configuration::{Answer, DatasetBody, Overview, RulesFile, Submission};
 
 pub mod archive;
+pub mod cli;
 pub mod files;
 pub mod state;
 
@@ -271,5 +272,7 @@ pub fn round(host: &dyn ConfigHost) -> Result<Option<Current>, String> {
     }
 }
 
+#[cfg(test)]
+mod cli_tests;
 #[cfg(test)]
 mod tests;
