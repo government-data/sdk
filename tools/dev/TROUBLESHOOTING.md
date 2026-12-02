@@ -57,6 +57,37 @@ included, and the CA (the browser's trust goes with it). Ask before
 running it. To free the disk of the build caches too:
 `docker volume rm qd-dev-cargo` and the `qd-dev-target-*` volumes.
 
+### Lake reads fail: "x509: certificate has expired"
+
+Every Trino query that reads the lake fails with
+`ICEBERG_CANNOT_OPEN_SPLIT`, so Superset's dashboards and the jobs that
+read through Trino fail too, and the worker's proxy logs
+`x509: certificate has expired or is not yet valid`:
+
+```sh
+docker logs --since 10m qd-dev-trino-1-lake-proxy-1 2>&1 | grep -c x509
+tools/dev/platform.sh status   # each stand-in's certificate and the time it has left
+```
+
+The lake machine and the Trino worker are stand-ins: no node agent runs
+for them, and their certificates last 24 hours. The data is not touched;
+the gate and the worker's proxy only refuse each other's certificate.
+`up` and `reload` renew them when due, but a platform left running for a
+day without either lets them expire, and an expired certificate cannot
+renew itself (the internal entry point refuses it). In a terminal:
+
+```sh
+tools/dev/platform.sh renew
+```
+
+It retires each expired machine and joins it again under its name, as an
+administrator does in Settings, so it asks for an administrator's email
+and password (sent to the core's sign-in, never kept), then puts the new
+certificate where the lake machine's role and the worker read it. RustFS,
+the gate and the adapter take it within 30 s, Trino within a minute and
+its proxy at once. Nothing is restarted. Run `renew` (or `status`) once a
+day while the platform stays up, so they renew before they expire.
+
 ## Known open issues
 
 ### RustFS metrics on a single host
@@ -106,6 +137,7 @@ file or the rule alone.
 | Trino's lake reads say "unknown access key" | `logs agent` | an old `module_offline`: rebuild the examples, then `reload` the module |
 | Grafana shows no container logs | `QD_DOCKER_GID` in observability's `.env` | `$DEV/root/var/run/docker.sock` missing: `reload observability` |
 | The lake console lists no bucket | `logs gate-routes` under `$DEV/logs` | `refresh` writes the gate routes again |
+| Trino lake reads fail with `ICEBERG_CANNOT_OPEN_SPLIT` | `logs` of `qd-dev-trino-1-lake-proxy-1` for `x509` | the stand-ins' certificates expired: [`renew`](#lake-reads-fail-x509-certificate-has-expired) |
 | `up` waits forever | its "waiting:" line | a compiler or a `qs-verify-…` container runs |
 | `up` refuses a port | its message | another stack holds it; stop that stack yourself |
 | A reload failed | `tools/dev/platform.sh logs agent` | the last lines name the step |

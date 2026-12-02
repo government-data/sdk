@@ -164,6 +164,7 @@ tools/dev/platform.sh reload MODULE [--no-build] [--full]
 tools/dev/platform.sh core-update --core-checkout DIR
 tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
 tools/dev/platform.sh refresh [MODULE]
+tools/dev/platform.sh renew [--force]
 tools/dev/platform.sh web-dev on|off
 tools/dev/platform.sh down [--purge]
 ```
@@ -214,6 +215,16 @@ tools/dev/platform.sh down [--purge]
   the lake console's sign-in, the coordinator's `.curlrc`). Run it after a
   module's containers were recreated by hand. It is not in the script's
   usage text.
+- **`renew [--force]`** renews the stand-in machines' certificates (the
+  lake machine's and the Trino worker's), which no node agent renews here
+  and which last 24 hours: as `qd-node` does, a new key and certificate
+  over the renew route when under two thirds is left (`--force`: now),
+  then each copy a module reads replaced and its reader told. `up` (of a
+  platform made before) and `reload` run it first; `status` shows the
+  time each has left and warns under 6 hours. An expired certificate
+  cannot renew: `renew`, in a terminal, retires that machine and joins it
+  again under its name, which asks for an administrator's sign-in (see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md#lake-reads-fail-x509-certificate-has-expired)).
 - **`web-dev on|off`**: see [Hot reload of the core's web](#hot-reload-of-the-cores-web).
 - **`down`** stops everything and keeps the volumes and `$DEV`; `up`
   starts it again.
