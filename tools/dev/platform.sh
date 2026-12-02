@@ -11,6 +11,7 @@
 #   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
 #   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
+#   tools/dev/platform.sh renew [--force]   # the lake machine's and the Trino worker's certificates
 #   tools/dev/platform.sh down [--purge]
 #
 # Names: containers, networks and volumes qd-dev-…, except the Compose
@@ -40,6 +41,8 @@ WORK="$DEV"
 . "$HERE/lib/lake.sh"
 # shellcheck source=tools/dev/lib/node.sh
 . "$HERE/lib/node.sh"
+# shellcheck source=tools/dev/lib/renew.sh
+. "$HERE/lib/renew.sh"
 # shellcheck source=tools/dev/lib/core.sh
 . "$HERE/lib/core.sh"
 # shellcheck source=tools/dev/lib/floci.sh
@@ -444,6 +447,7 @@ cmd_up() {
     say "starting the platform made before (down --purge to make it again)"
     check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 6000 || echo 2500)}"
     start_all
+    renew_stand_ins --auto # no qd-node renews them (lib/renew.sh)
   else
     check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 6000 || echo 2500)}"
     check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
@@ -482,6 +486,7 @@ cmd_reload() {
   [ -f "$STATE" ] || die "no platform: up first"
   installed_modules | grep -qx "$m" || die "$m is not installed (installed: $(installed_modules | tr '\n' ' '))"
   start=$SECONDS
+  renew_stand_ins --auto
   wait_for_builds
   docker_socket_link
   pkg="$(package "$m")" || die "the package of $m"
@@ -574,6 +579,7 @@ cmd_status() {
     say "  $m $(sudo -n jq -r ".modules[\"$m\"].version" "$R/var/lib/quality-data/updater/installed.json"):" \
       "$(docker compose -p "$m" ps -a --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ')"
   done
+  renew_warn
   say "memory of its containers: $(memory_mib) MiB in all"
 }
 
@@ -642,6 +648,7 @@ case "${1:-}" in
   core-update) shift; cmd_core_update "$@" ;;
   config) shift; cmd_config "$@" ;;
   status) cmd_status ;;
+  renew) shift; [ -f "$STATE" ] || die "no platform: up first"; renew_stand_ins "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
   refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand

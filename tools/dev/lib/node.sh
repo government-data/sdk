@@ -13,30 +13,45 @@
 # the core's); the registry's token is invented (no registry is pulled
 # from: the images are local).
 
+admin_login() { # JAR: a person's session in JAR (ADMIN_EMAIL, ADMIN_PASSWORD, never on a command line); its CSRF token
+  local csrf
+  QD_E="$ADMIN_EMAIL" QD_P="$ADMIN_PASSWORD" jq -n '{email: env.QD_E, password: env.QD_P}' |
+    core_web /api/auth/login -o /dev/null -c "$1" -H 'content-type: application/json' -d @-
+  csrf="$(awk '$6 == "csrf" { print $7 }' "$1" 2>/dev/null)"
+  [ -n "$csrf" ] || return 1
+  printf '%b' "${csrf//%/\\x}"
+}
+
+admin_call() { # JAR CSRF PATH [curl args]: as that person
+  core_web "$3" -b "$1" -H "x-csrf-token: $2" -H 'content-type: application/json' "${@:4}"
+}
+
+machine_store() { # NAME CRT KEY: its machine.pem (the certificate, then the key) and machine.crt, written aside and renamed
+  local d="$DEV/machines/$1"
+  install -m 0600 /dev/null "$d/.machine.pem.new" && cat "$2" "$3" >"$d/.machine.pem.new" &&
+    mv -f "$d/.machine.pem.new" "$d/machine.pem" && install -m 0640 "$2" "$d/machine.crt"
+}
+
 machine_join() { # NAME ROLE: joined and approved, its machine.pem in $DEV/machines/NAME
   local name=$1 role=$2 jar="$DEV/setup.jar" csrf token id d="$DEV/machines/$1"
-  core_web /api/auth/login -o /dev/null -c "$jar" -H 'content-type: application/json' \
-    -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}"
-  csrf="$(awk '$6 == "csrf" { print $7 }' "$jar")"
-  csrf="$(printf '%b' "${csrf//%/\\x}")"
-  as_admin() { core_web "$1" -b "$jar" -H "x-csrf-token: $csrf" -H 'content-type: application/json' "${@:2}"; }
-  token="$(as_admin /api/machines/join-tokens -d "{\"role\":\"$role\",\"pool\":\"default\"}" | jq -r '.token // empty')"
-  [ -n "$token" ] || { echo "no join token for a $role machine"; return 1; }
+  csrf="$(admin_login "$jar")" || { rm -f "$jar"; echo "the administrator's sign-in was refused"; return 1; }
+  token="$(admin_call "$jar" "$csrf" /api/machines/join-tokens -d "{\"role\":\"$role\",\"pool\":\"default\"}" | jq -r '.token // empty')"
+  [ -n "$token" ] || { rm -f "$jar"; echo "no join token for a $role machine"; return 1; }
   mkdir -p "$d"
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$name" \
     -keyout "$d/machine.key" -out "$d/req.csr" 2>/dev/null
   jq -n --arg t "$token" --arg n "$name" --rawfile c "$d/req.csr" '{token: $t, name: $n, csr: $c}' |
-    core_web /api/install/join -H 'content-type: application/json' -d @- | jq -r .certificate >"$d/machine.crt"
-  id="$(as_admin /api/machines | jq -r --arg n "$name" '.. | objects | select(.name? == $n) | .id' | head -1)"
-  as_admin "/api/machines/$id/approve" -X POST -o /dev/null
+    core_web /api/install/join -H 'content-type: application/json' -d @- | jq -r .certificate >"$d/req.crt"
+  # A machine joined again under its name: the one not retired.
+  id="$(admin_call "$jar" "$csrf" /api/machines |
+    jq -r --arg n "$name" '.machines[]? | select(.name == $n and .state == "pending") | .id' | head -1)"
+  admin_call "$jar" "$csrf" "/api/machines/$id/approve" -X POST -o /dev/null
   rm -f "$jar" "$d/req.csr"
-  unset -f as_admin
-  [ "$(core_sql "select state from machines where name = '$name'")" = approved ] ||
-    { echo "the $role machine $name is not approved"; return 1; }
-  cat "$d/machine.crt" "$d/machine.key" >"$d/machine.pem"
-  rm -f "$d/machine.key"
+  [ "$(core_sql "select state from machines where name = '$name' and state <> 'retired'")" = approved ] ||
+    { rm -f "$d/machine.key" "$d/req.crt"; echo "the $role machine $name is not approved"; return 1; }
+  machine_store "$name" "$d/req.crt" "$d/machine.key"
+  rm -f "$d/machine.key" "$d/req.crt"
   cp "$DEV/traefik/machines-ca.crt" "$d/ca.crt"
-  chmod 0600 "$d/machine.pem"
 }
 
 machine_call() { # NAME METHOD PATH [curl args]: as that machine, on the internal entry point
