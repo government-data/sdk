@@ -74,19 +74,28 @@ for them, and their certificates last 24 hours. The data is not touched;
 the gate and the worker's proxy only refuse each other's certificate.
 `up` and `reload` renew them when due, but a platform left running for a
 day without either lets them expire, and an expired certificate cannot
-renew itself (the internal entry point refuses it). In a terminal:
+renew (the internal entry point refuses it at the handshake). It can be
+recovered, as a machine's node agent does (core decision 0099):
 
 ```sh
 tools/dev/platform.sh renew
 ```
 
-It retires each expired machine and joins it again under its name, as an
-administrator does in Settings, so it asks for an administrator's email
-and password (sent to the core's sign-in, never kept), then puts the new
+For each expired machine it asks the core's public entry point for a
+nonce and sends the old certificate, a new key's signing request and a
+proof signed with the old key (`/api/install/recover`), with no sign-in;
+`up` and `reload` do the same without asking. It then puts the new
 certificate where the lake machine's role and the worker read it. RustFS,
 the gate and the adapter take it within 30 s, Trino within a minute and
-its proxy at once. Nothing is restarted. Run `renew` (or `status`) once a
-day while the platform stays up, so they renew before they expire.
+its proxy at once. Nothing is restarted.
+
+A certificate that expired more than 30 days ago (`QD_RECOVER_GRACE_DAYS`
+of the core), or of a retired machine, is refused. Then, in a terminal,
+`renew` falls back to retiring the machine and joining it again under its
+name, as an administrator does in Settings: it asks for an administrator's
+email and password (sent to the core's sign-in, never kept). The core's
+audit shows each attempt (`certificate_issued` with `recover:<role>`, or
+`certificate_refused` with `recover:<reason>`).
 
 ## Known open issues
 

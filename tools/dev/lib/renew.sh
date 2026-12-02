@@ -11,9 +11,11 @@
 # route, presenting the current certificate; then each copy a module reads
 # is replaced (written aside and renamed, same owner and mode) and its
 # reader told. An expired certificate cannot renew (the internal entry
-# point refuses it at the handshake): the machine is retired and joined
-# again under its name, as an administrator does, which takes a person's
-# sign-in (asked on the terminal, never kept).
+# point refuses it at the handshake): it is recovered on the public entry
+# point with its current key, as qd-node does (core decision 0099), with
+# no sign-in. Only if that is refused (past the grace, retired) is the
+# machine retired and joined again under its name, as an administrator
+# does, which takes a person's sign-in (asked on the terminal, never kept).
 
 RENEW_WARN=$((6 * 3600)) # status, up and reload warn under this
 
@@ -64,14 +66,40 @@ machine_renew() { # NAME: a new key and certificate over the renew route, presen
   return $rc
 }
 
+machine_recover() { # NAME: its expired certificate recovered with its current key, no sign-in (core decision 0099)
+  local name=$1 d="$DEV/machines/$1" t nonce rc=1
+  t="$(mktemp -d "$d/.recover.XXXXXX")" || return 1
+  # The proof: the old key's signature over the nonce, the new request's
+  # SHA-256 exactly as sent, and the name (qd-node's recover::message).
+  if openssl pkey -in "$d/machine.pem" -out "$t/old.key" 2>/dev/null &&
+    openssl x509 -in "$d/machine.pem" -out "$t/old.crt" 2>/dev/null &&
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$name" \
+      -keyout "$t/key" -out "$t/csr" 2>/dev/null &&
+    nonce="$(core_web /api/install/recover/nonce | jq -r '.nonce // empty')" && [ -n "$nonce" ] &&
+    printf 'qd-recover-v1\n%s\n%s\n%s' "$nonce" "$(sha256sum <"$t/csr" | cut -d' ' -f1)" "$name" >"$t/msg" &&
+    openssl dgst -sha256 -sign "$t/old.key" -out "$t/sig" "$t/msg" 2>/dev/null; then
+    jq -n --rawfile c "$t/old.crt" --rawfile r "$t/csr" --arg n "$nonce" --arg p "$(base64 -w0 "$t/sig")" \
+      '{certificate: $c, csr: $r, nonce: $n, proof: $p}' |
+      core_web /api/install/recover -H 'content-type: application/json' -d @- |
+      jq -r '.certificate // empty' >"$t/crt" 2>/dev/null
+  fi
+  # The certificate is for the new key, or nothing is replaced.
+  if openssl x509 -in "$t/crt" -noout 2>/dev/null &&
+    [ "$(openssl x509 -in "$t/crt" -noout -pubkey)" = "$(openssl pkey -in "$t/key" -pubout 2>/dev/null)" ]; then
+    machine_store "$name" "$t/crt" "$t/key" && rc=0
+  fi
+  rm -rf "$t"
+  return $rc
+}
+
 # machine_rejoin NAME ROLE: retired and joined again under its name, with
 # a person's sign-in, asked once (ADMIN_EMAIL and ADMIN_PASSWORD are
 # renew_stand_ins's locals, read by admin_login here and in machine_join).
 machine_rejoin() {
   local name=$1 role=$2 jar="$DEV/setup.jar" csrf id code
   [ -t 0 ] || { say "$name: run tools/dev/platform.sh renew in a terminal (an administrator signs in)"; return 1; }
-  say "$name's certificate has expired and cannot renew: it is retired and joined again under its"
-  say "name, as an administrator does in Settings."
+  say "$name's certificate was not recovered (past the grace, or retired): it is retired and joined"
+  say "again under its name, as an administrator does in Settings."
   if [ -z "$ADMIN_PASSWORD" ]; then
     say "Sign in as an administrator (nothing is kept):"
     read -rp "  email: " ADMIN_EMAIL
@@ -110,8 +138,9 @@ stand_in_copies() { # NAME: its renewed machine.pem where its modules read it, a
 }
 
 # renew_stand_ins [--force] [--auto]: each stand-in machine's certificate
-# renewed when due (--force: now); an expired one joined again, except
-# with --auto (up, reload), which only says so.
+# renewed when due (--force: now); an expired one recovered, and only if
+# that is refused joined again, except with --auto (up, reload), which
+# then only says so.
 renew_stand_ins() {
   local force="" auto="" a n name role left failed=0
   # The person's sign-in, if an expired machine needs one (machine_rejoin); never the setup's.
@@ -128,12 +157,15 @@ renew_stand_ins() {
     name=${n%%:*} role=${n#*:}
     left="$(cert_left "$name")" || { say "$name: its certificate cannot be read"; continue; }
     if [ "$left" -le 60 ]; then
-      if [ -n "$auto" ]; then
-        say "WARNING: $name's certificate has expired: the lake cannot be read. Run tools/dev/platform.sh renew"
+      if machine_recover "$name"; then
+        say "$name's expired certificate was recovered"
+      elif [ -n "$auto" ]; then
+        say "WARNING: $name's expired certificate was not recovered: the lake cannot be read. Run tools/dev/platform.sh renew"
         continue
+      else
+        machine_rejoin "$name" "$role" || { say "$name was not joined again"; failed=1; continue; }
+        [ "$name" != "$LAKE" ] || lake_address # its address in the core, as refresh sets it
       fi
-      machine_rejoin "$name" "$role" || { say "$name was not joined again"; failed=1; continue; }
-      [ "$name" != "$LAKE" ] || lake_address # its address in the core, as refresh sets it
     elif [ -n "$force" ] || cert_due "$name"; then
       machine_renew "$name" || { say "$name's certificate was not renewed ($(hours "$left"))"; failed=1; continue; }
     else
