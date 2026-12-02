@@ -174,6 +174,28 @@ impl ConfigFiles {
     }
 }
 
+/// `dir` readable by the module that imports it, whatever the agent's
+/// umask: folders 0755, files 0644 (the release's dashboards carry no
+/// secret; the folders above stay the agent's).
+fn readable(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let set = |p: &Path, mode: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("{}: {e}", p.display()))
+    };
+    set(dir, 0o755)?;
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if meta.is_dir() {
+            readable(&path)?;
+        } else if meta.is_file() {
+            set(&path, 0o644)?;
+        }
+    }
+    Ok(())
+}
+
 /// Written whole: a new file renamed over the old one.
 fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let what = |e: std::io::Error| format!("{}: {e}", path.display());
@@ -250,6 +272,7 @@ impl ConfigHost for AgentConfigHost<'_> {
         if !release.is_dir() {
             return Ok(Dashboards::Skipped);
         }
+        readable(&release)?;
         self.dashboards
             .import(&release, &self.files.backup_dir(version))
     }
@@ -271,4 +294,30 @@ pub fn with_api<T>(
         dashboards: &compose,
     };
     f(&host)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_dashboards_are_made_readable_whatever_the_umask() {
+        let d = std::env::temp_dir().join(format!("agent-readable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("charts")).unwrap();
+        std::fs::write(d.join("charts/a.yaml"), "a").unwrap();
+        for (p, m) in [
+            (d.join("charts/a.yaml"), 0o600),
+            (d.join("charts"), 0o700),
+            (d.clone(), 0o700),
+        ] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        }
+        super::readable(&d).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&d), 0o755);
+        assert_eq!(mode(&d.join("charts")), 0o755);
+        assert_eq!(mode(&d.join("charts/a.yaml")), 0o644);
+        std::fs::remove_dir_all(d).unwrap();
+    }
 }
