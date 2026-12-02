@@ -222,8 +222,11 @@ tools/dev/platform.sh down [--purge]
   then each copy a module reads replaced and its reader told. `up` (of a
   platform made before) and `reload` run it first; `status` shows the
   time each has left and warns under 6 hours. An expired certificate
-  cannot renew: `renew`, in a terminal, retires that machine and joins it
-  again under its name, which asks for an administrator's sign-in (see
+  cannot renew: it is recovered on the public entry point with its old
+  key, as `qd-node` does, with no sign-in (`up` and `reload` too). Only if
+  that is refused does `renew`, in a terminal, retire that machine and
+  join it again under its name, which asks for an administrator's sign-in
+  (see
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md#lake-reads-fail-x509-certificate-has-expired)).
 - **`web-dev on|off`**: see [Hot reload of the core's web](#hot-reload-of-the-cores-web).
 - **`down`** stops everything and keeps the volumes and `$DEV`; `up`
