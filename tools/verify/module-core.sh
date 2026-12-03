@@ -216,6 +216,10 @@ EOF
   local up=""
   for _ in $(seq 60); do
     docker logs "$CN-api" 2>&1 | grep -q '"msg":"listening"' && { up=yes; break; }
+    # Or its health answers: the line above is INFO, absent when the API
+    # logs at a higher level.
+    docker run --rm --network "container:$CN-api" "${PIN_BUSYBOX:-busybox}" \
+      wget -q -O /dev/null -T 2 http://127.0.0.1:8080/health >/dev/null 2>&1 && { up=yes; break; }
     sleep 1
   done
   [ -n "$up" ] || { echo "the API did not start: $(docker logs --tail 5 "$CN-api" 2>&1)"; return 1; }
