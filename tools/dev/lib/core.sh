@@ -5,7 +5,7 @@
 # Hub, which limits pulls. Here:
 #
 # - the API: `server` and `node-agent` built in $RUST_BUILDER capped at
-#   2 CPUs and QD_DEV_BUILD_MEMORY (cache volumes qd-dev-cargo and
+#   QD_DEV_BUILD_CPUS (2) and QD_DEV_BUILD_MEMORY (cache volumes qd-dev-cargo and
 #   qd-dev-target-core), on the distroless base the core's api.Dockerfile
 #   names, with its settings and metrics folders;
 # - the web: the pnpm workspace built on this host with the pnpm the core
@@ -23,9 +23,10 @@ core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
   tag="local-$(git -C "$dir" rev-parse --short=12 HEAD)"
   wait_for_builds
   docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
-  say "building the core's server and node-agent from $dir in a container (2 CPUs, ${QD_DEV_BUILD_MEMORY:-4g})"
-  nice -n 19 ionice -c3 docker run --rm --name qd-dev-build-core --cpus 2 --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
-    -e CARGO_BUILD_JOBS=2 -e CARGO_HOME=/cargo -e "APP_VERSION=$v" -v "$dir:/src:ro" -v qd-dev-cargo:/cargo \
+  local cpus="${QD_DEV_BUILD_CPUS:-2}"
+  say "building the core's server and node-agent from $dir in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g})"
+  nice -n 19 ionice -c3 docker run --rm --name qd-dev-build-core --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
+    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -e "APP_VERSION=$v" -v "$dir:/src:ro" -v qd-dev-cargo:/cargo \
     -v qd-dev-target-core:/target -w /src "$RUST_BUILDER" \
     cargo build --release --locked -p server -p node-agent --target-dir /target >&2 ||
     die "the core's server did not build"

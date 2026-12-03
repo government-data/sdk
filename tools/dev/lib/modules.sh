@@ -15,7 +15,7 @@
 #
 # Images: public ones by the digest the module pins (pulled once), the
 # module's own built from the checkout (a Rust binary built in a container
-# capped at 2 CPUs and QD_DEV_BUILD_MEMORY, then copied into the release's
+# capped at QD_DEV_BUILD_CPUS (2) and QD_DEV_BUILD_MEMORY, then copied into the release's
 # distroless base), or the CI artifact of the checkout's commit.
 
 PIN_TRAEFIK=docker.io/library/traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
@@ -118,9 +118,10 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped
   local ctx="$DEV/build/$pkg"
   wait_for_builds
   docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
-  echo "building $pkg in a container (2 CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
-  nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus 2 --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
-    -e CARGO_BUILD_JOBS=2 -e CARGO_HOME=/cargo -v "$repo:/src:ro" -v qd-dev-cargo:/cargo \
+  local cpus="${QD_DEV_BUILD_CPUS:-2}"
+  echo "building $pkg in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
+  nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
+    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -v "$repo:/src:ro" -v qd-dev-cargo:/cargo \
     -v "qd-dev-target-$pkg:/target" -w /src "$RUST_BUILDER" \
     cargo build --release --locked -p "$pkg" --target-dir /target >&2 || return 1
   rm -rf -- "${ctx:?}" && mkdir -p "$ctx"
