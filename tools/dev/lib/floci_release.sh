@@ -1,0 +1,178 @@
+# shellcheck shell=bash
+# A platform version made from the checkouts, for Floci (decision 0023,
+# step 3): the packages as each module's release packs them (lib/modules.sh's
+# package, PACKAGE_AS_RELEASED=1, from the working trees) and the
+# core's (its tools/package.sh, from the core checkout's commit), with each
+# image by what this machine holds: a module's pinned public image by its
+# digest, the images built here by name (lib/floci.sh's floci_images pushes
+# them and rewrites their digests). Written to $FD/made/<version>/: the
+# TOML, the packages beside it, and images.txt (MODULE/NAME=LOCAL_IMAGE,
+# QD_DEV_FLOCI_IMAGES). Sourced by platform.sh after modules.sh and floci.sh.
+
+# A placeholder digest for an image built here: floci_images finds it by name.
+FLOCI_LOCAL_DIGEST="sha256:$(printf '0%.0s' $(seq 64))"
+
+# The capabilities a manifest lists under KEY (provides|requires), one per line.
+floci_capabilities() { # MODULE_YAML KEY
+  awk -v key="$2:" '
+    /^[a-z_]+:/ { inside = ($1 == key) }
+    inside && /^ +- name: / { sub(/^ +- name: */, ""); gsub(/["'\'']/, ""); print }' "$1"
+}
+
+# The newest local image of REPOSITORY (by its creation), as REPOSITORY:TAG.
+floci_newest() {
+  docker image ls --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' "$1" |
+    grep -v ':<none>$' | sort -r | head -1 | cut -d'|' -f2
+}
+
+# A pinned image's reference by its registry digest, as floci_images reads it.
+floci_pinned() { # IMAGE: the registry name and digest of a local image
+  local ref
+  ref="$(docker image inspect -f '{{index .RepoDigests 0}}' "$1" 2>/dev/null)" || return 1
+  floci_upstream "${ref%@*}" | tr -d '\n'
+  printf '@%s' "${ref##*@}"
+}
+
+# toml_list NAME... as a TOML array of strings.
+toml_list() {
+  local out="" x
+  for x in "$@"; do out+="${out:+, }\"$x\""; done
+  printf '[%s]' "$out"
+}
+
+# floci_module_section MODULE PACKAGE: its [modules.M] and [modules.M.images],
+# and its built images' lines into images.txt.
+floci_module_section() {
+  local m=$1 pkg=$2 dir manifest version spec name src ref
+  dir="$(mktemp -d)"
+  tar -xzf "$pkg" -C "$dir" ./module.yaml || die "$m: no module.yaml in $pkg"
+  manifest="$dir/module.yaml"
+  version="$(sed -n 's/^version: *//p' "$manifest" | head -1)"
+  mapfile -t provides < <(floci_capabilities "$manifest" provides)
+  mapfile -t requires < <(floci_capabilities "$manifest" requires)
+  {
+    echo
+    echo "[modules.$m]"
+    echo "version = \"$version\""
+    echo "package = \"$(basename "$pkg")\""
+    [ ${#provides[@]} -gt 0 ] && echo "provides = $(toml_list "${provides[@]}")"
+    [ ${#requires[@]} -gt 0 ] && echo "requires = $(toml_list "${requires[@]}")"
+    echo
+    echo "[modules.$m.images]"
+  } >>"$TOML"
+  for spec in "${M_IMAGES[@]}"; do
+    name="${spec%%=*}" src="${spec#*=}"
+    case "$src" in
+      pin:*) ref="${src#pin:}" ;;
+      lake-admin) ref="local/$m/$name@$FLOCI_LOCAL_DIGEST"
+        echo "$m/$name=$(floci_newest lake-rustfs-admin)" >>"$IMAGES" ;;
+      *) ref="local/$m/$name@$FLOCI_LOCAL_DIGEST"
+        echo "$m/$name=$(floci_newest "qd-dev/$m-$name")" >>"$IMAGES" ;;
+    esac
+    echo "$name = \"$ref\"" >>"$TOML"
+  done
+  rm -rf "$dir"
+}
+
+# The core's section: its package from the core checkout's commit, its
+# api and web as the dev platform built them for that commit, and the
+# public images its compose runs (PostgreSQL, Dolt, Traefik) by digest.
+floci_core_section() {
+  local core=$1 version tag pkg out ref name img
+  version="$(tr -d '[:space:]' <"$core/version.txt")"
+  out="$MADE/core-package"
+  rm -rf "$out" && mkdir -p "$out"
+  (cd "$core" && OUT_DIR="$out" tools/package.sh "$version") >>"$DEV/logs/floci" 2>&1 ||
+    die "the core's tools/package.sh failed (see $DEV/logs/floci)"
+  pkg="$(ls "$out"/quality-data-*.tar.gz)" && mv "$pkg" "$MADE/" && pkg="$MADE/$(basename "$pkg")"
+  floci_module_section_core "$pkg" "$version"
+  tag="local-$(git -C "$core" rev-parse --short=12 HEAD)"
+  for name in api web; do
+    img="qd-dev/core-$name:$tag"
+    docker image inspect "$img" >/dev/null 2>&1 ||
+      die "no $img: run \`platform.sh core-update --core-checkout $core\` first, for its commit's images"
+    echo "$name = \"local/quality-data/$name@$FLOCI_LOCAL_DIGEST\"" >>"$TOML"
+    echo "quality-data/$name=$img" >>"$IMAGES"
+  done
+  for name in postgres:postgres:16-alpine dolt:docker.io/dolthub/dolt-sql-server:2.6.1 traefik:traefik:v3.6; do
+    img="${name#*:}" name="${name%%:*}"
+    docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null || die "no $img"
+    ref="$(floci_pinned "$img")" || die "no registry digest for $img"
+    echo "$name = \"$ref\"" >>"$TOML"
+  done
+}
+
+floci_module_section_core() { # PACKAGE VERSION: the core's [modules.quality-data] and its images' header
+  local dir manifest
+  dir="$(mktemp -d)"
+  tar -xzf "$1" -C "$dir" ./module.yaml 2>/dev/null || tar -xzf "$1" -C "$dir" module.yaml || die "no module.yaml in $1"
+  manifest="$dir/module.yaml"
+  mapfile -t provides < <(floci_capabilities "$manifest" provides)
+  mapfile -t requires < <(floci_capabilities "$manifest" requires)
+  {
+    echo
+    echo "[modules.quality-data]"
+    echo "version = \"$2\""
+    echo "package = \"$(basename "$1")\""
+    [ ${#provides[@]} -gt 0 ] && echo "provides = $(toml_list "${provides[@]}")"
+    [ ${#requires[@]} -gt 0 ] && echo "requires = $(toml_list "${requires[@]}")"
+    echo
+    echo "[modules.quality-data.images]"
+  } >>"$TOML"
+  rm -rf "$dir"
+}
+
+# The next version Floci's index has not got: VERSION, or the newest
+# published one's patch + 1, or 1.5.0 on an empty index.
+floci_next_version() {
+  if [ -n "${1:-}" ]; then echo "$1"; return; fi
+  local newest
+  newest="$(floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -r '.versions[]?.version' 2>/dev/null | sort -V | tail -1)"
+  if [ -z "$newest" ]; then echo 1.5.0; return; fi
+  echo "$newest" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }'
+}
+
+# cmd_floci_release [VERSION]: the version made from the checkouts; prints its TOML's path.
+cmd_floci_release() {
+  local version m pkg core="${QD_DEV_CORE_CHECKOUT:-$SRC/core-local-dev}"
+  [ -d "$core" ] || core="$SRC/core"
+  floci_start >/dev/null
+  version="$(floci_next_version "${1:-}")"
+  MADE="$FD/made/$version" TOML="$FD/made/$version/$version.toml" IMAGES="$FD/made/$version/images.txt"
+  rm -rf "$MADE" && mkdir -p "$MADE"
+  : >"$IMAGES"
+  cat >"$TOML" <<EOF
+# Made by platform.sh floci-release from the checkouts on $(date -u +%FT%TZ):
+# core $(git -C "$core" rev-parse --short=12 HEAD), the modules' working trees.
+version = "$version"
+upgrade_from = ">=1.4.0, <$version"
+notes = "A development version for Floci, made from the checkouts."
+
+[rollout]
+percent = 100
+EOF
+  floci_core_section "$core"
+  for m in $(modules_of 1); do
+    module_spec "$m"
+    # As the module's release packs it: no stand-in names of this machine.
+    pkg="$(PACKAGE_AS_RELEASED=1 package "$m")" || die "$m: no package"
+    cp "$pkg" "$MADE/$m-$(basename "$pkg")"
+    floci_module_section "$m" "$MADE/$m-$(basename "$pkg")"
+  done
+  say "floci: version $version made: $TOML" >&2
+  echo "$TOML"
+}
+
+# cmd_floci_publish [VERSION]: the version made from the checkouts (made now
+# if VERSION is not), its images pushed to Floci's ECR and published with the
+# real qsdk in Floci's signed index.
+cmd_floci_publish() {
+  local toml
+  mkdir -p "$DEV/logs"
+  floci_start
+  if [ -n "${1:-}" ] && [ -f "$FD/made/$1/$1.toml" ]; then toml="$FD/made/$1/$1.toml"
+  else toml="$(cmd_floci_release "${1:-}")" || die "no version made"; fi
+  FLOCI_RELEASE="$toml" QD_DEV_FLOCI_IMAGES="$(dirname "$toml")/images.txt" floci_publish
+  say "floci: $(basename "$toml" .toml) published (index s3://$FLOCI_BUCKET/index/stable.json)"
+}

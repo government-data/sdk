@@ -7,6 +7,8 @@
 #
 #   tools/dev/platform.sh up [--without-trino] [--core-image REF | --core-checkout DIR]
 #   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
+#   tools/dev/platform.sh floci-release [VERSION]     # a version made from the checkouts, for Floci
+#   tools/dev/platform.sh floci-publish [VERSION]     # that version's images to Floci's ECR, published
 #   tools/dev/platform.sh reload MODULE [--no-build] [--full]
 #   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
 #   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
@@ -47,6 +49,8 @@ WORK="$DEV"
 . "$HERE/lib/core.sh"
 # shellcheck source=tools/dev/lib/floci.sh
 . "$HERE/lib/floci.sh"
+# shellcheck source=tools/dev/lib/floci_release.sh
+. "$HERE/lib/floci_release.sh"
 WORKER=qd-dev-trino-1
 R="$DEV/root"
 CORE="$R/opt/quality-data/quality-data"
@@ -645,6 +649,8 @@ case "${1:-}" in
   reload) shift; cmd_reload "$@" ;;
   core-update) shift; cmd_core_update "$@" ;;
   config) shift; cmd_config "$@" ;;
+  floci-release) shift; cmd_floci_release "$@" ;;
+  floci-publish) shift; cmd_floci_publish "$@" ;;
   status) cmd_status ;;
   renew) shift; [ -f "$STATE" ] || die "no platform: up first"; renew_stand_ins "$@" ;;
   logs) shift; cmd_logs "$@" ;;

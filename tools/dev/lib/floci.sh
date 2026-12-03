@@ -135,9 +135,13 @@ floci_images() { # TOML: every image pushed to Floci's ECR, the copy rewritten t
       pushed=$digest how="same digest" # pulled by that digest: copied from its registry as it is
     else
       floci_repo "$repo"
-      docker tag "$src" "$FLOCI_REGISTRY/$repo:dev" &&
-        DOCKER_CONFIG="$FD/docker" docker push -q "$FLOCI_REGISTRY/$repo:dev" >/dev/null ||
-        die "could not push $src to $FLOCI_REGISTRY/$repo"
+      # From Docker's store by skopeo over plain HTTP: Docker itself pushes
+      # only to an https registry unless its daemon is told otherwise.
+      docker run --rm --network host --add-host "${FLOCI_REGISTRY%:*}:127.0.0.1" \
+        -v /var/run/docker.sock:/var/run/docker.sock "$SKOPEO" copy -q \
+        --dest-tls-verify=false --dest-creds "$FLOCI_TOKEN" \
+        "docker-daemon:$src" "docker://$FLOCI_REGISTRY/$repo:dev" >>"$DEV/logs/floci" 2>&1 ||
+        die "could not push $src to $FLOCI_REGISTRY/$repo (see $DEV/logs/floci)"
       pushed="$(floci_aws ecr describe-images --repository-name "$repo" --image-ids imageTag=dev \
         --query 'imageDetails[0].imageDigest' --output text)"
       how="$src, digest rewritten"
