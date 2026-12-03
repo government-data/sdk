@@ -112,6 +112,36 @@ wait_for_builds() { # no build of another session at the same time (AGENTS.md)
   done
 }
 
+# QD_DEV_CORE_SOURCE=DIR (absolute, or relative to the module's checkout,
+# e.g. ../core-local-dev): a module that names the core's crates by their
+# git pin (the orchestrator's `logging`) is built against that core checkout
+# instead, before the core's change is published (core decision 0102,
+# ruling 2). Never committed in the module: a cargo [patch] passed with
+# --config, the checkout mounted read-only at /core, and the module's
+# Cargo.lock a writable copy laid over its own (the patch changes it), so
+# the build is not --locked. Sets core_args (docker) and core_build (cargo).
+CORE_GIT_URL=https://github.com/government-data/core
+core_source() { # REPO PACKAGE
+  local repo=$1 pkg=$2 dir crates c lock
+  [ -n "${QD_DEV_CORE_SOURCE:-}" ] || return 0
+  crates="$(grep -E "^[a-z0-9_-]+ = \{ *git = \"$CORE_GIT_URL\"" "$repo/Cargo.toml" | cut -d' ' -f1)"
+  [ -n "$crates" ] || return 0
+  case "$QD_DEV_CORE_SOURCE" in
+    /*) dir="$QD_DEV_CORE_SOURCE" ;;
+    *) dir="$repo/$QD_DEV_CORE_SOURCE" ;;
+  esac
+  dir="$(cd "$dir" 2>/dev/null && pwd)" || { echo "QD_DEV_CORE_SOURCE: no folder $QD_DEV_CORE_SOURCE" >&2; return 1; }
+  lock="$DEV/build/$pkg.Cargo.lock"
+  mkdir -p "$DEV/build" && cp "$repo/Cargo.lock" "$lock" || return 1
+  core_args=(-v "$dir:/core:ro" -v "$lock:/src/Cargo.lock")
+  core_build=()
+  for c in $crates; do
+    [ -f "$dir/crates/$c/Cargo.toml" ] || { echo "QD_DEV_CORE_SOURCE: no crate $c in $dir" >&2; return 1; }
+    core_build+=(--config "patch.\"$CORE_GIT_URL\".$c.path=\"/core/crates/$c\"")
+  done
+  echo "building $pkg against the core at $dir (${crates//$'\n'/ })" >&2
+}
+
 rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped, in a container
   # WEB_DIR=DEST: a pnpm web in the repository, built and copied to DEST.
   local tag=$1 repo=$2 pkg=$3 bins=$4 web=${5:-} b
@@ -120,10 +150,12 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped
   docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
   local cpus="${QD_DEV_BUILD_CPUS:-2}"
   echo "building $pkg in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
+  local core_args=() core_build=(--locked)
+  core_source "$repo" "$pkg" || return 1
   nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
     -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -v "$repo:/src:ro" -v qd-dev-cargo:/cargo \
-    -v "qd-dev-target-$pkg:/target" -w /src "$RUST_BUILDER" \
-    cargo build --release --locked -p "$pkg" --target-dir /target >&2 || return 1
+    -v "qd-dev-target-$pkg:/target" "${core_args[@]}" -w /src "$RUST_BUILDER" \
+    cargo build --release "${core_build[@]}" -p "$pkg" --target-dir /target >&2 || return 1
   rm -rf -- "${ctx:?}" && mkdir -p "$ctx"
   local copy=() first=""
   for b in ${bins//+/ }; do

@@ -87,6 +87,23 @@ on the machine) and 4 GiB (`QD_DEV_BUILD_MEMORY`), cached in the volumes
 distroless base; the lake adapter's from rustfs's CI artifact of the
 checkout's commit (built the same way when there is none).
 
+**A module against the local core** (`QD_DEV_CORE_SOURCE`). The
+orchestrator names the core's crates (`logging`) by a git pin of the
+core's public repository; a core change not yet published cannot be built
+that way. With `QD_DEV_CORE_SOURCE=DIR` (absolute, or relative to the
+module's checkout, e.g. `../core-local-dev`), every Rust image whose
+`Cargo.toml` names `https://github.com/government-data/core` is built with
+a cargo `[patch]` of those crates to `DIR/crates/<name>`, passed with
+`--config`; the core's checkout is mounted read-only at `/core` and a
+copy of the module's `Cargo.lock` (in `$DEV/build/`) over its own, so the
+build is not `--locked` and the checkout is not changed. Nothing is
+committed in the module (core decision 0102, ruling 2):
+
+    QD_DEV_CORE_SOURCE=../core-local-dev tools/dev/platform.sh reload orchestrator
+    QD_DEV_CORE_SOURCE=../core-local-dev tools/dev/platform.sh reload engine-trino
+
+Unset, the pin is built as it is.
+
 ### The core
 
 The core is `tools/verify/module-core.sh`'s, kept running: the real API
@@ -317,8 +334,7 @@ reason. None of it is in a module or in the core.
 
 - **Network names.** `data-quality-edge` and `data-quality-db` are
   `qd-dev-edge` and `qd-dev-db` in the packages' copies (a dev stack may
-  hold the real names); orchestrator's metrics volume is
-  `qd-dev-metrics`.
+  hold the real names).
 - **Loopback forwarders.** The web's name is `localhost`: inside a
   container that is the container itself, so a module could not reach the
   OIDC issuer `https://localhost`. Each module container gets a forwarder
@@ -346,7 +362,11 @@ reason. None of it is in a module or in the core.
   which observability's Alloy scrapes with the master's machine
   certificate: the API on 9464 (`QD_METRICS_ADDR`, `$DEV/app` as its TLS
   folder), Traefik on its `metrics` entry point (9445), Dolt on 11228 (only
-  its metrics over TLS; the catalog's listener stays plain).
+  its metrics over TLS; the catalog's listener stays plain). The
+  orchestrator's server and engine-trino's runner and rules serve theirs on
+  9464 from their own compose files' labels, with their machine copy; no
+  service writes a metrics file and there is no metrics volume (core
+  decision 0102).
 - **Docker's group.** The agent reads `QD_DOCKER_GID` from the socket
   under its root; `$DEV/root/var/run/docker.sock` is a link to the host's
   socket, so Alloy gets Docker's group and reads the containers' logs.
