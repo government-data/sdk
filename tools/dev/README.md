@@ -81,7 +81,8 @@ A package is made as the module's release makes it (the same files, mode
 public ones at the digests the modules pin, pulled once; docs' and
 bi-superset's built from their Dockerfiles; orchestrator's (with its web)
 and engine-trino's Rust binaries built in a `rust:1.90-bookworm` container
-capped at 2 CPUs and 4 GiB (`QD_DEV_BUILD_MEMORY`), cached in the volumes
+capped at 2 CPUs (`QD_DEV_BUILD_CPUS`; more when nothing else builds
+on the machine) and 4 GiB (`QD_DEV_BUILD_MEMORY`), cached in the volumes
 `qd-dev-cargo` and `qd-dev-target-*`, then copied onto the release's
 distroless base; the lake adapter's from rustfs's CI artifact of the
 checkout's commit (built the same way when there is none).
@@ -98,7 +99,7 @@ worker.
   worktree (such as `~/compose/core-wt/local-dev`), never a checkout with
   someone's uncommitted work. Not with the core's Dockerfiles (they build
   Rust on every CPU and pull from Docker Hub): `server` and `node-agent`
-  in `rust:1.90-bookworm` capped at 2 CPUs (volumes `qd-dev-cargo`,
+  in `rust:1.90-bookworm` capped at 2 CPUs (`QD_DEV_BUILD_CPUS`; volumes `qd-dev-cargo`,
   `qd-dev-target-core`) on the distroless base; the web's pnpm workspace
   on this host with the pnpm the core pins ([pnpm](#pnpm-on-this-host)),
   served by the newest local `qd-web` image's nginx (`QD_DEV_WEB_BASE`; a
