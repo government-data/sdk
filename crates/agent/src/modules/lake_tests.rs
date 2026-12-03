@@ -23,7 +23,7 @@ fn lake_values() -> BTreeMap<String, String> {
     [
         ("QD_LAKE_NAME", "lake-1"),
         ("QD_LAKE_GATE", "lake-1:443"),
-        ("QD_LAKE_WAREHOUSE", "qd-tenant-platform"),
+        ("QD_LAKE_WAREHOUSE", "qd-lake"),
     ]
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .into()
