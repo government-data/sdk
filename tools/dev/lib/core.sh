@@ -7,7 +7,7 @@
 # - the API: `server` and `node-agent` built in $RUST_BUILDER capped at
 #   QD_DEV_BUILD_CPUS (2) and QD_DEV_BUILD_MEMORY (cache volumes qd-dev-cargo and
 #   qd-dev-target-core), on the distroless base the core's api.Dockerfile
-#   names, with its settings and metrics folders;
+#   names, with its settings folder;
 # - the web: the pnpm workspace built on this host with the pnpm the core
 #   pins (corepack's cache, QD_DEV_CORE_PNPM), served by the newest local
 #   qd-web image's nginx with the checkout's nginx.conf (QD_DEV_WEB_BASE).
@@ -30,7 +30,7 @@ core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
     -v qd-dev-target-core:/target -w /src "$RUST_BUILDER" \
     cargo build --release --locked -p server -p node-agent --target-dir /target >&2 ||
     die "the core's server did not build"
-  rm -rf -- "${ctx:?}" && mkdir -p "$ctx/api/settings" "$ctx/api/qd-metrics"
+  rm -rf -- "${ctx:?}" && mkdir -p "$ctx/api/settings"
   local b
   for b in server qd-node; do
     docker run --rm -v qd-dev-target-core:/target:ro "$PIN_BUSYBOX" cat "/target/release/$b" >"$ctx/api/$b"
@@ -41,7 +41,6 @@ FROM $DISTROLESS
 WORKDIR /app
 COPY server qd-node /usr/local/bin/
 COPY --chown=65532:65532 settings /var/lib/quality-data/settings
-COPY --chown=65532:65532 qd-metrics /run/qd-metrics
 EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/server"]
@@ -91,7 +90,7 @@ EOF
 # here (no TLS on 3306); only its metrics get the certificate.
 core_metrics() {
   API_METRICS=(--label qd.metrics.port=9464 --label qd.metrics.scheme=https
-    -e QD_METRICS_ADDR=0.0.0.0:9464 -e QD_METRICS_TLS_DIR=/run/qd-app -e QD_METRICS_DIR=off)
+    -e QD_METRICS_ADDR=0.0.0.0:9464 -e QD_METRICS_TLS_DIR=/run/qd-app)
   TRAEFIK_METRICS=(--label qd.metrics.port=9445 --label qd.metrics.scheme=https)
   DOLT_METRICS=(--label qd.metrics.port=11228 --label qd.metrics.scheme=https -v "$DEV/app:/run/dolt-tls:ro")
   # The entry points internal.yml's `metrics` TCP router and `metrics-local` use.

@@ -54,7 +54,6 @@ DBNET=qd-dev-db
 CATNET=qd-dev-catalog
 DOLT_IMAGE=docker.io/dolthub/dolt-sql-server:2.6.1
 GW="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')" # host-gateway
-METRICS=qd-dev-metrics
 PGVOL=qd-dev-core-pgdata
 BIN="$DEV/bin"
 STATE="$DEV/platform.env"
@@ -297,7 +296,7 @@ module_env() { # MODULE: what a development machine adds to its .env before the 
     # Grafana exchanges the sign-in code with the core over the web entry
     # point, whose certificate the development CA signs.
     observability) printf 'QD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
-    orchestrator) printf 'QD_DB_SSLMODE=disable\nQD_METRICS_VOLUME=%s\n' "$METRICS" >>"$d/.env" ;;
+    orchestrator) printf 'QD_DB_SSLMODE=disable\n' >>"$d/.env" ;;
     # The smallest tier: Trino's heap at most 6 GB (the module exposes no
     # smaller knob in its compose; what it takes idle is measured in README).
     engine-trino) printf 'TRINO_TIER=xs\n' >>"$d/.env" ;;
@@ -369,7 +368,6 @@ EOF
   # version's folder and `current` a link to it.
   mv "$CORE/current" "$CORE/$api" && ln -s "$api" "$CORE/current"
   docker network create "$DBNET" >/dev/null && docker network connect --alias "$CN-postgres" "$DBNET" "$CN-postgres"
-  docker volume create "$METRICS" >/dev/null
   say "joining the lake machine"
   lake_join || die "the lake machine did not join"
   if [ "$WITH_TRINO" = 1 ]; then machine_join "$WORKER" trino-worker || die "the Trino worker did not join"; fi
