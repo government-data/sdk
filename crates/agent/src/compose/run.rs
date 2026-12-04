@@ -108,16 +108,31 @@ impl crate::host::Compose for DockerCompose {
 
     /// Every module's health: its containers' Compose healthchecks, the
     /// floor, then what its manifest's `health` adds.
+    /// Healthy, or what is not; while every container that is not is only
+    /// `starting` (its healthcheck's start period), looked at again for up
+    /// to [`STARTING_WITHIN`]: a module that starts slowly is not sick.
     fn modules_healthy(&self) -> Result<(), String> {
         let r = self.record_or_error()?;
-        let mut sick = Vec::new();
-        for module in &r.now.order {
-            sick.extend(self.sick(module)?);
-        }
-        if sick.is_empty() {
-            Ok(())
-        } else {
-            Err(sick.join("; "))
+        let mut waited = std::time::Duration::ZERO;
+        loop {
+            let mut sick = Vec::new();
+            for module in &r.now.order {
+                sick.extend(self.sick(module)?);
+            }
+            if sick.is_empty() {
+                return Ok(());
+            }
+            let starting = sick.iter().all(|s| s.ends_with(", starting"));
+            if !starting || waited >= STARTING_WITHIN {
+                return Err(sick.join("; "));
+            }
+            std::thread::sleep(STARTING_EVERY);
+            waited += STARTING_EVERY;
         }
     }
 }
+
+/// How long containers that are only `starting` are waited for.
+const STARTING_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
+/// How often they are looked at meanwhile.
+const STARTING_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
