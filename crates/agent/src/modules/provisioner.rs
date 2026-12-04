@@ -210,12 +210,31 @@ impl Provision for Provisioner {
     fn disable_clients(&self, module: &str) -> Result<(), String> {
         self.api()?.disable_clients(module)
     }
+    /// Asked again, every [`LAKE_WAIT_EVERY`] and [`LAKE_WAIT_TIMES`] times
+    /// at most, while the lake is `unavailable`: a lake machine just
+    /// approved starts its services within a minute or two of it.
     fn put_lake_stores(
         &self,
         module: &str,
         stores: &std::collections::BTreeMap<String, super::lake::StoreKeys>,
     ) -> Result<Vec<super::lake::StoreAnswer>, String> {
-        self.api()?.put_lake_stores(module, stores)
+        let api = self.api()?;
+        let mut answers = api.put_lake_stores(module, stores)?;
+        for _ in 1..LAKE_WAIT_TIMES {
+            let unavailable = answers.iter().any(|a| {
+                a.state == "failed"
+                    && a.detail
+                        .as_deref()
+                        .is_some_and(|d| d.starts_with("unavailable"))
+            });
+            if !unavailable {
+                break;
+            }
+            tracing::info!(%module, "the lake does not answer yet: its stores asked again");
+            std::thread::sleep(LAKE_WAIT_EVERY);
+            answers = api.put_lake_stores(module, stores)?;
+        }
+        Ok(answers)
     }
     /// Asked every [`LAKE_WAIT_EVERY`], [`LAKE_WAIT_TIMES`] times at most,
     /// while no lake machine is approved.
