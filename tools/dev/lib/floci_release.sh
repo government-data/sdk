@@ -89,8 +89,9 @@ floci_core_section() {
   tag="local-$(git -C "$core" rev-parse --short=12 HEAD)"
   for name in api web; do
     img="qd-dev/core-$name:$tag"
-    docker image inspect "$img" >/dev/null 2>&1 ||
-      die "no $img: run \`platform.sh core-update --core-checkout $core\` first, for its commit's images"
+    # Built here from the checkout when this commit's images are not.
+    docker image inspect "$img" >/dev/null 2>&1 || core_checkout_images "$core" >&2
+    docker image inspect "$img" >/dev/null 2>&1 || die "no $img"
     echo "$name = \"local/quality-data/$name@$FLOCI_LOCAL_DIGEST\"" >>"$TOML"
     echo "quality-data/$name=$img" >>"$IMAGES"
   done
