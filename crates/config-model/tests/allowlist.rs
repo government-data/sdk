@@ -34,6 +34,12 @@ fn the_catalog_and_the_dashboards_are_allowed() {
         assert_eq!(classify(p).unwrap(), Kind::Dashboards, "{p}");
     }
     assert_eq!(classify("configuration.yaml").unwrap(), Kind::Manifest);
+    assert_eq!(
+        classify("catalog/sources/sqlserver_dev.yaml").unwrap(),
+        Kind::Source {
+            name: "sqlserver_dev".into()
+        }
+    );
 }
 
 #[test]
