@@ -146,6 +146,14 @@ fn checked(a: &Answer) -> Vec<String> {
             .map(|c| format!("conflict    {}/{}", c.dataset, c.file)),
     );
     out.extend(missing(&a.missing_sources, &a.declared_sources));
+    out.extend(a.campaigns.iter().map(|c| {
+        format!("campaign    {c}: made as a draft once on main (unless one has its name)")
+    }));
+    out.extend(
+        a.schedules
+            .iter()
+            .map(|s| format!("schedule    {s}: made once on main (unless already made)")),
+    );
     out
 }
 

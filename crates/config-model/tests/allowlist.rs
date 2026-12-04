@@ -40,6 +40,18 @@ fn the_catalog_and_the_dashboards_are_allowed() {
             name: "sqlserver_dev".into()
         }
     );
+    assert_eq!(
+        classify("catalog/campaigns/campana-inicial.yaml").unwrap(),
+        Kind::Campaign {
+            name: "campana-inicial".into()
+        }
+    );
+    assert_eq!(
+        classify("catalog/schedules/asesores-semanal.yaml").unwrap(),
+        Kind::Schedule {
+            name: "asesores-semanal".into()
+        }
+    );
 }
 
 #[test]

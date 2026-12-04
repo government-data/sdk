@@ -107,7 +107,11 @@ impl Release {
                     datasets.insert(dataset, files);
                 }
                 Kind::Rules { dataset, file } => rules.push((dataset, file, body.clone())),
-                Kind::Manifest | Kind::Dashboards | Kind::Source { .. } => {}
+                Kind::Manifest
+                | Kind::Dashboards
+                | Kind::Source { .. }
+                | Kind::Campaign { .. }
+                | Kind::Schedule { .. } => {}
             }
         }
         for (dataset, file, body) in rules {
@@ -126,6 +130,30 @@ impl Release {
             .iter()
             .filter_map(|(p, b)| match classify(p) {
                 Ok(Kind::Source { name }) => Some((name, b.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The campaigns the release carries (`catalog/campaigns/<name>.yaml`),
+    /// by name with their YAML.
+    pub fn campaigns(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter_map(|(p, b)| match classify(p) {
+                Ok(Kind::Campaign { name }) => Some((name, b.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The schedules the release carries (`catalog/schedules/<name>.yaml`),
+    /// by name with their YAML.
+    pub fn schedules(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter_map(|(p, b)| match classify(p) {
+                Ok(Kind::Schedule { name }) => Some((name, b.clone())),
                 _ => None,
             })
             .collect()
