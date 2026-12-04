@@ -50,7 +50,7 @@ mod validate;
 
 pub use bar::{check_selector, Bar, BAR_ROOM, MAX_BAR_HIDE, MAX_SELECTOR};
 pub use checks::{lost_on_removal, unmet, Loss, Unmet, Why};
-pub use configuration::{Configuration, CONSUMABLE};
+pub use configuration::{Configuration, CATALOG, CONSUMABLE};
 pub use endpoint::{expand as expand_endpoint, Endpoint, CORE_PLACEHOLDER, ENDPOINT};
 pub use error::ManifestError;
 pub use events::{

@@ -558,3 +558,20 @@ fn a_module_s_removal_path_is_sent_and_none_is_left_out() {
         .get("removal_path")
         .is_none());
 }
+
+#[test]
+fn the_configuration_goes_to_the_module_that_takes_the_catalog() {
+    let (base, sent) = server(&[(
+        "GET /modules/quality/updater/v1/configuration",
+        200,
+        r#"{"releases": []}"#,
+    )]);
+    let at = ModuleAt {
+        module: "quality".into(),
+        path: "/updater/v1/configuration".into(),
+    };
+    let overview = api(&format!("{base}/api")).configuration(&at).unwrap();
+    assert!(overview.releases.is_empty());
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent[0].1, "/modules/quality/updater/v1/configuration");
+}

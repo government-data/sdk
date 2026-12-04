@@ -27,7 +27,7 @@ fn a_module_declares_the_dashboards_it_imports() {
 #[test]
 fn only_known_parts_plain_services_and_absolute_paths() {
     for c in [
-        "  consumes: catalog\n  service: superset-config\n  path: /run/c\n",
+        "  consumes: secrets\n  service: superset-config\n  path: /run/c\n",
         "  consumes: dashboards\n  service: -x\n  path: /run/c\n",
         "  consumes: dashboards\n  service: superset-init\n  path: /run/c\n",
         "  consumes: dashboards\n  service: superset-config\n  path: run/c\n",
@@ -37,4 +37,17 @@ fn only_known_parts_plain_services_and_absolute_paths() {
     ] {
         assert!(manifest(c).is_err(), "{c}");
     }
+}
+
+#[test]
+fn a_module_declares_the_catalog_its_server_takes() {
+    let m = Manifest::parse(
+        "name: quality\nversion: 1.0.0\nconfiguration:\n  consumes: catalog\n  service: server\n  path: /updater/v1/configuration\n",
+    )
+    .unwrap();
+    let c = m.configuration.unwrap();
+    assert_eq!(
+        (c.consumes.as_str(), c.path.as_str()),
+        (module_manifest::CATALOG, "/updater/v1/configuration")
+    );
 }
