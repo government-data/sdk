@@ -46,7 +46,7 @@ cmd_publish() {
 cmd_agent() {
   on "$MASTER" mkdir -p src
   rsync -az --delete -e "${SSH[*]}" --exclude /target/ --exclude node_modules/ --exclude .terraform/ \
-    --exclude '*.tfstate*' --exclude /infra/dev-vm/.ssh/ "$SDK/" "$MASTER:src/sdk/"
+    --exclude '*.tfstate*' --exclude /infra/dev-vm/.ssh/ --exclude .claude/ "$SDK/" "$MASTER:src/sdk/"
   on "$MASTER" '. ~/.cargo/env && cd src/sdk && nice cargo build -q -j "$(nproc)" -p agent --bin quality-data-agent'
   say "agent built on $MASTER"
 }
