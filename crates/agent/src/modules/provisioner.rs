@@ -158,6 +158,26 @@ impl Provision for Provisioner {
     fn copy_ca(&self, module: &str) -> Result<PathBuf, String> {
         self.secrets.copy_ca(module)
     }
+    /// The core's web certificate (`certs/local.crt`, `QD_TLS_MODE=file`)
+    /// issued by the installation's CA (`ca/ca.crt`): its issuer is the
+    /// CA's subject. With ACME, or a certificate of another issuer, no.
+    fn web_signed_by_ca(&self) -> Result<bool, String> {
+        use x509_cert::der::DecodePem;
+        if self.core_env("QD_TLS_MODE").unwrap_or_default() == "acme" {
+            return Ok(false);
+        }
+        let core = self.paths.install_dir().join("quality-data");
+        let read = |f: &str| std::fs::read_to_string(core.join(f)).ok();
+        let (Some(web), Some(ca)) = (read("certs/local.crt"), read("ca/ca.crt")) else {
+            return Ok(false);
+        };
+        let parse = |pem: &str| x509_cert::Certificate::from_pem(pem.as_bytes()).ok();
+        let (Some(web), Some(ca)) = (parse(&web), parse(&ca)) else {
+            return Ok(false);
+        };
+        Ok(web.tbs_certificate.issuer == ca.tbs_certificate.subject
+            && web.tbs_certificate.subject != ca.tbs_certificate.subject)
+    }
     /// `POSTGRES_SERVER_NAME` of the core's `.env`: the alias PostgreSQL
     /// has on `data-quality-db`, and the name in its certificate.
     fn database_host(&self) -> Result<String, String> {
@@ -284,6 +304,47 @@ mod tests {
         p.clear_progress("bi").unwrap();
         p.clear_progress("bi").unwrap();
         assert_eq!(p.progress("bi").unwrap(), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_web_certificate_is_the_cas_only_when_the_ca_issued_it() {
+        use rcgen::{
+            BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
+        };
+        let (p, root) = provisioner("webca");
+        let core = root.join("opt/quality-data/quality-data");
+        std::fs::create_dir_all(core.join("certs")).unwrap();
+        std::fs::create_dir_all(core.join("ca")).unwrap();
+        std::fs::write(core.join(".env"), "QD_TLS_MODE=file\n").unwrap();
+        let ca_key = KeyPair::generate().unwrap();
+        let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let mut dn = DistinguishedName::new();
+        dn.push(DnType::CommonName, "inst CA");
+        ca.distinguished_name = dn;
+        let ca_cert = ca.self_signed(&ca_key).unwrap();
+        std::fs::write(core.join("ca/ca.crt"), ca_cert.pem()).unwrap();
+        // Self-signed (install.sh's first one): not the CA's.
+        let own_key = KeyPair::generate().unwrap();
+        let own = CertificateParams::new(vec!["qd.test".into()])
+            .unwrap()
+            .self_signed(&own_key)
+            .unwrap();
+        std::fs::write(core.join("certs/local.crt"), own.pem()).unwrap();
+        assert!(!p.web_signed_by_ca().unwrap());
+        // The CA's.
+        let issuer = rcgen::Issuer::new(ca, ca_key);
+        let leaf_key = KeyPair::generate().unwrap();
+        let leaf = CertificateParams::new(vec!["qd.test".into()])
+            .unwrap()
+            .signed_by(&leaf_key, &issuer)
+            .unwrap();
+        std::fs::write(core.join("certs/local.crt"), leaf.pem()).unwrap();
+        assert!(p.web_signed_by_ca().unwrap());
+        // ACME's: never.
+        std::fs::write(core.join(".env"), "QD_TLS_MODE=acme\n").unwrap();
+        assert!(!p.web_signed_by_ca().unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
 

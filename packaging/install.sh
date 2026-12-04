@@ -51,7 +51,9 @@
 #    internal/ and machine/. The web's certificate (core decision 0087),
 #    QD_TLS_MODE: `file` (the default) serves certs/local.crt, the
 #    certificate of --tls-cert and --tls-key (their public keys must match)
-#    or, without them, a self-signed one; `acme` is Let's Encrypt by
+#    or, without them, one the installation's CA signs once it has one
+#    (self-signed before), which the joining machines and the modules'
+#    OIDC clients trust through that CA; `acme` is Let's Encrypt by
 #    HTTP-01 (public DNS for --domain, port 80 open), and needs
 #    --acme-email, its contact. A run with other values changes only those
 #    lines of an existing .env. QD_CORE_ADDRESS is this server's address
@@ -512,6 +514,7 @@ first_start() {
       --entrypoint /usr/local/bin/server "$image" \
       ca-init --name "${A[installation]}" --cert /run/qd-ca/ca.crt --key /run/qd-ca/ca.key
   fi
+  web_certificate
   # Done once PostgreSQL's machine certificate is there.
   [[ ! -s "$MOD/machine/machine.pem" ]] || return 0
   say "up -d postgres, without waiting"
@@ -524,6 +527,33 @@ first_start() {
     sleep 2
   done
   fail "app-machine did not succeed"
+}
+# Traefik's certificate when the customer gives none (no --tls-cert, not
+# acme): once the installation has its CA, a certificate for the domain
+# that CA signs replaces the self-signed one, so what trusts that CA alone
+# (the node agent of a joining machine, the modules' OIDC clients, given
+# it by the agent) reaches the web entry point. Made once, kept after.
+web_certificate() {
+  [[ -z "${A[tls-cert]:-}" && "$TLS_MODE" == file && -s "$MOD/ca/ca.key" ]] || return 0
+  local issuer subject
+  issuer="$(openssl x509 -in "$MOD/certs/local.crt" -noout -issuer 2>/dev/null)"
+  subject="$(openssl x509 -in "$MOD/certs/local.crt" -noout -subject 2>/dev/null)"
+  [[ "${issuer#issuer=}" == "${subject#subject=}" ]] || return 0
+  say "the web's certificate from the installation's CA (no --tls-cert)"
+  local tmp
+  tmp="$(mktemp -d)"
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -subj "/CN=${A[domain]}" -keyout "$tmp/local.key" -out "$tmp/local.csr" 2>/dev/null
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' \
+    "${A[domain]}" >"$tmp/ext"
+  openssl x509 -req -in "$tmp/local.csr" -CA "$MOD/ca/ca.crt" -CAkey "$MOD/ca/ca.key" \
+    -CAcreateserial -CAserial "$tmp/serial" -days 397 -extfile "$tmp/ext" -out "$tmp/local.crt" 2>/dev/null ||
+    { rm -rf "$tmp"; fail "the web's certificate could not be made from the installation's CA"; }
+  install -m 0600 "$tmp/local.key" "$MOD/certs/.local.key.new"
+  install -m 0644 "$tmp/local.crt" "$MOD/certs/.local.crt.new"
+  mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
+  mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
+  rm -rf "$tmp"
 }
 certificates() {
   say "updater-certificate"

@@ -132,9 +132,29 @@ impl Installer for Adapters {
         host.put_modules().map_err(call_error)
     }
     fn tell_modules_early(&self) {
-        match crate::service::assemble(&self.paths) {
-            Ok(host) => host.tell_modules(),
-            Err(err) => tracing::warn!("quality-data was not told the installed modules: {err}"),
+        // The core may not answer yet (its first start): asked again for up
+        // to the answer window, so the modules' roles can be joined while
+        // provisioning waits for a lake machine. Still only logged if never.
+        let host = match crate::service::assemble(&self.paths) {
+            Ok(host) => host,
+            Err(err) => {
+                tracing::warn!("quality-data was not told the installed modules: {err}");
+                return;
+            }
+        };
+        let mut waited = std::time::Duration::ZERO;
+        loop {
+            match host.put_modules() {
+                Ok(()) => return host.tell_modules(),
+                Err(err) if waited >= super::ANSWER_WITHIN => {
+                    tracing::warn!("quality-data was not told the installed modules: {err}");
+                    return;
+                }
+                Err(_) => {
+                    std::thread::sleep(super::ANSWER_EVERY);
+                    waited += super::ANSWER_EVERY;
+                }
+            }
         }
     }
     fn hand_registry_token(&self) {
