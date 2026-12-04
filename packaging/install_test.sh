@@ -125,7 +125,7 @@ export PATH="$FAKES:$PATH" QD_TEST_LOG="$WORK/log" QD_SIGNING_HELPER_SHA256
 
 new_root() { # new_root NAME: a server of its own, and the arguments for it
   ROOT="$WORK/$1"
-  MOD="$ROOT/opt/quality-data/quality-data"
+  MOD="$ROOT/opt/quality-data/core"
   export QD_TEST_ROOT="$ROOT" QD_TEST_MOD="$MOD"
   mkdir -p "$ROOT/usr/libexec/docker/cli-plugins"
   install -m 0755 /dev/null "$ROOT/usr/libexec/docker/cli-plugins/docker-compose"
@@ -265,13 +265,8 @@ check "PostgreSQL's password file is its user's (uid 70)" \
   grep -q "owner 70: $MOD/secrets/postgres_superuser_password" "$WORK/out"
 check "the database URL is the API's user's (uid 65532)" \
   grep -q "owner 65532: $MOD/secrets/database_url" "$WORK/out"
-check "Dolt's two passwords are the API's user's (uid 65532), 43 base64url characters" bash -c \
-  "grep -q 'owner 65532: .*/dolt-root-password$' '$WORK/out' &&
-   grep -q 'owner 65532: .*/dolt-app-password$' '$WORK/out' &&
-   grep -Eqx '[A-Za-z0-9_-]{43}' '$MOD/secrets/dolt-root-password' &&
-   grep -Eqx '[A-Za-z0-9_-]{43}' '$MOD/secrets/dolt-app-password' &&
-   test $(mode "$MOD/secrets/dolt-app-password") = 400 &&
-   ! cmp -s '$MOD/secrets/dolt-root-password' '$MOD/secrets/dolt-app-password'"
+check "no Dolt password in the core: it is the quality module's (core decision 0107)" \
+  bash -c "! ls '$MOD/secrets' | grep -q dolt"
 check "the lake's STS issuer's keys: 16 and 32 bytes base64url, 0400, the API's user's" bash -c \
   "grep -Eqx '[A-Za-z0-9_-]{22}' '$MOD/secrets/rustfs-sts-issuer-access-key' &&
    grep -Eqx '[A-Za-z0-9_-]{43}' '$MOD/secrets/rustfs-sts-issuer-secret-key' &&
@@ -303,7 +298,6 @@ check "qd is a link to quality-data-agent beside it" \
 # --- run again: nothing more ---------------------------------------------------------
 
 cp "$MOD/.env" "$WORK/env.before"
-cp "$MOD/secrets/dolt-app-password" "$WORK/dolt.before"
 cp "$MOD/secrets/oidc-signing-key" "$WORK/oidc.before"
 : >"$WORK/log"
 run "${ARGS[@]}"
@@ -311,7 +305,6 @@ check "run again it finishes (0)" test "$rc" = 0
 check "run again it neither installs nor runs a command" \
   bash -c "! grep -Eq '^agent|ca-init|up --detach|run --rm' '$WORK/log'"
 check "run again the .env and its passwords are kept" cmp -s "$WORK/env.before" "$MOD/.env"
-check "run again Dolt's password is kept" cmp -s "$WORK/dolt.before" "$MOD/secrets/dolt-app-password"
 check "run again the OIDC signing key is kept" cmp -s "$WORK/oidc.before" "$MOD/secrets/oidc-signing-key"
 check "run again qd is still the link to quality-data-agent" \
   test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
@@ -324,7 +317,7 @@ check "an --admin-email that is not an address is refused (2)" test "$rc" = 2
 : >"$WORK/log"
 run "${ARGS[@]}" --admin-email admin@example.com
 check "--admin-email asks the core's server admin-access, once installed" grep -qx \
-  "docker compose --project-name quality-data --project-directory $MOD/current --file $MOD/current/compose.yml --env-file $MOD/.env exec -T api /usr/local/bin/server admin-access --email admin@example.com" \
+  "docker compose --project-name core --project-directory $MOD/current --file $MOD/current/compose.yml --env-file $MOD/.env exec -T api /usr/local/bin/server admin-access --email admin@example.com" \
   "$WORK/log"
 check "the link is printed to the terminal and written to no file" bash -c \
   "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out' && ! grep -rq 'TOKEN' '$ROOT'"

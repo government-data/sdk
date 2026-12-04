@@ -76,7 +76,8 @@ floci_module_section() {
 
 # The core's section: its package from the core checkout's commit, its
 # api and web as the dev platform built them for that commit, and the
-# public images its compose runs (PostgreSQL, Dolt, Traefik) by digest.
+# public images its compose runs (PostgreSQL, Traefik) by digest; Dolt is
+# the quality module's (core decision 0107).
 floci_core_section() {
   local core=$1 version tag pkg out ref name img
   version="$(tr -d '[:space:]' <"$core/version.txt")"
@@ -84,7 +85,7 @@ floci_core_section() {
   rm -rf "$out" && mkdir -p "$out"
   (cd "$core" && OUT_DIR="$out" tools/package.sh "$version") >>"$DEV/logs/floci" 2>&1 ||
     die "the core's tools/package.sh failed (see $DEV/logs/floci)"
-  pkg="$(ls "$out"/quality-data-*.tar.gz)" && mv "$pkg" "$MADE/" && pkg="$MADE/$(basename "$pkg")"
+  pkg="$(ls "$out"/core-*.tar.gz)" && mv "$pkg" "$MADE/" && pkg="$MADE/$(basename "$pkg")"
   floci_module_section_core "$pkg" "$version"
   tag="local-$(git -C "$core" rev-parse --short=12 HEAD)"
   for name in api web; do
@@ -92,10 +93,10 @@ floci_core_section() {
     # Built here from the checkout when this commit's images are not.
     docker image inspect "$img" >/dev/null 2>&1 || core_checkout_images "$core" >&2
     docker image inspect "$img" >/dev/null 2>&1 || die "no $img"
-    echo "$name = \"local/quality-data/$name@$FLOCI_LOCAL_DIGEST\"" >>"$TOML"
-    echo "quality-data/$name=$img" >>"$IMAGES"
+    echo "$name = \"local/core/$name@$FLOCI_LOCAL_DIGEST\"" >>"$TOML"
+    echo "core/$name=$img" >>"$IMAGES"
   done
-  for name in postgres:postgres:16-alpine dolt:docker.io/dolthub/dolt-sql-server:2.6.1 traefik:traefik:v3.6; do
+  for name in postgres:postgres:16-alpine traefik:traefik:v3.6; do
     img="${name#*:}" name="${name%%:*}"
     docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null || die "no $img"
     ref="$(floci_pinned "$img")" || die "no registry digest for $img"
@@ -103,7 +104,7 @@ floci_core_section() {
   done
 }
 
-floci_module_section_core() { # PACKAGE VERSION: the core's [modules.quality-data] and its images' header
+floci_module_section_core() { # PACKAGE VERSION: the core's [modules.core] and its images' header
   local dir manifest
   dir="$(mktemp -d)"
   tar -xzf "$1" -C "$dir" ./module.yaml 2>/dev/null || tar -xzf "$1" -C "$dir" module.yaml || die "no module.yaml in $1"
@@ -112,13 +113,13 @@ floci_module_section_core() { # PACKAGE VERSION: the core's [modules.quality-dat
   mapfile -t requires < <(floci_capabilities "$manifest" requires)
   {
     echo
-    echo "[modules.quality-data]"
+    echo "[modules.core]"
     echo "version = \"$2\""
     echo "package = \"$(basename "$1")\""
     [ ${#provides[@]} -gt 0 ] && echo "provides = $(toml_list "${provides[@]}")"
     [ ${#requires[@]} -gt 0 ] && echo "requires = $(toml_list "${requires[@]}")"
     echo
-    echo "[modules.quality-data.images]"
+    echo "[modules.core.images]"
   } >>"$TOML"
   rm -rf "$dir"
 }
