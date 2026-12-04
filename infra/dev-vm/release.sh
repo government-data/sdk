@@ -69,6 +69,21 @@ cmd_master() {
   code="$(cat "$out/code")"
   # Never run in the development mode (no Roles Anywhere): a stub, pinned by its own hash.
   printf '#!/bin/sh\necho "development mode: no Roles Anywhere" >&2\nexit 1\n' >"$out/aws_signing_helper"
+  # The web's certificate: once the installation has its CA (install.sh's
+  # first run makes it), a leaf for the domain signed by it on the master.
+  # The node agent trusts the public roots and that CA alone, so a joining
+  # machine reaches the web entry point only with a public certificate
+  # (ACME) or one of the installation's CA; install.sh's own is self-signed.
+  local tls_args=""
+  if on "$MASTER" 'sudo test -f /opt/quality-data/quality-data/ca/ca.key'; then
+    on "$MASTER" "set -e; mkdir -p qd-install && cd qd-install; C=/opt/quality-data/quality-data/ca
+      [ -s web.crt ] && sudo openssl verify -CAfile \$C/ca.crt web.crt >/dev/null 2>&1 && exit 0
+      openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=$DOMAIN -keyout web.key -out web.csr 2>/dev/null
+      printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' $DOMAIN >web.ext
+      sudo openssl x509 -req -in web.csr -CA \$C/ca.crt -CAkey \$C/ca.key -CAcreateserial -CAserial /tmp/web.srl -days 365 -extfile web.ext -out web.crt 2>/dev/null
+      sudo chown \$(id -u) web.crt"
+    tls_args=" --tls-mode file --tls-cert qd-install/web.crt --tls-key qd-install/web.key"
+  fi
   on "$MASTER" mkdir -p qd-install
   scp -q -F "$HERE/.ssh/config" "$FD/index-key.pem" "$out/aws_signing_helper" "$MASTER:qd-install/"
   # The agent's service in the development mode too: every AWS call to Floci.
@@ -81,7 +96,7 @@ AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
 QD_SIGNING_HELPER_SHA256=\$(sha256sum qd-install/aws_signing_helper | cut -d' ' -f1) \
 src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem --machine-name $MASTER \
 --agent src/sdk/target/debug/quality-data-agent --signing-helper qd-install/aws_signing_helper \
---version $version --address 10.80.0.10"
+--version $version --address 10.80.0.10$tls_args"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"
   if [ "$rc" = 10 ]; then

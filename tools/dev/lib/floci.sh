@@ -48,7 +48,11 @@ floci_env() { # the development mode, for qsdk and the agent
   export QD_DEV_AWS_ENDPOINT="$FLOCI_URL" AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
     AWS_DEFAULT_REGION="$FLOCI_REGION" AWS_PAGER="" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
 }
-floci_aws() { aws --endpoint-url "$FLOCI_URL" "$@"; }
+floci_aws() { # never the person's AWS configuration or credentials
+  AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+    AWS_DEFAULT_REGION="$FLOCI_REGION" AWS_PAGER="" AWS_CONFIG_FILE=/dev/null \
+    AWS_SHARED_CREDENTIALS_FILE=/dev/null aws --endpoint-url "$FLOCI_URL" "$@"
+}
 
 floci_start() {
   if [ -z "$(docker ps -q --filter "name=^$FLOCI\$")" ]; then
@@ -58,7 +62,10 @@ floci_start() {
     # loses the bucket, the key and the index); reached on 127.0.0.1 and on
     # each address of QD_DEV_FLOCI_BIND (the guests' network, infra/dev-vm).
     local binds=(-p "127.0.0.1:$FLOCI_PORT:4566") ip
-    for ip in ${QD_DEV_FLOCI_BIND:-}; do binds+=(-p "$ip:$FLOCI_PORT:4566"); done
+    # On the guests' address also on 443, where Docker tries an insecure
+    # registry first: a plain HTTP answer fails its TLS at once and it goes
+    # on to port 80 (a dropped 443 waits until its login times out).
+    for ip in ${QD_DEV_FLOCI_BIND:-}; do binds+=(-p "$ip:$FLOCI_PORT:4566" -p "$ip:443:4566"); done
     docker run -d --name "$FLOCI" --network "$FLOCI" --restart unless-stopped \
       "${binds[@]}" -e FLOCI_DOCKER_RESOURCE_NAMESPACE="$FLOCI" \
       -e FLOCI_STORAGE_MODE=persistent -v "$FLOCI-data:/app/data" \
@@ -170,7 +177,8 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   [ -x "$QSDK" ] || die "no qsdk at $QSDK: cargo build -j 2 -p sdk-cli"
   local version
   version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$FLOCI_RELEASE" | head -1)"
-  if floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null | grep -q "\"$version\""; then
+  if floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -e --arg v "$version" 'any(.versions[]?; .version == $v)' >/dev/null 2>&1; then
     say "floci: $version is already in the signed index"
     return
   fi

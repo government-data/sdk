@@ -122,15 +122,12 @@ floci_module_section_core() { # PACKAGE VERSION: the core's [modules.quality-dat
   rm -rf "$dir"
 }
 
-# The next version Floci's index has not got: VERSION, or the newest
-# published one's patch + 1, or 1.5.0 on an empty index.
-floci_next_version() {
+# The version: VERSION, or the core checkout's (version.txt). A platform
+# version is its core's: the agent's install and update check that the
+# core answers it (the core's image says the version.txt it was built from).
+floci_version() { # [VERSION] CORE
   if [ -n "${1:-}" ]; then echo "$1"; return; fi
-  local newest
-  newest="$(floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
-    jq -r '.versions[]?.version' 2>/dev/null | sort -V | tail -1)"
-  if [ -z "$newest" ]; then echo 1.5.0; return; fi
-  echo "$newest" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }'
+  tr -d '[:space:]' <"$2/version.txt"
 }
 
 # cmd_floci_release [VERSION]: the version made from the checkouts; prints its TOML's path.
@@ -138,7 +135,7 @@ cmd_floci_release() {
   local version m pkg core="${QD_DEV_CORE_CHECKOUT:-$SRC/core-local-dev}"
   [ -d "$core" ] || core="$SRC/core"
   floci_start >/dev/null
-  version="$(floci_next_version "${1:-}")"
+  version="$(floci_version "${1:-}" "$core")"
   MADE="$FD/made/$version" TOML="$FD/made/$version/$version.toml" IMAGES="$FD/made/$version/images.txt"
   rm -rf "$MADE" && mkdir -p "$MADE"
   : >"$IMAGES"
@@ -146,7 +143,7 @@ cmd_floci_release() {
 # Made by platform.sh floci-release from the checkouts on $(date -u +%FT%TZ):
 # core $(git -C "$core" rev-parse --short=12 HEAD), the modules' working trees.
 version = "$version"
-upgrade_from = ">=1.4.0, <$version"
+upgrade_from = ">=1.1.5, <$version"
 notes = "A development version for Floci, made from the checkouts."
 
 [rollout]
@@ -156,7 +153,16 @@ EOF
   for m in $(modules_of 1); do
     module_spec "$m"
     # As the module's release packs it: no stand-in names of this machine.
+    # A module's version is published once (another package under the same
+    # key is refused): the first one made for a version is kept and reused.
     pkg="$(PACKAGE_AS_RELEASED=1 package "$m")" || die "$m: no package"
+    local kept="$FD/packages/$m/$(basename "$pkg")"
+    if [ -s "$kept" ]; then
+      cmp -s "$pkg" "$kept" || say "  $m $(basename "$pkg" .tar.gz): changed but its version not: the published one kept (bump the version)" >&2
+      pkg="$kept"
+    else
+      mkdir -p "$(dirname "$kept")" && cp "$pkg" "$kept"
+    fi
     cp "$pkg" "$MADE/$m-$(basename "$pkg")"
     floci_module_section "$m" "$MADE/$m-$(basename "$pkg")"
   done
