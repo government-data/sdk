@@ -135,6 +135,8 @@ core_source() { # REPO PACKAGE
     *) dir="$repo/$QD_DEV_CORE_SOURCE" ;;
   esac
   dir="$(cd "$dir" 2>/dev/null && pwd)" || { echo "QD_DEV_CORE_SOURCE: no folder $QD_DEV_CORE_SOURCE" >&2; return 1; }
+  echo "building $pkg against the core at $dir (${crates//$'\n'/ })" >&2
+  dir="$(staged "$dir" "core-for-$pkg")" || return 1
   lock="$DEV/build/$pkg.Cargo.lock"
   mkdir -p "$DEV/build" && cp "$repo/Cargo.lock" "$lock" || return 1
   core_args=(-v "$dir:/core:ro" -v "$lock:/src/Cargo.lock")
@@ -143,7 +145,15 @@ core_source() { # REPO PACKAGE
     [ -f "$dir/crates/$c/Cargo.toml" ] || { echo "QD_DEV_CORE_SOURCE: no crate $c in $dir" >&2; return 1; }
     core_build+=(--config "patch.\"$CORE_GIT_URL\".$c.path=\"/core/crates/$c\"")
   done
-  echo "building $pkg against the core at $dir (${crates//$'\n'/ })" >&2
+}
+
+# staged SRC NAME: a copy of SRC to build from, under $DEV/build/src/NAME,
+# without the folders an editor session leaves (`.claude/`, which a
+# workspace's `crates/*` would take for a crate), targets or node_modules.
+staged() {
+  local out="$DEV/build/src/$2"
+  mkdir -p "$out" && rsync -a --delete --exclude .claude/ --exclude /target/ --exclude node_modules/ \
+    "$1/" "$out/" && echo "$out"
 }
 
 rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped, in a container
@@ -154,10 +164,11 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped
   docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
   local cpus="${QD_DEV_BUILD_CPUS:-2}"
   echo "building $pkg in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
-  local core_args=() core_build=(--locked)
+  local core_args=() core_build=(--locked) src
   core_source "$repo" "$pkg" || return 1
+  src="$(staged "$repo" "$pkg")" || return 1
   nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
-    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -v "$repo:/src:ro" -v qd-dev-cargo:/cargo \
+    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -v "$src:/src:ro" -v qd-dev-cargo:/cargo \
     -v "qd-dev-target-$pkg:/target" "${core_args[@]}" -w /src "$RUST_BUILDER" \
     cargo build --release "${core_build[@]}" -p "$pkg" --target-dir /target >&2 || return 1
   rm -rf -- "${ctx:?}" && mkdir -p "$ctx"
