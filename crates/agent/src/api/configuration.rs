@@ -45,9 +45,17 @@ pub struct Submission {
     /// left out when none, as a core that knows none expects.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceBody>,
+    /// The campaigns it carries, made as drafts once on `main` (decision
+    /// 0025, point 5); left out when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub campaigns: Vec<SourceBody>,
+    /// The schedules it carries, made once on `main`; left out when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<SourceBody>,
 }
 
-/// A source the release declares: its name and its YAML (driver, fields).
+/// A named file the release carries besides its datasets (a source, a
+/// campaign, a schedule): its name and its YAML.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceBody {
     pub name: String,
@@ -80,6 +88,11 @@ pub struct Answer {
     /// The sources the release declares (without server or credentials).
     #[serde(default)]
     pub declared_sources: Vec<String>,
+    /// The campaigns and schedules the release carries, in a dry run.
+    #[serde(default)]
+    pub campaigns: Vec<String>,
+    #[serde(default)]
+    pub schedules: Vec<String>,
     /// The files that differ from `main` (`dataset/file`), in a dry run.
     #[serde(default)]
     pub changes: Vec<String>,

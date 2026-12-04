@@ -7,6 +7,8 @@
 //! catalog/datasets/<dataset>.yaml
 //! catalog/rules/<dataset>/<file>.yaml
 //! catalog/sources/<source>.yaml          (its driver and fields, never a secret)
+//! catalog/campaigns/<name>.yaml          (made as a draft once on main)
+//! catalog/schedules/<name>.yaml          (made once on main)
 //! dashboards/metadata.yaml
 //! dashboards/{dashboards,charts,datasets}/<file>.yaml
 //! ```
@@ -35,6 +37,12 @@ pub enum Kind {
     /// A source the mappings read, declared without its secrets,
     /// `catalog/sources/<source>.yaml` (decision 0025, point 4).
     Source { name: String },
+    /// A campaign, `catalog/campaigns/<name>.yaml`, made as a draft once the
+    /// release is on `main` (decision 0025, point 5).
+    Campaign { name: String },
+    /// A schedule, `catalog/schedules/<name>.yaml`, made once the release is
+    /// on `main` (decision 0025, point 5).
+    Schedule { name: String },
 }
 
 /// What `path` is, or why it is not allowed.
@@ -61,6 +69,12 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
         ["catalog", "sources", _] => Ok(Kind::Source {
             name: stem.to_string(),
         }),
+        ["catalog", "campaigns", _] => Ok(Kind::Campaign {
+            name: stem.to_string(),
+        }),
+        ["catalog", "schedules", _] => Ok(Kind::Schedule {
+            name: stem.to_string(),
+        }),
         ["catalog", "rules", dataset, file] => Ok(Kind::Rules {
             dataset: (*dataset).to_string(),
             file: (*file).to_string(),
@@ -71,7 +85,8 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
         )),
         ["dashboards", "dashboards" | "charts" | "datasets", _] => Ok(Kind::Dashboards),
         _ => Err(refuse(
-            "outside catalog/datasets, catalog/rules/<dataset>, catalog/sources and dashboards",
+            "outside catalog/datasets, catalog/rules/<dataset>, catalog/sources, catalog/campaigns, \
+             catalog/schedules and dashboards",
         )),
     }
 }
