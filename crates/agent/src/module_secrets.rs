@@ -42,6 +42,7 @@ pub const AGENT_KEYS: &[&str] = &[
     "QD_CORE_NAME",
     "QD_CORE_URL",
     "QD_MACHINE_DIR",
+    "QD_WEB_CA_FILE",
 ];
 
 /// Whether the agent owns `key` in a module's `.env`: one of
