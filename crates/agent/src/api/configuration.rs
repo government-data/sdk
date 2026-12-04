@@ -77,6 +77,9 @@ pub struct Answer {
     /// The sources the mappings name that the installation lacks.
     #[serde(default)]
     pub missing_sources: Vec<String>,
+    /// The sources the release declares (without server or credentials).
+    #[serde(default)]
+    pub declared_sources: Vec<String>,
     /// The files that differ from `main` (`dataset/file`), in a dry run.
     #[serde(default)]
     pub changes: Vec<String>,
