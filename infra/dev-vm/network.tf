@@ -33,6 +33,19 @@ resource "libvirt_network" "dev" {
       hostname = "admin.${var.lake_name}"
       ip       = cidrhost(var.cidr, 11)
     }
+    # The machines' own names, for their containers.
+    hosts {
+      hostname = var.master_name
+      ip       = cidrhost(var.cidr, 10)
+    }
+    hosts {
+      hostname = var.lake_name
+      ip       = cidrhost(var.cidr, 11)
+    }
+    hosts {
+      hostname = "trino-worker"
+      ip       = cidrhost(var.cidr, 12)
+    }
   }
 }
 
