@@ -15,6 +15,7 @@ pub mod compose;
 pub mod config;
 pub mod configuration;
 pub mod credentials;
+pub mod doctor;
 pub mod enrol;
 #[cfg(test)]
 mod fake_exec;

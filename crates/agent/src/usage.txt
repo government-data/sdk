@@ -29,6 +29,16 @@ commands:
             while a platform update is in progress
   config status
             the repository and the last configuration release, where it is
+  admin-link EMAIL [--force]
+            the administrator's one-time link to choose a password, from
+            the running core (the first administrator, or a person locked
+            out); --force issues a new link for an existing one
+  doctor    what the installation needs, checked on this server, each with
+            how to put it right: the domain and the machine name resolve,
+            the web's certificate (public, the installation CA's, or
+            self-signed), the internal certificate, the core answering the
+            installed version, the modules' health. Changes nothing; exit
+            status 1 when a check fails
   status    what is installed (the platform version and its modules), the
             update engine's phase and last outcome, and an install in
             progress, read from this server's files (exit status 1 when
