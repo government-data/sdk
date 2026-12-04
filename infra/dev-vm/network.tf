@@ -14,6 +14,25 @@ resource "libvirt_network" "dev" {
   dns {
     enabled    = true
     local_only = true
+    # The names an installation's DNS would give: the web's domain and the
+    # joins' names, for the containers (Docker's DNS does not read the
+    # guests' /etc/hosts; Superset's OIDC client resolves the issuer).
+    hosts {
+      hostname = var.app_domain
+      ip       = cidrhost(var.cidr, 10)
+    }
+    hosts {
+      hostname = "lakegate.${var.master_name}"
+      ip       = cidrhost(var.cidr, 10)
+    }
+    hosts {
+      hostname = "trino.${var.master_name}"
+      ip       = cidrhost(var.cidr, 10)
+    }
+    hosts {
+      hostname = "admin.${var.lake_name}"
+      ip       = cidrhost(var.cidr, 11)
+    }
   }
 }
 
