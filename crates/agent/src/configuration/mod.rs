@@ -190,6 +190,11 @@ fn submission(release: &Release, sha256: &str, operator: &str) -> Result<Submiss
         operator: operator.to_string(),
         dry_run: false,
         datasets,
+        sources: release
+            .sources()
+            .into_iter()
+            .map(|(name, yaml)| crate::api::configuration::SourceBody { name, yaml })
+            .collect(),
     })
 }
 

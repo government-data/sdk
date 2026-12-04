@@ -107,7 +107,7 @@ impl Release {
                     datasets.insert(dataset, files);
                 }
                 Kind::Rules { dataset, file } => rules.push((dataset, file, body.clone())),
-                Kind::Manifest | Kind::Dashboards => {}
+                Kind::Manifest | Kind::Dashboards | Kind::Source { .. } => {}
             }
         }
         for (dataset, file, body) in rules {
@@ -117,6 +117,18 @@ impl Release {
             d.rules.push((file, body));
         }
         Ok(datasets.into_values().collect())
+    }
+
+    /// The sources the release declares (`catalog/sources/<source>.yaml`),
+    /// by name, each with its YAML: their driver and fields, no secret.
+    pub fn sources(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter_map(|(p, b)| match classify(p) {
+                Ok(Kind::Source { name }) => Some((name, b.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The dashboards' files, by path under `dashboards/`.

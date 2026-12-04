@@ -21,6 +21,10 @@ pub(super) fn archive(version: &str, rule: &str) -> Vec<u8> {
     let mut files: BTreeMap<String, Vec<u8>> = [
         ("catalog/datasets/people.yaml", "dataset: people\n"),
         ("catalog/rules/people/Email.yaml", rule),
+        (
+            "catalog/sources/core_db.yaml",
+            "driver: postgresql\nfields: { database: core }\n",
+        ),
         ("dashboards/metadata.yaml", "version: 1.0.0\n"),
     ]
     .into_iter()
@@ -208,6 +212,8 @@ fn an_empty_catalog_takes_the_release_and_its_dashboards() {
     );
     assert_eq!(s.datasets[0].dataset, "people");
     assert_eq!(s.datasets[0].rules[0].file, "Email.yaml");
+    assert_eq!(s.sources.len(), 1, "the declared source goes with it");
+    assert_eq!(s.sources[0].name, "core_db");
     assert_eq!((host.imported.get(), host.reported.get()), (1, 1));
     assert!(!host.state.borrow().holds_engine());
 }

@@ -41,6 +41,17 @@ pub struct Submission {
     /// Only the compile check and the changes against `main`.
     pub dry_run: bool,
     pub datasets: Vec<DatasetBody>,
+    /// The sources it declares, without secrets (decision 0025, point 4);
+    /// left out when none, as a core that knows none expects.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceBody>,
+}
+
+/// A source the release declares: its name and its YAML (driver, fields).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceBody {
+    pub name: String,
+    pub yaml: String,
 }
 
 /// A file changed on both sides since the last release.
