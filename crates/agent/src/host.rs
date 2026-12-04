@@ -155,6 +155,56 @@ impl AgentHost {
     /// [`AgentHost::tell_modules`] when quality-data has not been told them
     /// since the agent started or the last version was put (or telling it
     /// failed): the service does it before each round.
+    /// `qd doctor`'s checks of the core and the modules: the core answers
+    /// the installed version, and every module is healthy.
+    pub fn doctor(&self) -> Vec<crate::doctor::Finding> {
+        use crate::doctor::{Finding, Outcome};
+        let one = |check, outcome, detail: String| Finding {
+            check,
+            outcome,
+            detail,
+        };
+        let mut out = Vec::new();
+        let installed = self.adapters.compose.installed().ok().map(|i| i.version);
+        match (self.adapters.api.version(), installed) {
+            (Ok(v), Some(i)) if v == i => {
+                out.push(one(
+                    "core",
+                    Outcome::Pass,
+                    format!("answers {v}, the installed version"),
+                ));
+            }
+            (Ok(v), Some(i)) => out.push(one(
+                "core",
+                Outcome::Fail,
+                format!(
+                    "answers {v}, not the installed {i}: qd update, or install.sh again to resume"
+                ),
+            )),
+            (Ok(v), None) => out.push(one(
+                "core",
+                Outcome::Warn,
+                format!("answers {v}; nothing installed yet"),
+            )),
+            (Err(e), _) => out.push(one(
+                "core",
+                Outcome::Fail,
+                format!("does not answer: {e} (docker compose -p quality-data ps, its logs)"),
+            )),
+        }
+        match self.adapters.compose.modules_healthy() {
+            Ok(()) => out.push(one("modules", Outcome::Pass, "every module healthy".into())),
+            Err(e) => out.push(one(
+                "modules",
+                Outcome::Fail,
+                format!(
+                    "{e} (docker compose -p <module> logs; a machine role's: Settings → Machines)"
+                ),
+            )),
+        }
+        out
+    }
+
     pub fn tell_modules_if_untold(&self) {
         if self.modules_untold.get() {
             self.tell_modules();

@@ -87,7 +87,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             other
                 if matches!(
                     a.command.as_deref(),
-                    Some("module" | "code" | "credentials")
+                    Some("module" | "code" | "credentials" | "admin-link")
                 ) =>
             {
                 a.rest.push(other.to_string())
@@ -124,6 +124,8 @@ fn main() -> ExitCode {
         Some("renew") => renew(paths, a.force),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
+        Some("doctor") => doctor(paths),
+        Some("admin-link") => admin_link(paths, &a.rest, a.force),
         Some("code") => code(&a.rest),
         Some("credentials") => credentials(paths, &a.rest),
         Some(other) => usage(&format!("unknown command {other:?}")),
@@ -185,6 +187,63 @@ fn status(paths: &Paths) -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `qd admin-link EMAIL [--force]`: the administrator's one-time link to
+/// choose a password (core decision 0086), asked of the running core: what
+/// a person ran as `docker exec … server admin-access`.
+fn admin_link(paths: &Paths, rest: &[String], force: bool) -> ExitCode {
+    let [email] = rest else {
+        return usage("admin-link needs an e-mail address");
+    };
+    if !email.contains('@') || email.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return usage("admin-link needs an e-mail address");
+    }
+    let core = paths.install_dir().join("quality-data");
+    let mut cmd = std::process::Command::new("docker");
+    cmd.args([
+        "compose",
+        "--project-name",
+        "quality-data",
+        "--project-directory",
+    ])
+    .arg(core.join("current"))
+    .arg("--env-file")
+    .arg(core.join(".env"))
+    .args([
+        "exec",
+        "-T",
+        "api",
+        "/usr/local/bin/server",
+        "admin-access",
+        "--email",
+        email,
+    ]);
+    if force {
+        cmd.arg("--force");
+    }
+    match cmd.status() {
+        Ok(s) if s.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("error: docker: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `qd doctor`: each check with how to put it right; exit 1 when one fails.
+fn doctor(paths: &Paths) -> ExitCode {
+    let findings = agent::doctor::run(paths);
+    print!("{}", agent::doctor::report(&findings));
+    if findings
+        .iter()
+        .any(|f| f.outcome == agent::doctor::Outcome::Fail)
+    {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
