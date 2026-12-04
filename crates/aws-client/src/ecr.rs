@@ -140,12 +140,7 @@ impl Ecr {
         let (user, password) = token
             .split_once(':')
             .ok_or_else(|| bad("the token is not user:password"))?;
-        let host = data
-            .proxy_endpoint
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .to_string();
+        let host = registry_host(&data.proxy_endpoint);
         let expires_at = data
             .expires_at
             .and_then(|secs| chrono::DateTime::from_timestamp(secs as i64, 0));
@@ -155,6 +150,25 @@ impl Ecr {
             password: password.into(),
         };
         Ok((auth, expires_at))
+    }
+}
+
+/// The registry's host as Docker names it: the endpoint without its
+/// scheme, its trailing slash and its scheme's default port (`:443` of
+/// https, `:80` of http), which name the same registry. ECR's endpoints
+/// have none; an emulator's (decision 0023) may say `:80`.
+fn registry_host(endpoint: &str) -> String {
+    let (rest, default) = if let Some(r) = endpoint.strip_prefix("https://") {
+        (r, ":443")
+    } else if let Some(r) = endpoint.strip_prefix("http://") {
+        (r, ":80")
+    } else {
+        (endpoint, "")
+    };
+    let rest = rest.trim_end_matches('/');
+    match rest.strip_suffix(default) {
+        Some(host) if !default.is_empty() => host.to_string(),
+        _ => rest.to_string(),
     }
 }
 
@@ -250,5 +264,17 @@ mod tests {
             .has_image("1", "r", &digest)
             .unwrap_err();
         assert!(matches!(&err, AwsError::Failed(m) if m.contains("RepositoryNotFound")));
+    }
+
+    #[test]
+    fn the_registry_host_drops_the_scheme_and_its_default_port() {
+        assert_eq!(
+            registry_host("https://1.dkr.ecr.us-east-1.amazonaws.com"),
+            "1.dkr.ecr.us-east-1.amazonaws.com"
+        );
+        assert_eq!(registry_host("https://r.example:443/"), "r.example");
+        assert_eq!(registry_host("http://r.localhost:80"), "r.localhost");
+        assert_eq!(registry_host("http://r.localhost:4566"), "r.localhost:4566");
+        assert_eq!(registry_host("https://r.example:80"), "r.example:80");
     }
 }

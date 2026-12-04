@@ -17,7 +17,10 @@ FLOCI_ACCOUNT=000000000000
 FLOCI_REGION=us-east-1
 FLOCI_BUCKET=qd-dev-releases
 FLOCI_KEY=alias/qd-dev-index
-FLOCI_REGISTRY="$FLOCI_ACCOUNT.dkr.ecr.$FLOCI_REGION.localhost:$FLOCI_PORT"
+# Its registry's name, as the images are named: on port 80 without a port
+# (the agent drops http's default port from ECR's endpoint, and the core
+# takes a registry host without one).
+FLOCI_REGISTRY="$FLOCI_ACCOUNT.dkr.ecr.$FLOCI_REGION.localhost$([ "$FLOCI_PORT" = 80 ] || echo ":$FLOCI_PORT")"
 FD="$DEV/floci"
 # Copies a registry's image by digest, as it is (the same digest), to
 # Floci's registry over plain HTTP: buildx's imagetools only speaks HTTPS.
@@ -51,8 +54,14 @@ floci_start() {
   if [ -z "$(docker ps -q --filter "name=^$FLOCI\$")" ]; then
     docker rm -f "$FLOCI" >/dev/null 2>&1
     docker network inspect "$FLOCI" >/dev/null 2>&1 || docker network create "$FLOCI" >/dev/null
+    # Its state kept on a volume (by default it lives in memory and a stop
+    # loses the bucket, the key and the index); reached on 127.0.0.1 and on
+    # each address of QD_DEV_FLOCI_BIND (the guests' network, infra/dev-vm).
+    local binds=(-p "127.0.0.1:$FLOCI_PORT:4566") ip
+    for ip in ${QD_DEV_FLOCI_BIND:-}; do binds+=(-p "$ip:$FLOCI_PORT:4566"); done
     docker run -d --name "$FLOCI" --network "$FLOCI" --restart unless-stopped \
-      -p "127.0.0.1:$FLOCI_PORT:4566" -e FLOCI_DOCKER_RESOURCE_NAMESPACE="$FLOCI" \
+      "${binds[@]}" -e FLOCI_DOCKER_RESOURCE_NAMESPACE="$FLOCI" \
+      -e FLOCI_STORAGE_MODE=persistent -v "$FLOCI-data:/app/data" \
       -e FLOCI_SERVICES_ECR_REGISTRY_BASE_PORT=5180 \
       -v /var/run/docker.sock:/var/run/docker.sock "$FLOCI_IMAGE" >/dev/null || die "Floci did not start"
   fi
@@ -234,7 +243,7 @@ floci_down() { # PURGE: Floci, its registry and network; with PURGE its state to
   docker rm -f "$FLOCI" "floci-aws-$FLOCI-ecr-registry" >/dev/null 2>&1
   docker network rm "$FLOCI" >/dev/null 2>&1
   if [ "${1:-}" = purge ]; then
-    docker volume rm "floci-aws-$FLOCI-ecr-registry-data" >/dev/null 2>&1
+    docker volume rm "floci-aws-$FLOCI-ecr-registry-data" "$FLOCI-data" >/dev/null 2>&1
     sudo -n rm -rf "$FD"
   fi
   return 0
