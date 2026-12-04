@@ -21,7 +21,7 @@
 //! requires = ["lake"]
 //!
 //! [modules.quality-data.images]
-//! api = "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/quality-data/api@sha256:…"
+//! api = "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:…"
 //! ```
 
 use std::collections::BTreeMap;

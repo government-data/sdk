@@ -51,10 +51,10 @@ fn a_module_named_tools_is_refused() {
 #[test]
 fn an_image_by_tag_is_refused() {
     let mut p = platform("3.1.0", ">=3.0.0", 10);
-    p["modules"]["quality-data"]["images"]["api"] = json!("quality-data/api:3.1.0");
+    p["modules"]["core"]["images"]["api"] = json!("quality-data/api:3.1.0");
     assert!(invalid(&index(3, vec![p])).contains("not pinned by digest"));
     let mut p = platform("3.1.0", ">=3.0.0", 10);
-    p["modules"]["quality-data"]["images"]["api"] = json!(format!("@sha256:{DIGEST}"));
+    p["modules"]["core"]["images"]["api"] = json!(format!("@sha256:{DIGEST}"));
     assert!(invalid(&index(3, vec![p])).contains("not pinned by digest"));
 }
 
@@ -66,11 +66,11 @@ fn a_package_outside_packages_or_with_a_bad_sha_is_refused() {
         "packages//x",
     ] {
         let mut p = platform("3.1.0", ">=3.0.0", 10);
-        p["modules"]["quality-data"]["package"]["key"] = json!(key);
+        p["modules"]["core"]["package"]["key"] = json!(key);
         assert!(invalid(&index(3, vec![p])).contains("package key"), "{key}");
     }
     let mut p = platform("3.1.0", ">=3.0.0", 10);
-    p["modules"]["quality-data"]["package"]["sha256"] = json!(DIGEST.to_uppercase());
+    p["modules"]["core"]["package"]["sha256"] = json!(DIGEST.to_uppercase());
     assert!(invalid(&index(3, vec![p])).contains("SHA-256"));
 }
 
@@ -87,8 +87,8 @@ fn a_version_twice_no_modules_or_a_rollout_over_100_is_refused() {
     assert!(invalid(&index(3, vec![empty])).contains("no modules"));
 
     let mut no_images = platform("3.1.0", "*", 10);
-    no_images["modules"]["quality-data"] = module("quality-data", "3.1.0");
-    no_images["modules"]["quality-data"]["images"] = json!({});
+    no_images["modules"]["core"] = module("core", "3.1.0");
+    no_images["modules"]["core"]["images"] = json!({});
     assert!(invalid(&index(3, vec![no_images])).contains("no images"));
 
     assert!(invalid(&index(3, vec![platform("3.1.0", "*", 101)])).contains("over 100"));

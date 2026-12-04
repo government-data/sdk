@@ -90,6 +90,6 @@ fn pending_failed_and_a_core_without_the_feature() {
     let never = |_: &str| -> Result<RoleBackupAnswer, String> { panic!("not asked") };
     let (state, _) = collect(&asked, "b1", false, ok, never).unwrap();
     assert!(matches!(state, RoleBackup::Failed(why) if why.contains("does not back up")));
-    let down = |_: &str, _: &[RoleVolume]| Err("quality-data does not answer".to_string());
+    let down = |_: &str, _: &[RoleVolume]| Err("core does not answer".to_string());
     assert!(collect(&asked, "b1", true, down, |_| Ok(answer("checked"))).is_err());
 }

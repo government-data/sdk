@@ -17,20 +17,20 @@ fn a_person_updates_end_to_end() {
         &f,
         &[
             "cloud",
+            "download_package:core:1.3.0",
             "download_package:orchestrator:1.3.0",
-            "download_package:quality-data:1.3.0",
             "pull_images:1.3.0",
             "maintenance:on",
             "back_up",
+            "save_package:core:1.2.0",
             "save_package:orchestrator:1.2.0",
-            "save_package:quality-data:1.2.0",
             // The old file the new one does not carry is removed.
+            "put_package:core:/packages/core-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
             "put_package:orchestrator:/packages/orchestrator-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
-            "put_package:quality-data:/packages/quality-data-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
             "put_version:1.3.0",
             // What each new package asks for, before anything starts.
+            "provision:core",
             "provision:orchestrator",
-            "provision:quality-data",
             "start:1.3.0",
             "healthy:1.3.0",
             "install_commands",
@@ -124,8 +124,7 @@ fn a_provision_that_fails_goes_back_before_anything_starts() {
     let last = s.last.as_ref().unwrap();
     assert_eq!(last.kind, OutcomeKind::RolledBack);
     assert!(
-        last.detail
-            .contains("orchestrator: quality-data does not answer"),
+        last.detail.contains("orchestrator: core does not answer"),
         "{}",
         last.detail
     );
@@ -151,8 +150,8 @@ fn it_saves_each_module_at_its_own_version() {
         &f,
         &[
             "back_up",
+            "save_package:core:1.2.0",
             "save_package:orchestrator:0.2.0",
-            "save_package:quality-data:1.2.0",
             "put_version:1.3.0",
         ],
     );
@@ -161,7 +160,7 @@ fn it_saves_each_module_at_its_own_version() {
 /// `offer(version)` with the core module at `core` (decision 0014).
 fn offer_with_core(version: &str, core: &str) -> Offer {
     let mut o = offer(version);
-    o.modules.get_mut("quality-data").unwrap().version = core.into();
+    o.modules.get_mut("core").unwrap().version = core.into();
     o
 }
 

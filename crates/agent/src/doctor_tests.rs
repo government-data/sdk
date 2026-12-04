@@ -3,8 +3,8 @@ use super::*;
 fn install(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("agent-doctor-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("quality-data/certs")).unwrap();
-    std::fs::create_dir_all(root.join("quality-data/ca")).unwrap();
+    std::fs::create_dir_all(root.join("core/certs")).unwrap();
+    std::fs::create_dir_all(root.join("core/ca")).unwrap();
     root
 }
 
@@ -12,7 +12,7 @@ fn install(name: &str) -> std::path::PathBuf {
 fn a_name_that_does_not_resolve_says_how_to_put_it_right() {
     let root = install("names");
     std::fs::write(
-        root.join("quality-data/.env"),
+        root.join("core/.env"),
         "APP_DOMAIN=localhost\nINTERNAL_DOMAIN=qd-doctor-nowhere.invalid\n",
     )
     .unwrap();
@@ -27,7 +27,7 @@ fn a_name_that_does_not_resolve_says_how_to_put_it_right() {
 fn a_self_signed_web_certificate_fails_and_the_cas_passes() {
     use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair};
     let root = install("web");
-    let core = root.join("quality-data");
+    let core = root.join("core");
     std::fs::write(core.join(".env"), "QD_TLS_MODE=file\n").unwrap();
     let own_key = KeyPair::generate().unwrap();
     let own = CertificateParams::new(vec!["qd.test".into()])

@@ -172,7 +172,7 @@ fn the_installed_modules_are_put_whole() {
     let none = Features::default();
     let modules = [
         InstalledModule::new("orchestrator", "2.0.1", Some(&orchestrator), &none),
-        InstalledModule::new("quality-data", "1.4.0", None, &none),
+        InstalledModule::new("core", "1.4.0", None, &none),
         InstalledModule::new("docs", "0.2.0", Some(&docs), &none),
     ];
     api(&base).put_modules(&modules).unwrap();
@@ -187,7 +187,7 @@ fn the_installed_modules_are_put_whole() {
         json!({"modules": [
             {"name": "orchestrator", "version": "2.0.1", "drain_path": "/internal/drain",
              "route_path": null, "menu": null},
-            {"name": "quality-data", "version": "1.4.0", "drain_path": null,
+            {"name": "core", "version": "1.4.0", "drain_path": null,
              "route_path": null, "menu": null},
             {"name": "docs", "version": "0.2.0", "drain_path": null, "route_path": "/docs",
              "menu": {"label": {"en": "User guide", "es": "Guía de usuario"},
@@ -461,7 +461,7 @@ fn an_update_is_requested_and_a_refusal_says_why() {
     assert!(err.contains("409 an update is in progress"), "{err}");
     let (base, _) = server(&[]);
     let err = api(&base).request_update().unwrap_err();
-    assert!(err.contains("answered 404"), "an older quality-data: {err}");
+    assert!(err.contains("answered 404"), "an older core: {err}");
     assert!(no_answer(&api(&closed()).request_update().unwrap_err()));
 }
 

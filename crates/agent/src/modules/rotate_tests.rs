@@ -17,7 +17,7 @@ const TRINO: &str = "provides: { capabilities: [{ name: sql-query, version: 1, p
     properties: { token-audience: trino } }] }\n";
 
 fn added() -> Fake {
-    let mut f = Fake::new(&[("quality-data", ""), ("query-trino", TRINO)]).with_index("bi", BI);
+    let mut f = Fake::new(&[("core", ""), ("query-trino", TRINO)]).with_index("bi", BI);
     f.provision = FakeProvision::with_features(&["module-clients"]);
     add(&f, "bi").unwrap();
     f.provision.notes.borrow_mut().clear();
@@ -138,7 +138,7 @@ fn a_stopped_rotation_resumes_from_its_step_without_staging_again() {
 fn what_cannot_be_rotated_is_refused() {
     let f = added();
     assert!(rotate(&f, "docs").unwrap_err().contains("not installed"));
-    let f = Fake::new(&[("quality-data", ""), ("docs", "")]);
+    let f = Fake::new(&[("core", ""), ("docs", "")]);
     assert!(rotate(&f, "docs")
         .unwrap_err()
         .contains("no secret the agent issues"));

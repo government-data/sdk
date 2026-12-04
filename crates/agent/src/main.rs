@@ -200,26 +200,21 @@ fn admin_link(paths: &Paths, rest: &[String], force: bool) -> ExitCode {
     if !email.contains('@') || email.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return usage("admin-link needs an e-mail address");
     }
-    let core = paths.install_dir().join("quality-data");
+    let core = paths.install_dir().join("core");
     let mut cmd = std::process::Command::new("docker");
-    cmd.args([
-        "compose",
-        "--project-name",
-        "quality-data",
-        "--project-directory",
-    ])
-    .arg(core.join("current"))
-    .arg("--env-file")
-    .arg(core.join(".env"))
-    .args([
-        "exec",
-        "-T",
-        "api",
-        "/usr/local/bin/server",
-        "admin-access",
-        "--email",
-        email,
-    ]);
+    cmd.args(["compose", "--project-name", "core", "--project-directory"])
+        .arg(core.join("current"))
+        .arg("--env-file")
+        .arg(core.join(".env"))
+        .args([
+            "exec",
+            "-T",
+            "api",
+            "/usr/local/bin/server",
+            "admin-access",
+            "--email",
+            email,
+        ]);
     if force {
         cmd.arg("--force");
     }

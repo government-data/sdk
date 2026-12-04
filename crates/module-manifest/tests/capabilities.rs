@@ -18,7 +18,7 @@ fn lake_rustfs() -> Manifest {
 }
 
 fn quality_data(requirement: &str) -> Manifest {
-    module("quality-data", "", requirement)
+    module("core", "", requirement)
 }
 
 #[test]
@@ -77,13 +77,13 @@ fn removing_the_only_provider_is_a_loss() {
     assert_eq!(
         lost_on_removal("lake-rustfs", &installed),
         [Loss {
-            module: "quality-data".into(),
+            module: "core".into(),
             capability: "lake".into(),
             version: 1,
             optional: false,
         }]
     );
-    assert!(lost_on_removal("quality-data", &installed).is_empty());
+    assert!(lost_on_removal("core", &installed).is_empty());
 }
 
 #[test]
@@ -120,4 +120,30 @@ fn an_optional_requirement_lost_is_marked_optional() {
 fn a_requirement_not_met_before_is_not_a_loss() {
     let qd = quality_data("{ name: lake, version: 2, protocols: [s3] }");
     assert!(lost_on_removal("lake-rustfs", &[qd, lake_rustfs()]).is_empty());
+}
+
+#[test]
+fn a_module_states_the_cores_versions_it_runs_against() {
+    let core = Manifest::parse("name: core\nversion: 1.4.0\n").unwrap();
+    let with = |range: &str| {
+        Manifest::parse(&format!(
+            "name: quality\nversion: 1.0.0\nrequires:\n  core: \"{range}\"\n"
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        module_manifest::core_unmet(&with(">=1.4.0, <2.0.0"), std::slice::from_ref(&core)),
+        None
+    );
+    let newer = module_manifest::core_unmet(&with(">=1.5.0"), &[core]).unwrap();
+    assert!(newer.contains("1.4.0 is installed"), "{newer}");
+    assert!(
+        module_manifest::core_unmet(&with(">=1.4.0"), &[]).is_some(),
+        "no core"
+    );
+    let any = Manifest::parse("name: docs\nversion: 1.0.0\n").unwrap();
+    assert_eq!(module_manifest::core_unmet(&any, &[]), None);
+    assert!(
+        Manifest::parse("name: q\nversion: 1.0.0\nrequires:\n  core: \"not a range\"\n").is_err()
+    );
 }

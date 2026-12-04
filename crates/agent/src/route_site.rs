@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn unset_values_are_the_core_s_compose_defaults() {
-        let site = Site::parse("QD_MODULE_DIR=/opt/quality-data/quality-data\n").unwrap();
+        let site = Site::parse("QD_MODULE_DIR=/opt/quality-data/core\n").unwrap();
         assert_eq!(site.domain, "localhost");
         assert_eq!(site.internal, "internal.localhost");
         assert_eq!(site.resolver, "", "QD_TLS_MODE unset is file");
@@ -117,7 +117,7 @@ mod tests {
             let err = Site::parse(env).unwrap_err();
             assert!(err.contains("cannot be written in a route"), "{err}");
         }
-        let err = Site::read(Path::new("/nonexistent/quality-data/.env")).unwrap_err();
-        assert!(err.contains("quality-data/.env"), "{err}");
+        let err = Site::read(Path::new("/nonexistent/core/.env")).unwrap_err();
+        assert!(err.contains("core/.env"), "{err}");
     }
 }

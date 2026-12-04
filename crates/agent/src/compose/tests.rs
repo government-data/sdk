@@ -38,7 +38,7 @@ fn modules(version: &str, c: char) -> Modules {
             .collect::<BTreeMap<_, _>>(),
     };
     Modules::from([
-        ("quality-data".to_string(), m(&["api", "web"])),
+        ("core".to_string(), m(&["api", "web"])),
         ("lake-rustfs".to_string(), m(&["rustfs", "admin-api"])),
     ])
 }
@@ -51,7 +51,7 @@ fn order(names: &[&str]) -> Vec<String> {
 fn each_image_is_a_variable_of_its_module_s_env_and_the_rest_stays() {
     let r = root("env");
     let c = compose(&r, Fake::default());
-    let env = r.join("opt/quality-data/quality-data/.env");
+    let env = r.join("opt/quality-data/core/.env");
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
     std::fs::write(
         &env,
@@ -77,7 +77,7 @@ fn each_image_is_a_variable_of_its_module_s_env_and_the_rest_stays() {
     assert_eq!(image_variable("query-api").unwrap(), "IMAGE_QUERY_API");
     assert!(image_variable("API").is_err());
     let mut bad = modules("1.4.0", 'a');
-    bad.get_mut("quality-data")
+    bad.get_mut("core")
         .unwrap()
         .images
         .insert("api".into(), "r/api@sha256:x\nEVIL=1".into());
@@ -90,7 +90,7 @@ fn every_module_s_env_gets_the_group_of_docker_s_socket() {
     use std::os::unix::fs::MetadataExt;
     let r = root("docker-gid");
     let c = compose(&r, Fake::default());
-    let env = r.join("opt/quality-data/quality-data/.env");
+    let env = r.join("opt/quality-data/core/.env");
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
     std::fs::write(&env, "HTTP_PORT=8080\nQD_DOCKER_GID=1\n").unwrap();
     // No socket: the line the .env has stays, none is added elsewhere.
@@ -131,20 +131,18 @@ fn the_record_keeps_the_order_and_going_back_takes_the_previous_order() {
     c.put_version(
         "1.3.0",
         &modules("1.3.0", 'a'),
-        &order(&["lake-rustfs", "quality-data"]),
+        &order(&["lake-rustfs", "core"]),
     )
     .unwrap();
     let mut next = modules("1.4.0", 'b');
     next.remove("lake-rustfs");
-    c.put_version("1.4.0", &next, &order(&["quality-data"]))
-        .unwrap();
+    c.put_version("1.4.0", &next, &order(&["core"])).unwrap();
     let rec = c.read_record().unwrap().unwrap();
-    assert_eq!(rec.now.order, ["quality-data"]);
+    assert_eq!(rec.now.order, ["core"]);
     assert_eq!(rec.stopping, ["lake-rustfs"], "brought down when it starts");
     assert_eq!(c.installed().unwrap().version, "1.4.0");
     // The same step again changes nothing it replaced.
-    c.put_version("1.4.0", &next, &order(&["quality-data"]))
-        .unwrap();
+    c.put_version("1.4.0", &next, &order(&["core"])).unwrap();
     assert_eq!(c.read_record().unwrap().unwrap(), rec);
 
     // Going back: the packages are put again by name, but the version
@@ -152,14 +150,14 @@ fn the_record_keeps_the_order_and_going_back_takes_the_previous_order() {
     c.put_version(
         "1.3.0",
         &modules("1.3.0", 'a'),
-        &order(&["lake-rustfs", "quality-data"])
+        &order(&["lake-rustfs", "core"])
             .into_iter()
             .rev()
             .collect::<Vec<_>>(),
     )
     .unwrap();
     let back = c.read_record().unwrap().unwrap();
-    assert_eq!(back.now.order, ["lake-rustfs", "quality-data"]);
+    assert_eq!(back.now.order, ["lake-rustfs", "core"]);
     assert!(back.stopping.is_empty());
     let installed = c.installed().unwrap();
     assert_eq!(installed.modules, modules("1.3.0", 'a'));
@@ -173,14 +171,14 @@ fn modules_without_an_order_start_by_name_and_compose_is_named_after_the_module(
     c.put_version("1.3.0", &modules("1.3.0", 'a'), &[]).unwrap();
     assert_eq!(
         c.read_record().unwrap().unwrap().now.order,
-        ["lake-rustfs", "quality-data"]
+        ["core", "lake-rustfs"]
     );
-    let qd = r.join("opt/quality-data/quality-data");
-    let cmd = c.compose("quality-data", &["ps"]).unwrap();
+    let qd = r.join("opt/quality-data/core");
+    let cmd = c.compose("core", &["ps"]).unwrap();
     assert_eq!(
         cmd.line(),
         format!(
-            "docker compose --project-name quality-data --project-directory {q}/current \
+            "docker compose --project-name core --project-directory {q}/current \
              --file {q}/current/compose.yml --env-file {q}/.env ps",
             q = qd.display()
         )
@@ -211,22 +209,22 @@ fn start_brings_down_what_the_version_no_longer_has_then_up_in_order() {
     c.put_version(
         "1.3.0",
         &modules("1.3.0", 'a'),
-        &order(&["lake-rustfs", "quality-data"]),
+        &order(&["lake-rustfs", "core"]),
     )
     .unwrap();
     std::fs::create_dir_all(r.join("opt/quality-data/lake-rustfs/1.3.0")).unwrap();
     std::os::unix::fs::symlink("1.3.0", r.join("opt/quality-data/lake-rustfs/current")).unwrap();
     let mut next = modules("1.4.0", 'b');
     next.remove("lake-rustfs");
-    Compose::put_version(&c, "1.4.0", &next, &order(&["quality-data"])).unwrap();
+    Compose::put_version(&c, "1.4.0", &next, &order(&["core"])).unwrap();
     c.start().unwrap();
     c.stop().unwrap();
     assert_eq!(
         running(&fake),
         [
             "lake-rustfs down --remove-orphans",
-            "quality-data up --detach --no-build --remove-orphans --force-recreate --wait --wait-timeout 300",
-            "quality-data stop",
+            "core up --detach --no-build --remove-orphans --force-recreate --wait --wait-timeout 300",
+            "core stop",
         ]
     );
     std::fs::remove_dir_all(r).unwrap();
@@ -238,7 +236,7 @@ fn a_module_is_healthy_when_every_container_runs_and_passes_its_healthcheck() {
     let r = root("health");
     let ps = |answer: &str| {
         let fake = Fake::default()
-            .answer("--project-name quality-data", Ok(answer))
+            .answer("--project-name core", Ok(answer))
             .answer(
                 "--project-name lake-rustfs",
                 Ok(r#"{"Service":"rustfs","State":"running","Health":""}"#),
@@ -255,10 +253,10 @@ fn a_module_is_healthy_when_every_container_runs_and_passes_its_healthcheck() {
     .unwrap();
     ps(r#"[{"Service":"api","State":"running","Health":"healthy"}]"#).unwrap();
     let err = ps(r#"{"Service":"api","State":"running","Health":"unhealthy"}"#).unwrap_err();
-    assert_eq!(err, "quality-data/api is running, unhealthy");
+    assert_eq!(err, "core/api is running, unhealthy");
     let err = ps(r#"{"Service":"api","State":"exited","Health":""}"#).unwrap_err();
-    assert_eq!(err, "quality-data/api is exited");
-    assert_eq!(ps("").unwrap_err(), "quality-data has no container");
+    assert_eq!(err, "core/api is exited");
+    assert_eq!(ps("").unwrap_err(), "core has no container");
     assert!(ps("not json").is_err());
     let failing = compose(&r, Fake::default().answer(" up ", Err("docker said no")));
     failing
@@ -280,12 +278,12 @@ impl Runner for Shared {
 fn a_manifest_s_health_adds_its_services_and_its_checks_to_the_floor() {
     use crate::host::Compose;
     let r = root("manifest");
-    let current = r.join("opt/quality-data/quality-data/current");
+    let current = r.join("opt/quality-data/core/current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(
         current.join("module.yaml"),
-        "name: quality-data\nversion: 1.3.0\nhealth:\n  services: [api, worker]\n  \
-         checks:\n    - { service: api, command: [quality-data, health], timeout_secs: 20 }\n",
+        "name: core\nversion: 1.3.0\nhealth:\n  services: [api, worker]\n  \
+         checks:\n    - { service: api, command: [core, health], timeout_secs: 20 }\n",
     )
     .unwrap();
     let lake = r#"{"Service":"rustfs","State":"running","Health":""}"#;
@@ -294,8 +292,8 @@ fn a_manifest_s_health_adds_its_services_and_its_checks_to_the_floor() {
     let healthy = |ps: &str, check: Result<&str, &str>| {
         let fake = std::rc::Rc::new(
             Fake::default()
-                .answer("exec -T api quality-data health", check)
-                .answer("--project-name quality-data", Ok(ps))
+                .answer("exec -T api core health", check)
+                .answer("--project-name core", Ok(ps))
                 .answer("--project-name lake-rustfs", Ok(lake)),
         );
         let mut c = compose(&r, Fake::default());
@@ -306,22 +304,17 @@ fn a_manifest_s_health_adds_its_services_and_its_checks_to_the_floor() {
     let (ok, ran) = healthy(&format!("{api}\n{worker}"), Ok(""));
     ok.unwrap();
     let check = ran.iter().find(|l| l.contains(" exec ")).unwrap();
-    assert!(
-        check.starts_with("timeout --kill-after=5 20 docker compose --project-name quality-data")
-    );
-    assert!(
-        check.ends_with(".env exec -T api quality-data health"),
-        "{check}"
-    );
+    assert!(check.starts_with("timeout --kill-after=5 20 docker compose --project-name core"));
+    assert!(check.ends_with(".env exec -T api core health"), "{check}");
     assert!(!ran
         .iter()
         .any(|l| l.contains("lake-rustfs") && l.contains(" exec ")));
     let (err, _) = healthy(api, Ok(""));
-    assert_eq!(err.unwrap_err(), "quality-data/worker has no container");
+    assert_eq!(err.unwrap_err(), "core/worker has no container");
     let (err, _) = healthy(&format!("{api}\n{worker}"), Err("exit status: 1"));
     assert_eq!(
         err.unwrap_err(),
-        "quality-data/api: the check quality-data failed: exit status: 1"
+        "core/api: the check core failed: exit status: 1"
     );
     std::fs::write(current.join("module.yaml"), "name: other\nversion: 1.3.0\n").unwrap();
     let (err, _) = healthy(&format!("{api}\n{worker}"), Ok(""));
@@ -369,12 +362,12 @@ fn start_writes_the_installed_modules_routes_and_removes_the_others() {
         "name: lake-rustfs\nversion: 1.3.0\nroute: { path: /lake, service: console, port: 9001 }\n",
     )
     .unwrap();
-    let routes = r.join("opt/quality-data/quality-data/internal");
+    let routes = r.join("opt/quality-data/core/internal");
     std::fs::create_dir_all(&routes).unwrap();
     std::fs::write(routes.join("internal.yml"), "core's").unwrap();
     std::fs::write(routes.join("module-docs.yml"), "removed module").unwrap();
     std::fs::write(
-        r.join("opt/quality-data/quality-data/.env"),
+        r.join("opt/quality-data/core/.env"),
         "APP_DOMAIN=qd.example.test\n",
     )
     .unwrap();
@@ -394,18 +387,18 @@ fn start_writes_the_installed_modules_routes_and_removes_the_others() {
 fn a_one_shot_service_s_container_that_exited_with_code_0_is_healthy() {
     use crate::host::Compose;
     let r = root("oneshot");
-    let current = r.join("opt/quality-data/quality-data/current");
+    let current = r.join("opt/quality-data/core/current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(
         current.join("module.yaml"),
-        "name: quality-data\nversion: 1.3.0\nhealth:\n  services: [api]\n  oneshot: [migrate]\n",
+        "name: core\nversion: 1.3.0\nhealth:\n  services: [api]\n  oneshot: [migrate]\n",
     )
     .unwrap();
     let lake = r#"{"Service":"rustfs","State":"running","Health":""}"#;
     let api = r#"{"Service":"api","State":"running","Health":"","ExitCode":0}"#;
     let healthy = |ps: String| {
         let fake = Fake::default()
-            .answer("--project-name quality-data", Ok(ps.as_str()))
+            .answer("--project-name core", Ok(ps.as_str()))
             .answer("--project-name lake-rustfs", Ok(lake));
         let c = compose(&r, fake);
         c.put_version("1.3.0", &modules("1.3.0", 'a'), &[]).unwrap();
@@ -417,11 +410,11 @@ fn a_one_shot_service_s_container_that_exited_with_code_0_is_healthy() {
     healthy(format!("{api}\n{}", exited("migrate", 0))).unwrap();
     assert_eq!(
         healthy(format!("{api}\n{}", exited("migrate", 2))).unwrap_err(),
-        "quality-data/migrate is exited"
+        "core/migrate is exited"
     );
     assert_eq!(
         healthy(format!("{api}\n{}", exited("worker", 0))).unwrap_err(),
-        "quality-data/worker is exited"
+        "core/worker is exited"
     );
     std::fs::remove_dir_all(r).unwrap();
 }

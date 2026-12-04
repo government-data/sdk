@@ -134,6 +134,11 @@ pub struct ProviderHold {
 pub struct Requires {
     #[serde(default)]
     pub capabilities: Vec<RequiredCapability>,
+    /// The versions of the core it runs against (decision 0026: every
+    /// module requires the core; its `/v1` API at these versions), as a
+    /// semver range (`>=1.4.0, <2.0.0`). None: any.
+    #[serde(default)]
+    pub core: Option<semver::VersionReq>,
 }
 
 /// A capability a module requires: by name, version and the protocols it

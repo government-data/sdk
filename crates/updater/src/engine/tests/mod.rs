@@ -98,10 +98,7 @@ fn modules(version: &str) -> Modules {
             .collect(),
     };
     Modules::from([
-        (
-            "quality-data".into(),
-            module(&[("api", "r/api"), ("web", "r/web")]),
-        ),
+        ("core".into(), module(&[("api", "r/api"), ("web", "r/web")])),
         ("orchestrator".into(), module(&[("server", "r/orch")])),
     ])
 }
@@ -270,7 +267,7 @@ impl Host for Fake {
             .push((version.into(), modules.clone()));
         *self.up.borrow_mut() = version.into();
         let stuck = self.fails_at("core:stuck");
-        if let (false, Some(core)) = (stuck, modules.get("quality-data")) {
+        if let (false, Some(core)) = (stuck, modules.get("core")) {
             *self.core.borrow_mut() = core.version.clone();
         }
         Ok(())
@@ -278,7 +275,7 @@ impl Host for Fake {
     fn provision(&self, module: &str) -> Result<(), String> {
         self.note(format!("provision:{module}"));
         if self.fails_at(&format!("provision:{module}")) {
-            return Err("quality-data does not answer".into());
+            return Err("core does not answer".into());
         }
         Ok(())
     }

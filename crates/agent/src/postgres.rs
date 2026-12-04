@@ -79,7 +79,7 @@ impl Postgres {
     pub fn new(paths: &crate::paths::Paths, helper: &str) -> Self {
         Self {
             install: paths.install_dir().to_path_buf(),
-            module: "quality-data".into(),
+            module: "core".into(),
             service: "postgres".into(),
             backups: paths.backups_dir(),
             runner: Box::new(crate::command::System),

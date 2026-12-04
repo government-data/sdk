@@ -86,7 +86,7 @@ fn every_database_is_dumped_in_its_container_and_read_back_whole() {
         cmds[3].stdin.as_deref(),
         Some(dir.join("orchestrator.dump").as_path())
     );
-    assert!(cmds[0].line().contains("--project-name quality-data"));
+    assert!(cmds[0].line().contains("--project-name core"));
     std::fs::remove_dir_all(r).unwrap();
 }
 

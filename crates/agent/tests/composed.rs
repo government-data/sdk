@@ -56,7 +56,7 @@ fn modules(version: &str) -> Modules {
         version: version.into(),
         images: BTreeMap::from([("api".to_string(), image)]),
     };
-    Modules::from([("quality-data".to_string(), module)])
+    Modules::from([("core".to_string(), module)])
 }
 
 struct FakeCloud(Rc<World>);
@@ -67,8 +67,8 @@ impl Cloud for FakeCloud {
             version: "1.3.0".into(),
             modules: modules("1.3.0"),
             packages: vec![OfferedPackage {
-                module: "quality-data".into(),
-                key: "packages/quality-data/1.3.0.tar.gz".into(),
+                module: "core".into(),
+                key: "packages/core/1.3.0.tar.gz".into(),
                 sha256: "b".repeat(64),
                 provides: Vec::new(),
                 requires: Vec::new(),
@@ -132,7 +132,7 @@ impl Compose for FakeCompose {
                  secrets: [shared] }] }\n",
             );
         }
-        Ok((module == "quality-data").then(|| Manifest::parse(&text).unwrap()))
+        Ok((module == "core").then(|| Manifest::parse(&text).unwrap()))
     }
     fn roles(&self, _module: &str, manifest: &Manifest) -> Vec<agent::module_roles::ModuleRole> {
         let Some(t) = &manifest.topology else {
@@ -311,15 +311,15 @@ fn an_update_runs_through_every_adapter_and_its_state_is_on_disk() {
     for call in [
         "cloud:check",
         "packages:space",
-        "cloud:download:packages/quality-data/1.3.0.tar.gz",
+        "cloud:download:packages/core/1.3.0.tar.gz",
         "cloud:pull:1.3.0",
         "api:maintenance:true",
         "database:back_up",
-        "packages:save:quality-data:1.2.0",
-        "packages:put:quality-data:/packages/quality-data-1.3.0.tar.gz",
-        "compose:put:1.3.0:quality-data",
+        "packages:save:core:1.2.0",
+        "packages:put:core:/packages/core-1.3.0.tar.gz",
+        "compose:put:1.3.0:core",
         "compose:start",
-        "api:modules:quality-data@1.3.0/internal/drain",
+        "api:modules:core@1.3.0/internal/drain",
         "compose:healthy",
         "packages:commands",
         "api:maintenance:false",
@@ -358,10 +358,7 @@ fn quality_data_is_told_the_installed_modules_at_start_after_going_back_and_unti
     let (world, host, root) = host("modules");
     host.tell_modules_if_untold();
     host.tell_modules_if_untold();
-    assert_eq!(
-        world.count("api:modules:quality-data@1.2.0/internal/drain"),
-        1
-    );
+    assert_eq!(world.count("api:modules:core@1.2.0/internal/drain"), 1);
     // A version that does not answer goes back: told after each start.
     *world.answers.borrow_mut() = Some("1.2.0".into());
     let mut s = State::new("1.2.0");
@@ -374,9 +371,9 @@ fn quality_data_is_told_the_installed_modules_at_start_after_going_back_and_unti
     assert_eq!(
         told,
         [
-            "api:modules:quality-data@1.2.0/internal/drain",
-            "api:modules:quality-data@1.3.0/internal/drain",
-            "api:modules:quality-data@1.2.0/internal/drain",
+            "api:modules:core@1.2.0/internal/drain",
+            "api:modules:core@1.3.0/internal/drain",
+            "api:modules:core@1.2.0/internal/drain",
         ]
     );
     // Not heard: told again before the next round, until it is.
@@ -386,10 +383,7 @@ fn quality_data_is_told_the_installed_modules_at_start_after_going_back_and_unti
     world.calls.borrow_mut().clear();
     host.tell_modules_if_untold();
     host.tell_modules_if_untold();
-    assert_eq!(
-        world.count("api:modules:quality-data@1.2.0/internal/drain"),
-        1
-    );
+    assert_eq!(world.count("api:modules:core@1.2.0/internal/drain"), 1);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -449,18 +443,13 @@ fn a_role_s_secrets_follow_the_modules_list_only_for_a_core_that_takes_them() {
     host.tell_modules();
     assert!(!world.did("api:role-secrets"), "no role declares a secret");
     world.role_secrets.set(true);
-    let dir = Paths::under(&root)
-        .install_dir()
-        .join("quality-data/secrets");
+    let dir = Paths::under(&root).install_dir().join("core/secrets");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("shared"), "invented-value").unwrap();
     world.calls.borrow_mut().clear();
     host.tell_modules();
     let calls = world.calls.borrow().clone();
     assert!(calls[0].starts_with("api:modules:"), "{calls:?}");
-    assert_eq!(
-        calls[1],
-        "api:role-secrets:quality-data:worker=invented-value"
-    );
+    assert_eq!(calls[1], "api:role-secrets:core:worker=invented-value");
     std::fs::remove_dir_all(root).unwrap();
 }

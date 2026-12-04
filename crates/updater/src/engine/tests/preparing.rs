@@ -68,7 +68,7 @@ fn without_space_nothing_is_downloaded() {
     run(&f, &mut s, Who::Service);
     assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::Failed);
     assert!(!f.did("download_package:orchestrator:1.3.0"));
-    assert!(!f.did("download_package:quality-data:1.3.0"));
+    assert!(!f.did("download_package:core:1.3.0"));
 }
 
 #[test]

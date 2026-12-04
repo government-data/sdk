@@ -52,7 +52,7 @@ fn read(path: PathBuf) -> String {
 fn a_package_is_put_whole_and_current_points_at_it() {
     let r = root("put");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/quality-data");
+    let qd = r.join("opt/quality-data/core");
     std::fs::create_dir_all(qd.join("secrets")).unwrap();
     std::fs::write(qd.join(".env"), "IMAGE_API=x\n").unwrap();
     let p = package(
@@ -64,7 +64,7 @@ fn a_package_is_put_whole_and_current_points_at_it() {
         ],
     );
     assert_eq!(f.manifest(&p).unwrap(), ["bin/run", "compose.yml"]);
-    f.put("quality-data", &p, &[]).unwrap();
+    f.put("core", &p, &[]).unwrap();
     assert_eq!(
         std::fs::read_link(qd.join("current")).unwrap(),
         Path::new("1.3.0")
@@ -81,30 +81,27 @@ fn a_package_is_put_whole_and_current_points_at_it() {
 fn the_previous_version_is_kept_older_ones_go_and_the_saved_copy_goes_back() {
     let r = root("versions");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/quality-data");
+    let qd = r.join("opt/quality-data/core");
     for v in ["1.2.0", "1.3.0"] {
         let p = package(
             &r,
             v,
             &[("compose.yml", v, 0o644), (&format!("only-{v}"), v, 0o644)],
         );
-        f.put("quality-data", &p, &[]).unwrap();
+        f.put("core", &p, &[]).unwrap();
     }
     std::fs::create_dir_all(qd.join("secrets")).unwrap();
-    let (saved, manifest) = f.save("quality-data", "1.3.0").unwrap();
+    let (saved, manifest) = f.save("core", "1.3.0").unwrap();
     assert_eq!(
         saved,
-        r.join("var/lib/quality-data/updater/releases/quality-data/1.3.0.tar.gz")
+        r.join("var/lib/quality-data/updater/releases/core/1.3.0.tar.gz")
     );
     assert_eq!(manifest, ["compose.yml", "only-1.3.0"]);
     assert_eq!(f.manifest(&saved).unwrap(), manifest);
-    assert!(f
-        .save("quality-data", "1.2.0")
-        .unwrap_err()
-        .contains("not 1.2.0's"));
+    assert!(f.save("core", "1.2.0").unwrap_err().contains("not 1.2.0's"));
 
     let p = package(&r, "1.4.0", &[("compose.yml", "1.4.0", 0o644)]);
-    f.put("quality-data", &p, &["only-1.3.0".into()]).unwrap();
+    f.put("core", &p, &["only-1.3.0".into()]).unwrap();
     assert!(qd.join("1.3.0").is_dir(), "the previous one is kept");
     assert!(!qd.join("1.2.0").exists(), "older ones go");
     assert!(
@@ -114,7 +111,7 @@ fn the_previous_version_is_kept_older_ones_go_and_the_saved_copy_goes_back() {
     assert!(!qd.join("current/only-1.3.0").exists());
 
     // Back to the saved copy: the kept directory serves.
-    f.put("quality-data", &saved, &[]).unwrap();
+    f.put("core", &saved, &[]).unwrap();
     assert_eq!(read(qd.join("current/compose.yml")), "1.3.0");
     assert!(qd.join("current/only-1.3.0").exists());
     std::fs::remove_dir_all(r).unwrap();
@@ -125,7 +122,7 @@ fn a_package_that_is_refused_changes_nothing() {
     let r = root("refused");
     let f = files(&r, MINIMUM_FREE);
     let ok = package(&r, "1.0.0", &[("compose.yml", "ok", 0o644)]);
-    f.put("quality-data", &ok, &[]).unwrap();
+    f.put("core", &ok, &[]).unwrap();
 
     let link = r.join("2.0.0.tar.gz");
     let mut tar = Builder::new(GzEncoder::new(
@@ -139,16 +136,16 @@ fn a_package_that_is_refused_changes_nothing() {
         .unwrap();
     tar.into_inner().unwrap().finish().unwrap();
     assert!(f
-        .put("quality-data", &link, &[])
+        .put("core", &link, &[])
         .unwrap_err()
         .contains("not a file"));
     let misnamed = r.join("package.tgz");
     std::fs::copy(&ok, &misnamed).unwrap();
-    assert!(f.put("quality-data", &misnamed, &[]).is_err());
+    assert!(f.put("core", &misnamed, &[]).is_err());
     assert!(f.put("../x", &ok, &[]).is_err());
     assert!(f.put("current", &ok, &[]).is_err());
 
-    let qd = r.join("opt/quality-data/quality-data");
+    let qd = r.join("opt/quality-data/core");
     assert_eq!(
         std::fs::read_link(qd.join("current")).unwrap(),
         Path::new("1.0.0")
@@ -161,14 +158,14 @@ fn a_package_that_is_refused_changes_nothing() {
 fn what_a_crash_left_halfway_is_replaced() {
     let r = root("crash");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/quality-data");
+    let qd = r.join("opt/quality-data/core");
     std::fs::create_dir_all(qd.join(".1.3.0.partial")).unwrap();
     std::fs::write(qd.join(".1.3.0.partial/stale"), "x").unwrap();
     std::fs::create_dir_all(qd.join("1.3.0")).unwrap();
     std::fs::write(qd.join("1.3.0/half"), "x").unwrap();
     let p = package(&r, "1.3.0", &[("compose.yml", "whole", 0o644)]);
-    f.put("quality-data", &p, &[]).unwrap();
-    f.put("quality-data", &p, &[]).unwrap();
+    f.put("core", &p, &[]).unwrap();
+    f.put("core", &p, &[]).unwrap();
     assert_eq!(files_under(&qd.join("current")).unwrap(), ["compose.yml"]);
     assert!(!qd.join(".1.3.0.partial").exists());
     std::fs::remove_dir_all(r).unwrap();
@@ -220,7 +217,7 @@ fn a_version_is_readable_by_the_containers_whatever_the_umask() {
     }
     let r = root("umask");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/quality-data");
+    let qd = r.join("opt/quality-data/core");
     let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
     let members = [
         ("compose.yml", "v", 0o600),
@@ -239,8 +236,7 @@ fn a_version_is_readable_by_the_containers_whatever_the_umask() {
         let script = qd.join(format!("{v}/infra/postgres/initdb/01-roles.sh"));
         assert_eq!(mode(script), 0o755);
     };
-    f.put("quality-data", &package(&r, "1.1.2", &members), &[])
-        .unwrap();
+    f.put("core", &package(&r, "1.1.2", &members), &[]).unwrap();
     open("1.1.2");
 
     // A version an earlier agent left 0700, kept and put again, is opened.
@@ -252,18 +248,16 @@ fn a_version_is_readable_by_the_containers_whatever_the_umask() {
         std::fs::Permissions::from_mode(0o600),
     )
     .unwrap();
-    let (saved, _) = f.save("quality-data", "1.1.2").unwrap();
-    f.put("quality-data", &package(&r, "1.1.3", &members), &[])
-        .unwrap();
+    let (saved, _) = f.save("core", "1.1.2").unwrap();
+    f.put("core", &package(&r, "1.1.3", &members), &[]).unwrap();
     open("1.1.3");
-    f.put("quality-data", &saved, &[]).unwrap();
+    f.put("core", &saved, &[]).unwrap();
     open("1.1.2");
 
     // The saved copy extracted again (its kept directory gone) is too.
-    f.put("quality-data", &package(&r, "1.1.4", &members), &[])
-        .unwrap();
+    f.put("core", &package(&r, "1.1.4", &members), &[]).unwrap();
     std::fs::remove_dir_all(qd.join("1.1.2")).unwrap();
-    f.put("quality-data", &saved, &[]).unwrap();
+    f.put("core", &saved, &[]).unwrap();
     open("1.1.2");
     std::fs::remove_dir_all(r).unwrap();
 }
