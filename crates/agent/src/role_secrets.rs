@@ -73,7 +73,7 @@ pub fn of(
                 %module,
                 role = %role.name,
                 %secret,
-                "the role's secrets are not handed to quality-data: {why}"
+                "the role's secrets are not handed to the core: {why}"
             ),
         }
     }

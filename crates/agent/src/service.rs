@@ -103,13 +103,13 @@ pub fn supply_registry(
     match supply.supply_if_due(now, &registry.0, &registry.1) {
         Supplied::NotDue => {}
         Supplied::Handed(expires_at) => {
-            tracing::info!(%expires_at, "the registry's token was handed to quality-data");
+            tracing::info!(%expires_at, "the registry's token was handed to the core");
         }
         Supplied::NotOffered => {
             tracing::debug!("quality-data takes no registry token yet");
         }
         Supplied::Failed(err) => {
-            tracing::warn!("the registry's token was not handed to quality-data: {err}");
+            tracing::warn!("the registry's token was not handed to the core: {err}");
         }
     }
 }
