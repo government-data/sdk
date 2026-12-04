@@ -17,7 +17,10 @@ FLOCI_ACCOUNT=000000000000
 FLOCI_REGION=us-east-1
 FLOCI_BUCKET=qd-dev-releases
 FLOCI_KEY=alias/qd-dev-index
-FLOCI_REGISTRY="$FLOCI_ACCOUNT.dkr.ecr.$FLOCI_REGION.localhost:$FLOCI_PORT"
+# Its registry's name, as the images are named: on port 80 without a port
+# (the agent drops http's default port from ECR's endpoint, and the core
+# takes a registry host without one).
+FLOCI_REGISTRY="$FLOCI_ACCOUNT.dkr.ecr.$FLOCI_REGION.localhost$([ "$FLOCI_PORT" = 80 ] || echo ":$FLOCI_PORT")"
 FD="$DEV/floci"
 # Copies a registry's image by digest, as it is (the same digest), to
 # Floci's registry over plain HTTP: buildx's imagetools only speaks HTTPS.
@@ -45,14 +48,27 @@ floci_env() { # the development mode, for qsdk and the agent
   export QD_DEV_AWS_ENDPOINT="$FLOCI_URL" AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
     AWS_DEFAULT_REGION="$FLOCI_REGION" AWS_PAGER="" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
 }
-floci_aws() { aws --endpoint-url "$FLOCI_URL" "$@"; }
+floci_aws() { # never the person's AWS configuration or credentials
+  AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+    AWS_DEFAULT_REGION="$FLOCI_REGION" AWS_PAGER="" AWS_CONFIG_FILE=/dev/null \
+    AWS_SHARED_CREDENTIALS_FILE=/dev/null aws --endpoint-url "$FLOCI_URL" "$@"
+}
 
 floci_start() {
   if [ -z "$(docker ps -q --filter "name=^$FLOCI\$")" ]; then
     docker rm -f "$FLOCI" >/dev/null 2>&1
     docker network inspect "$FLOCI" >/dev/null 2>&1 || docker network create "$FLOCI" >/dev/null
+    # Its state kept on a volume (by default it lives in memory and a stop
+    # loses the bucket, the key and the index); reached on 127.0.0.1 and on
+    # each address of QD_DEV_FLOCI_BIND (the guests' network, infra/dev-vm).
+    local binds=(-p "127.0.0.1:$FLOCI_PORT:4566") ip
+    # On the guests' address also on 443, where Docker tries an insecure
+    # registry first: a plain HTTP answer fails its TLS at once and it goes
+    # on to port 80 (a dropped 443 waits until its login times out).
+    for ip in ${QD_DEV_FLOCI_BIND:-}; do binds+=(-p "$ip:$FLOCI_PORT:4566" -p "$ip:443:4566"); done
     docker run -d --name "$FLOCI" --network "$FLOCI" --restart unless-stopped \
-      -p "127.0.0.1:$FLOCI_PORT:4566" -e FLOCI_DOCKER_RESOURCE_NAMESPACE="$FLOCI" \
+      "${binds[@]}" -e FLOCI_DOCKER_RESOURCE_NAMESPACE="$FLOCI" \
+      -e FLOCI_STORAGE_MODE=persistent -v "$FLOCI-data:/app/data" \
       -e FLOCI_SERVICES_ECR_REGISTRY_BASE_PORT=5180 \
       -v /var/run/docker.sock:/var/run/docker.sock "$FLOCI_IMAGE" >/dev/null || die "Floci did not start"
   fi
@@ -135,9 +151,13 @@ floci_images() { # TOML: every image pushed to Floci's ECR, the copy rewritten t
       pushed=$digest how="same digest" # pulled by that digest: copied from its registry as it is
     else
       floci_repo "$repo"
-      docker tag "$src" "$FLOCI_REGISTRY/$repo:dev" &&
-        DOCKER_CONFIG="$FD/docker" docker push -q "$FLOCI_REGISTRY/$repo:dev" >/dev/null ||
-        die "could not push $src to $FLOCI_REGISTRY/$repo"
+      # From Docker's store by skopeo over plain HTTP: Docker itself pushes
+      # only to an https registry unless its daemon is told otherwise.
+      docker run --rm --network host --add-host "${FLOCI_REGISTRY%:*}:127.0.0.1" \
+        -v /var/run/docker.sock:/var/run/docker.sock "$SKOPEO" copy -q \
+        --dest-tls-verify=false --dest-creds "$FLOCI_TOKEN" \
+        "docker-daemon:$src" "docker://$FLOCI_REGISTRY/$repo:dev" >>"$DEV/logs/floci" 2>&1 ||
+        die "could not push $src to $FLOCI_REGISTRY/$repo (see $DEV/logs/floci)"
       pushed="$(floci_aws ecr describe-images --repository-name "$repo" --image-ids imageTag=dev \
         --query 'imageDetails[0].imageDigest' --output text)"
       how="$src, digest rewritten"
@@ -157,7 +177,8 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   [ -x "$QSDK" ] || die "no qsdk at $QSDK: cargo build -j 2 -p sdk-cli"
   local version
   version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$FLOCI_RELEASE" | head -1)"
-  if floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null | grep -q "\"$version\""; then
+  if floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -e --arg v "$version" 'any(.versions[]?; .version == $v)' >/dev/null 2>&1; then
     say "floci: $version is already in the signed index"
     return
   fi
@@ -230,7 +251,7 @@ floci_down() { # PURGE: Floci, its registry and network; with PURGE its state to
   docker rm -f "$FLOCI" "floci-aws-$FLOCI-ecr-registry" >/dev/null 2>&1
   docker network rm "$FLOCI" >/dev/null 2>&1
   if [ "${1:-}" = purge ]; then
-    docker volume rm "floci-aws-$FLOCI-ecr-registry-data" >/dev/null 2>&1
+    docker volume rm "floci-aws-$FLOCI-ecr-registry-data" "$FLOCI-data" >/dev/null 2>&1
     sudo -n rm -rf "$FD"
   fi
   return 0

@@ -75,10 +75,14 @@ module_spec() {
 
 # package NAME: the package from the working tree, into
 # $DEV/packages/out/NAME/<version>.tar.gz (the agent names a version's
-# folder after the package's file); prints its path.
+# folder after the package's file); prints its path. With
+# PACKAGE_AS_RELEASED=1, as the module's release makes it (no stand-in
+# names) into $DEV/packages/released/NAME/: what a published version holds.
 package() {
   module_spec "$1" || return 1
   local stage="$DEV/packages/$1" src="$M_REPO/$M_DIR" out version
+  local outs="$DEV/packages/out"
+  [ "${PACKAGE_AS_RELEASED:-}" = 1 ] && outs="$DEV/packages/released" stage="$DEV/packages/released-stage/$1"
   [ -f "$src/module.yaml" ] || { echo "no $src/module.yaml" >&2; return 1; }
   rm -rf -- "${stage:?}" && mkdir -p "$stage"
   (cd "$src" && git ls-files -co --exclude-standard -z -- "${M_FILES[@]}") |
@@ -94,13 +98,13 @@ package() {
   esac
   local f
   for f in "$stage"/compose.yml "$stage"/*.yml; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ "${PACKAGE_AS_RELEASED:-}" != 1 ] || continue
     sed -i -e 's/\bdata-quality-edge\b/qd-dev-edge/g' -e 's/\bdata-quality-db\b/qd-dev-db/g' "$f"
   done
   chmod -R u=rwX,go=rX "$stage"
   version="$(sed -n 's/^version: *\([^ #]*\).*$/\1/p' "$stage/module.yaml")"
-  out="$DEV/packages/out/$1/$version.tar.gz"
-  rm -rf -- "$DEV/packages/out/$1" && mkdir -p "$DEV/packages/out/$1"
+  out="$outs/$1/$version.tar.gz"
+  rm -rf -- "${outs:?}/$1" && mkdir -p "$outs/$1"
   tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu -cf - . | gzip -n >"$out"
   echo "$out"
 }
