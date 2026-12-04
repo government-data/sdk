@@ -116,6 +116,12 @@ impl Installer for Adapters {
                 host.provision(&module)
                     .map_err(|e| call_error(format!("{module}: {e}")))?;
                 self.compose.up_one(&module).map_err(CallError::Failed)?;
+                // The secrets its provision wrote (an OIDC client's) go to
+                // its roles' machines now: a later module may wait for one
+                // of them (observability for the lake's stores).
+                if let Err(e) = host.put_modules() {
+                    tracing::warn!("{module}: its roles' secrets not handed yet: {e}");
+                }
             }
         }
         self.compose.sync_routes().map_err(CallError::Failed)

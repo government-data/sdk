@@ -66,11 +66,20 @@ impl DockerCompose {
         if on_master == super::OnMaster::Only(Vec::new()) {
             return Ok(Vec::new());
         }
-        let all: Vec<Container> =
-            containers(&self.run(module, &["ps", "--all", "--format", "json"])?)?
-                .into_iter()
-                .filter(|c| on_master.runs(&c.service))
-                .collect();
+        let listed = match self.run(module, &["ps", "--all", "--format", "json"]) {
+            Ok(listed) => listed,
+            // Its `.env` lacks what its provision writes: never provisioned.
+            Err(e) if e.contains("required variable") => {
+                return Ok(vec![format!(
+                    "{module} is not provisioned yet (the install did not finish): run it again"
+                )])
+            }
+            Err(e) => return Err(e),
+        };
+        let all: Vec<Container> = containers(&listed)?
+            .into_iter()
+            .filter(|c| on_master.runs(&c.service))
+            .collect();
         let mut sick = Vec::new();
         let manifest = crate::manifests::read(&self.install, module);
         let oneshot = match &manifest {
