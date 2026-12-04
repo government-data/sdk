@@ -145,14 +145,25 @@ fn checked(a: &Answer) -> Vec<String> {
             .iter()
             .map(|c| format!("conflict    {}/{}", c.dataset, c.file)),
     );
-    out.extend(missing(&a.missing_sources));
+    out.extend(missing(&a.missing_sources, &a.declared_sources));
     out
 }
 
-fn missing(sources: &[String]) -> Vec<String> {
+/// The sources the mappings read that the installation lacks: a declared
+/// one waits for an administrator's server and credentials in the explorer.
+fn missing(sources: &[String], declared: &[String]) -> Vec<String> {
     sources
         .iter()
-        .map(|s| format!("warning     the source {s} is not on this installation yet"))
+        .map(|s| {
+            if declared.contains(s) {
+                format!(
+                    "source      {s} declared: an administrator writes its server and \
+                     credentials in the explorer (its menu, \"without credentials\")"
+                )
+            } else {
+                format!("warning     the source {s} is not on this installation yet")
+            }
+        })
         .collect()
 }
 
@@ -269,4 +280,28 @@ fn init(
         Some(before) => vec![format!("repository  {repository} (was {before})")],
         None => vec![format!("repository  {repository}")],
     })
+}
+
+#[cfg(test)]
+mod declared_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_source_the_release_declares_says_what_is_left_to_write() {
+        let a = Answer {
+            state: "checked".into(),
+            missing_sources: vec!["core_db".into(), "crm".into()],
+            declared_sources: vec!["core_db".into()],
+            ..Answer::default()
+        };
+        let out = checked(&a);
+        assert!(
+            out[1].starts_with("source      core_db declared"),
+            "{out:?}"
+        );
+        assert!(
+            out[2].contains("crm is not on this installation yet"),
+            "{out:?}"
+        );
+    }
 }
