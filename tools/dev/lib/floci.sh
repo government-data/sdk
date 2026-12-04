@@ -252,6 +252,7 @@ floci_down() { # PURGE: Floci, its registry and network; with PURGE its state to
   docker network rm "$FLOCI" >/dev/null 2>&1
   if [ "${1:-}" = purge ]; then
     docker volume rm "floci-aws-$FLOCI-ecr-registry-data" "$FLOCI-data" >/dev/null 2>&1
+    # The packages published once per version went with its bucket.
     sudo -n rm -rf "$FD"
   fi
   return 0
