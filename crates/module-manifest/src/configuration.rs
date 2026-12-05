@@ -2,7 +2,11 @@
 //! module imports (quality-sdk decision 0024, point 14). The agent names
 //! no module: it runs the one-shot `service` of the module that consumes
 //! `dashboards`, with the release's `dashboards/` mounted read-only at
-//! `path`.
+//! `path`; and it hands the catalog (datasets, mappings, rules, sources,
+//! campaigns, schedules) to the module that consumes `catalog` (core
+//! decision 0107), whose `service` serves `path` on the module's internal
+//! route (`PUT <path>/{version}`, `GET <path>`, `PUT
+//! <path>/{version}/dashboards`), with the agent's certificate.
 //!
 //! ```yaml
 //! configuration:
@@ -17,16 +21,21 @@ use crate::validate::{check_service, invalid};
 use crate::ManifestError;
 
 /// The parts of a configuration release a module may consume.
-pub const CONSUMABLE: &[&str] = &["dashboards"];
+pub const CONSUMABLE: &[&str] = &["dashboards", "catalog"];
+
+/// The release's catalog, which a module's server takes over HTTP.
+pub const CATALOG: &str = "catalog";
 
 /// A module's `configuration:`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Configuration {
-    /// The release's part it imports: `dashboards`.
+    /// The release's part it imports: `dashboards` or `catalog`.
     pub consumes: String,
-    /// Its one-shot Compose service that imports it.
+    /// Its one-shot Compose service that imports it (`dashboards`), or the
+    /// service that serves it (`catalog`).
     pub service: String,
-    /// Where the service reads it, an absolute path in its container.
+    /// Where the service reads it, an absolute path in its container
+    /// (`dashboards`), or the path it serves it under (`catalog`).
     pub path: String,
 }
 

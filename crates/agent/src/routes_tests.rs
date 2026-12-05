@@ -84,7 +84,7 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
     std::fs::write(dir.join("internal.yml"), "core's").unwrap();
     std::fs::write(dir.join("module-gone.yml"), "old").unwrap();
     let installed = vec![
-        ("quality-data".to_string(), manifest("quality-data", "")),
+        ("core".to_string(), manifest("core", "")),
         ("old".to_string(), None),
         ("docs".to_string(), manifest("docs", DOCS)),
     ];
@@ -125,18 +125,13 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
 #[test]
 fn a_route_needs_the_folder_and_the_site_and_none_needs_nothing() {
     let dir = root("missing").join("internal");
-    let no_site = Err("quality-data/.env: not there".to_string());
-    assert!(sync(
-        &dir,
-        &[("quality-data".into(), manifest("quality-data", ""))],
-        &no_site
-    )
-    .is_ok());
+    let no_site = Err("core/.env: not there".to_string());
+    assert!(sync(&dir, &[("core".into(), manifest("core", ""))], &no_site).is_ok());
     let docs = [("docs".into(), manifest("docs", DOCS))];
     let err = sync(&dir, &docs, &on_site()).unwrap_err();
     assert!(err.contains("module-docs.yml"), "{err}");
     let err = sync(&dir, &docs, &no_site).unwrap_err();
-    assert!(err.contains("quality-data/.env"), "{err}");
+    assert!(err.contains("core/.env"), "{err}");
 }
 
 #[test]

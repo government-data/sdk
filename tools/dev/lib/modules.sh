@@ -26,6 +26,7 @@ PIN_MIMIR=docker.io/grafana/mimir@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd7
 PIN_ALLOY=docker.io/grafana/alloy@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4
 PIN_VALKEY=docker.io/valkey/valkey@sha256:139d21c97b1a956e42e29b1e4ede4752a6ff52d1a0db9ef0ff4954a570f23976
 PIN_TRINO=docker.io/trinodb/trino@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+PIN_DOLT=docker.io/dolthub/dolt-sql-server@sha256:24bdcff7a90bef6d15e8825be502f1c057842d079411390448dc13398c8bf619
 PIN_BUSYBOX=docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 RUST_BUILDER=docker.io/library/rust:1.90-bookworm
 DISTROLESS=gcr.io/distroless/cc-debian12:nonroot
@@ -33,9 +34,9 @@ DISTROLESS=gcr.io/distroless/cc-debian12:nonroot
 # The modules in the order they are added: what each requires comes first.
 modules_of() { # WITH_TRINO
   if [ "$1" = 1 ]; then
-    echo lake-rustfs observability docs orchestrator engine-trino query-trino bi-superset
+    echo lake-rustfs observability docs orchestrator engine-trino query-trino quality bi-superset
   else
-    echo lake-rustfs observability docs orchestrator qd-dev-sql bi-superset
+    echo lake-rustfs observability docs orchestrator qd-dev-sql quality bi-superset
   fi
 }
 
@@ -54,6 +55,10 @@ module_spec() {
       M_IMAGES=("grafana=pin:$PIN_GRAFANA" "loki=pin:$PIN_LOKI" "mimir=pin:$PIN_MIMIR"
         "alloy=pin:$PIN_ALLOY" "gate=pin:$PIN_TRAEFIK") ;;
     docs) M_REPO="$SRC/docs" M_IMAGES=(web=docker:Dockerfile) ;;
+    quality) # data quality, out of the core (core decision 0107): its server
+      # and web in one image, and Dolt, its catalog, by digest.
+      M_REPO="$SRC/quality" M_FILES=(module.yaml compose.yml dolt icon.svg icon-LICENSE.txt)
+      M_IMAGES=(quality=docker:Dockerfile "dolt=pin:$PIN_DOLT") ;;
     orchestrator)
       M_REPO="$SRC/orchestrator" M_DIR=modules/orchestrator M_FILES=(.)
       # With its people's web (modules/orchestrator/Dockerfile's web stage).
@@ -101,6 +106,11 @@ package() {
     [ -f "$f" ] && [ "${PACKAGE_AS_RELEASED:-}" != 1 ] || continue
     sed -i -e 's/\bdata-quality-edge\b/qd-dev-edge/g' -e 's/\bdata-quality-db\b/qd-dev-db/g' "$f"
   done
+  # A manifest whose version is its checkout's version.txt (0.0.0, as the
+  # core's and quality's tools/package.sh fill it).
+  if grep -qx 'version: 0\.0\.0' "$stage/module.yaml" && [ -f "$M_REPO/version.txt" ]; then
+    sed -i "s/^version: 0\.0\.0\$/version: $(tr -d '[:space:]' <"$M_REPO/version.txt")/" "$stage/module.yaml"
+  fi
   chmod -R u=rwX,go=rX "$stage"
   version="$(sed -n 's/^version: *\([^ #]*\).*$/\1/p' "$stage/module.yaml")"
   out="$outs/$1/$version.tar.gz"

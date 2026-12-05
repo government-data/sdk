@@ -47,33 +47,27 @@ impl ImagePuller for Recorder {
 
 #[test]
 fn every_image_is_pulled_once_from_the_registry() {
-    let api = format!(
-        "{HOST}/quality-data/quality-data/api@sha256:{}",
-        digest('a')
-    );
+    let api = format!("{HOST}/quality-data/core/api@sha256:{}", digest('a'));
     let server = format!(
         "{HOST}/quality-data/orchestrator/api@sha256:{}",
         digest('b')
     );
     let o = offer(&[
-        ("quality-data", "api", api.clone()),
+        ("core", "api", api.clone()),
         ("orchestrator", "api", server.clone()),
         // The same image in two modules is pulled once.
         ("orchestrator", "worker", api.clone()),
     ]);
     let r = Recorder::default();
     pull_all(&o, &[], &r).unwrap();
-    assert_eq!(*r.0.borrow(), [(HOST.to_string(), vec![server, api])]);
+    assert_eq!(*r.0.borrow(), [(HOST.to_string(), vec![api, server])]);
 }
 
 #[test]
 fn the_agent_s_own_images_are_pulled_with_the_version_s_from_the_registry_only() {
-    let api = format!(
-        "{HOST}/quality-data/quality-data/api@sha256:{}",
-        digest('a')
-    );
+    let api = format!("{HOST}/quality-data/core/api@sha256:{}", digest('a'));
     let helper = format!("{HOST}/quality-data/tools/busybox@sha256:{}", digest('c'));
-    let o = offer(&[("quality-data", "api", api.clone())]);
+    let o = offer(&[("core", "api", api.clone())]);
     let r = Recorder::default();
     pull_all(&o, std::slice::from_ref(&helper), &r).unwrap();
     assert_eq!(*r.0.borrow(), [(HOST.to_string(), vec![api, helper])]);
@@ -87,8 +81,8 @@ fn an_image_outside_the_registry_or_not_pinned_is_refused() {
     for image in [
         format!("docker.io/library/trino@sha256:{}", digest('a')),
         format!("{HOST}.evil.example/x@sha256:{}", digest('a')),
-        format!("{HOST}/quality-data/x:1.4.0"),
-        format!("{HOST}/quality-data/x@sha256:abc"),
+        format!("{HOST}/core/x:1.4.0"),
+        format!("{HOST}/core/x@sha256:abc"),
     ] {
         let r = Recorder::default();
         let err = pull_all(&offer(&[("m", "i", image.clone())]), &[], &r).unwrap_err();
@@ -143,7 +137,7 @@ fn auth() -> RegistryAuth {
 #[test]
 fn docker_logs_in_with_the_password_on_stdin_and_pulls_by_digest() {
     let (dir, docker) = fake_docker("ok", false);
-    let image = format!("{HOST}/quality-data/x@sha256:{}", digest('a'));
+    let image = format!("{HOST}/core/x@sha256:{}", digest('a'));
     {
         let _running = crate::fake_exec::running();
         docker.pull(&auth(), std::slice::from_ref(&image)).unwrap();

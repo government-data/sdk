@@ -170,7 +170,7 @@ impl Installer for Adapters {
                 crate::service::supply_registry(&supply, &registry, chrono::Utc::now());
             }
             Err(err) => {
-                tracing::warn!("the registry's token was not handed to quality-data: {err}");
+                tracing::warn!("the registry's token was not handed to the core: {err}");
             }
         }
     }

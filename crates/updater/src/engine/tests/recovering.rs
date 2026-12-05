@@ -15,7 +15,7 @@ fn if_the_new_one_does_not_answer_it_goes_back_and_is_not_retried_by_itself() {
     assert_eq!(*f.up.borrow(), "1.2.0");
     // Every previous package comes back and what only the new one carried
     // goes.
-    for module in ["orchestrator", "quality-data"] {
+    for module in ["core", "orchestrator"] {
         assert!(f.did(&format!(
             "put_package:{module}:/releases/{module}-1.2.0.tar:remove=assets/app-1.3.0.js"
         )));
@@ -190,7 +190,7 @@ fn an_update_the_older_engine_left_halfway_goes_on() {
             version: version.into(),
             images,
         };
-        Modules::from([("quality-data".to_string(), module)])
+        Modules::from([("core".to_string(), module)])
     };
 
     // It finishes in the new version, with the images the file named.

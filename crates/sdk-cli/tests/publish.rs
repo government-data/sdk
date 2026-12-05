@@ -99,7 +99,7 @@ fn key(seed: u8) -> IndexKey {
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// Platform version `version` with quality-data at it and a package of
+/// Platform version `version` with core at it and a package of
 /// `bytes`.
 fn release(version: &str, bytes: &[u8]) -> Release {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -113,11 +113,11 @@ upgrade_from = ">=1.3.0, <{version}"
 [rollout]
 percent = 0
 pilots = ["inst-0001"]
-[modules.quality-data]
+[modules.core]
 version = "{version}"
 package = "qd.tar.gz"
-[modules.quality-data.images]
-api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/quality-data/api@sha256:{DIGEST}"
+[modules.core.images]
+api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
 "#
     );
     let r = parse(&text, &d).unwrap();
@@ -149,11 +149,8 @@ fn the_first_publication_writes_sequence_1_that_an_agent_verifies() {
     )
     .unwrap();
     assert_eq!(done.sequence, 1);
-    assert_eq!(done.uploaded, ["packages/quality-data/1.4.0.tar.gz"]);
-    assert_eq!(
-        m.objects.borrow()["packages/quality-data/1.4.0.tar.gz"],
-        b"p"
-    );
+    assert_eq!(done.uploaded, ["packages/core/1.4.0.tar.gz"]);
+    assert_eq!(m.objects.borrow()["packages/core/1.4.0.tar.gz"], b"p");
     let index = stored_index(&m);
     assert_eq!((index.sequence, index.channel), (1, Channel::Stable));
     assert_eq!(index.published_at, "2026-11-21T12:00:00Z");
@@ -212,7 +209,7 @@ fn the_next_publication_adds_a_version_with_the_next_sequence() {
 #[test]
 fn a_package_already_there_is_kept_and_other_bytes_under_its_key_refused() {
     let m = Memory::default();
-    m.put("packages/quality-data/1.4.0.tar.gz", b"p".to_vec(), "")
+    m.put("packages/core/1.4.0.tar.gz", b"p".to_vec(), "")
         .unwrap();
     let done = publish(
         &m,
@@ -227,7 +224,7 @@ fn a_package_already_there_is_kept_and_other_bytes_under_its_key_refused() {
     assert_eq!((done.uploaded.len(), done.kept.len()), (0, 1));
 
     let m = Memory::default();
-    m.put("packages/quality-data/1.4.0.tar.gz", b"other".to_vec(), "")
+    m.put("packages/core/1.4.0.tar.gz", b"other".to_vec(), "")
         .unwrap();
     let err = publish(
         &m,
@@ -292,7 +289,7 @@ fn a_published_index_that_does_not_verify_or_an_invalid_version_is_refused() {
 
     let m = Memory::default();
     let mut r = release("1.4.0", b"p");
-    let module = r.version.modules.get_mut("quality-data").unwrap();
+    let module = r.version.modules.get_mut("core").unwrap();
     module
         .images
         .insert("web".into(), "quality-data/web:latest".into());
@@ -364,7 +361,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
         ecr.asked.borrow()[0],
         (
             "1".to_string(),
-            "quality-data/quality-data/api".to_string(),
+            "quality-data/core/api".to_string(),
             format!("sha256:{DIGEST}")
         )
     );
@@ -385,7 +382,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
     )
     .unwrap_err();
     assert!(
-        err.contains("quality-data/api") && err.contains("not in its repository"),
+        err.contains("core/api") && err.contains("not in its repository"),
         "{err}"
     );
     assert!(
@@ -394,10 +391,10 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
     );
 
     let mut r = release("1.4.0", b"p");
-    let api = r.version.modules.get_mut("quality-data").unwrap();
+    let api = r.version.modules.get_mut("core").unwrap();
     api.images.insert(
         "web".into(),
-        format!("2.dkr.ecr.us-east-1.amazonaws.com/quality-data/quality-data/web@sha256:{DIGEST}"),
+        format!("2.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/web@sha256:{DIGEST}"),
     );
     let err = publish(
         &m,
@@ -439,8 +436,7 @@ fn report(m: &Memory, installation: &str, at: &str, agent: &str, channel: Option
     );
 }
 
-const NEEDS_NEW_AGENT: &str =
-    "name: quality-data\nversion: 1.4.0\nsecrets: { generate: [{ name: k }] }\n";
+const NEEDS_NEW_AGENT: &str = "name: core\nversion: 1.4.0\nsecrets: { generate: [{ name: k }] }\n";
 
 fn publish_with(m: &Memory, manifest: &str, min_agent: Option<&str>) -> Vec<String> {
     let mut r = release("1.4.0", &package_with(manifest));
@@ -483,7 +479,7 @@ fn an_agent_as_new_as_needed_or_no_need_does_not_warn() {
     assert!(publish_with(&m, NEEDS_NEW_AGENT, None).is_empty());
     let m = Memory::default();
     report(&m, "inst-a", "20261121T000000Z", "0.1.0", None);
-    assert!(publish_with(&m, "name: quality-data\nversion: 1.4.0\n", None).is_empty());
+    assert!(publish_with(&m, "name: core\nversion: 1.4.0\n", None).is_empty());
     // Nothing reported and no minimum: nothing is known, nothing warns.
     assert!(publish_with(&Memory::default(), NEEDS_NEW_AGENT, None).is_empty());
 }

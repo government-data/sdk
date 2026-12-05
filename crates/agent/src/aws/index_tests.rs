@@ -27,7 +27,7 @@ fn platform(version: &str) -> Value {
     let module = |name: &str| {
         json!({
             "version": version,
-            "images": { "api": format!("1.dkr.ecr.us-east-1.amazonaws.com/quality-data/{name}/api@sha256:{DIGEST}") },
+            "images": { "api": format!("1.dkr.ecr.us-east-1.amazonaws.com/core/{name}/api@sha256:{DIGEST}") },
             "package": { "key": format!("packages/{name}/{version}.tar.gz"), "sha256": DIGEST },
         })
     };
@@ -35,14 +35,14 @@ fn platform(version: &str) -> Value {
         "version": version,
         "upgrade_from": ">=1.0.0",
         "rollout": { "percent": 100 },
-        "modules": { "quality-data": module("quality-data"), "orchestrator": module("orchestrator") },
+        "modules": { "core": module("core"), "orchestrator": module("orchestrator") },
         "notes": "what is new",
     })
 }
 
 /// The modules declare what they provide and require.
 fn with_capabilities(mut v: Value) -> Value {
-    v["modules"]["quality-data"]["provides"] = json!(["core"]);
+    v["modules"]["core"]["provides"] = json!(["core"]);
     v["modules"]["orchestrator"]["requires"] = json!(["core", "sql-query"]);
     v
 }
@@ -93,20 +93,20 @@ fn a_verified_index_offers_its_newest_version_with_every_module() {
     assert_eq!(o.version, "1.4.0");
     assert_eq!(o.notes, "what is new");
     assert_eq!(o.modules["orchestrator"].version, "1.4.0");
-    assert!(o.modules["quality-data"].images["api"].ends_with(DIGEST));
+    assert!(o.modules["core"].images["api"].ends_with(DIGEST));
     let keys: Vec<_> = o.packages.iter().map(|p| p.key.as_str()).collect();
     assert_eq!(
         keys,
         [
-            "packages/orchestrator/1.4.0.tar.gz",
-            "packages/quality-data/1.4.0.tar.gz"
+            "packages/core/1.4.0.tar.gz",
+            "packages/orchestrator/1.4.0.tar.gz"
         ]
     );
     assert!(o.packages.iter().all(|p| p.sha256 == DIGEST));
     // What each module provides and requires reaches the engine.
-    assert_eq!(o.packages[0].requires, ["core", "sql-query"]);
-    assert!(o.packages[0].provides.is_empty());
-    assert_eq!(o.packages[1].provides, ["core"]);
+    assert_eq!(o.packages[1].requires, ["core", "sql-query"]);
+    assert!(o.packages[1].provides.is_empty());
+    assert_eq!(o.packages[0].provides, ["core"]);
     // Its sequence is kept.
     assert_eq!(std::fs::read_to_string(&r.seen).unwrap(), r#"{"stable":7}"#);
     cleanup(&r);

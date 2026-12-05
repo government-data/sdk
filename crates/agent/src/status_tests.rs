@@ -18,10 +18,10 @@ fn write(path: PathBuf, text: &str) {
 const RECORD: &str = r#"{
   "version": "1.3.0",
   "modules": {
-    "quality-data": { "version": "1.3.0", "images": {} },
+    "core": { "version": "1.3.0", "images": {} },
     "docs": { "version": "0.2.0", "images": {} }
   },
-  "order": ["quality-data", "docs"]
+  "order": ["core", "docs"]
 }"#;
 
 #[test]
@@ -44,7 +44,7 @@ fn an_installation_shows_its_version_phase_and_modules() {
     assert!(out.contains("version:  1.3.0\n"), "{out}");
     assert!(out.contains("phase:    idle\n"), "{out}");
     assert!(
-        out.contains("modules:\n  quality-data 1.3.0\n  docs 0.2.0\n"),
+        out.contains("modules:\n  core 1.3.0\n  docs 0.2.0\n"),
         "{out}"
     );
 }

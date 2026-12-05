@@ -223,12 +223,23 @@ impl DashboardsImporter for NoDashboards {
     }
 }
 
-/// The real host: the files here, quality-data's `updater/v1`, and the
-/// dashboards' module.
+/// The real host: the files here, the catalog's module (the one that
+/// consumes `catalog`, over its internal route), and the dashboards'
+/// module.
 pub struct AgentConfigHost<'a> {
     pub files: ConfigFiles,
     pub api: &'a UpdaterApi,
+    /// Where the catalog is taken; none: no installed module consumes it.
+    pub catalog: Option<crate::api::ModuleAt>,
     pub dashboards: &'a dyn DashboardsImporter,
+}
+
+impl AgentConfigHost<'_> {
+    fn catalog(&self) -> Result<&crate::api::ModuleAt, String> {
+        self.catalog
+            .as_ref()
+            .ok_or_else(|| "no installed module consumes the configuration's catalog".to_string())
+    }
 }
 
 impl std::fmt::Debug for AgentConfigHost<'_> {
@@ -262,10 +273,10 @@ impl ConfigHost for AgentConfigHost<'_> {
         self.files.kept(version, sha256)
     }
     fn submit(&self, submission: &Submission) -> Result<Answer, String> {
-        self.api.put_configuration(submission)
+        self.api.put_configuration(self.catalog()?, submission)
     }
     fn overview(&self) -> Result<Overview, String> {
-        self.api.configuration()
+        self.api.configuration(self.catalog()?)
     }
     fn import_dashboards(&self, version: &str) -> Result<Dashboards, String> {
         let release = self.files.release_dir(version).join("dashboards");
@@ -277,7 +288,8 @@ impl ConfigHost for AgentConfigHost<'_> {
             .import(&release, &self.files.backup_dir(version))
     }
     fn report_dashboards(&self, version: &str, sha256: &str, d: &Dashboards) -> Result<(), String> {
-        self.api.put_configuration_dashboards(version, sha256, d)
+        self.api
+            .put_configuration_dashboards(self.catalog()?, version, sha256, d)
     }
 }
 
@@ -291,6 +303,7 @@ pub fn with_api<T>(
     let host = AgentConfigHost {
         files: ConfigFiles::new(paths),
         api,
+        catalog: compose.catalog_module()?,
         dashboards: &compose,
     };
     f(&host)

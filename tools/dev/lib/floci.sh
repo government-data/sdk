@@ -38,9 +38,9 @@ QD_AGENT="${QD_DEV_AGENT:-$TARGET_BIN/quality-data-agent}"
 # such lines in QD_DEV_FLOCI_IMAGES overrides them.
 PIN_BUSYBOX_DIGEST="sha256:$(sed -n 's/^    "sha256:\([0-9a-f]\{64\}\)";$/\1/p' "$SDK/crates/agent/src/config.rs" | head -1)"
 FLOCI_STAND_INS=(
-  "quality-data/api=qd-api:1c32797b71e71cee95fbca5b17a5462df7a2c32e"
-  "quality-data/web=qd-web:1c32797b71e71cee95fbca5b17a5462df7a2c32e"
-  "quality-data/postgres=copy:docker.io/library/postgres"
+  "core/api=qd-api:1c32797b71e71cee95fbca5b17a5462df7a2c32e"
+  "core/web=qd-web:1c32797b71e71cee95fbca5b17a5462df7a2c32e"
+  "core/postgres=copy:docker.io/library/postgres"
   "lake-rustfs/admin=lake-rustfs-admin:e0db4a6f763aa42d1a46d86afa888c5964f506c2"
 )
 
@@ -208,8 +208,8 @@ floci_ca() { # a CA for the dev enrolment, beside the state (never the real one)
 floci_install() { # the master: install.sh with --code, the agent of this checkout, under $FD/root
   local root="$FD/root" outputs="$FD/outputs.json" stub="$FD/aws_signing_helper" code rc
   [ -x "$QD_AGENT" ] || die "no agent at $QD_AGENT: cargo build -j 2 -p agent --bin quality-data-agent"
-  if docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Names}}' | grep -qE '^quality-data |qd-dev-core'; then
-    die "a Compose project quality-data or the dev platform's core exists: \`platform.sh down --purge\` first (install.sh names its project quality-data)"
+  if docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Names}}' | grep -qE '^core |qd-dev-core'; then
+    die "a Compose project core or the dev platform's core exists: \`platform.sh down --purge\` first (install.sh names its project core)"
   fi
   floci_env
   jq -n --arg b "$FLOCI_BUCKET" --arg a "$FLOCI_ACCOUNT" --arg r "$FLOCI_REGION" --rawfile k "$FD/index-key.pem" '{

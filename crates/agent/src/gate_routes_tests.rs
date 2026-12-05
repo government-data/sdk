@@ -124,13 +124,13 @@ fn sync_writes_the_route_once_the_core_names_a_machine_and_removes_it_after() {
         "the others are routes::sync's"
     );
     // The core does not answer: the route stays as it was.
-    let down = |_: &str| -> Result<Gates, String> { Err("quality-data does not answer".into()) };
+    let down = |_: &str| -> Result<Gates, String> { Err("core does not answer".into()) };
     let failed = sync(&dir, &installed, &down, &site());
     assert_eq!(
         failed,
         [(
             "lake-rustfs".to_string(),
-            "quality-data does not answer".to_string()
+            "core does not answer".to_string()
         )]
     );
     assert!(dir.join("module-lake-rustfs.yml").exists());

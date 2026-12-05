@@ -17,7 +17,7 @@
 #   tools/dev/platform.sh down [--purge]
 #
 # Names: containers, networks and volumes qd-dev-…, except the Compose
-# projects the agent names itself: quality-data (the core's PostgreSQL)
+# projects the agent names itself: core (the core's PostgreSQL)
 # and each module's own (observability, docs, …). Ports, on 127.0.0.1:
 # QD_DEV_PORT (443, and 80 beside it), QD_DEV_INTERNAL_PORT (8444),
 # QD_DEV_LAKE_PORT (8445). State: QD_DEV_HOME (~/.local/state/qd-dev).
@@ -53,7 +53,7 @@ WORK="$DEV"
 . "$HERE/lib/floci_release.sh"
 WORKER=qd-dev-trino-1
 R="$DEV/root"
-CORE="$R/opt/quality-data/quality-data"
+CORE="$R/opt/quality-data/core"
 DBNET=qd-dev-db
 CATNET=qd-dev-catalog
 DOLT_IMAGE=docker.io/dolthub/dolt-sql-server:2.6.1
@@ -67,7 +67,7 @@ ADMIN_PASSWORD="Qd-Dev-$(openssl rand -hex 12)-Pw1"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "quality-data")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
+installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "core")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
 # The agent reads Docker's group from the socket under its root and writes
 # it into every module's .env as QD_DOCKER_GID; under $R there is none, so
 # Alloy got the compose file's default group and could not read the
@@ -335,7 +335,7 @@ fresh_up() {
     [ -x "$EXAMPLES/update_offline" ] ||
     die "build the agent's examples first: cargo build -j 2 -p agent --example module_offline --example update_offline"
   local m
-  for m in $(modules_of "$WITH_TRINO") quality-data "$LAKEP"; do
+  for m in $(modules_of "$WITH_TRINO") core "$LAKEP"; do
     [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$m")" ] || die "a Compose project $m exists: not touching it"
   done
   for n in "$DBNET" "$CATNET"; do docker network inspect "$n" >/dev/null 2>&1 && die "the network $n exists"; done
@@ -365,7 +365,7 @@ fresh_up() {
   local api
   api="$(core_agent_call GET /updater/v1/version | jq -r .version)"
   cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
-{"version": "1.0.0", "modules": {"quality-data": {"version": "$api", "images": {}}}, "order": ["quality-data"]}
+{"version": "1.0.0", "modules": {"core": {"version": "$api", "images": {}}}, "order": ["core"]}
 EOF
   docker_socket_link
   # Its files as the agent lays a module out (a backup packs them): the

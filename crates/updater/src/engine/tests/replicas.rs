@@ -187,13 +187,13 @@ fn a_replica_that_falls_behind_while_draining_refuses_before_the_backup() {
 #[test]
 fn not_knowing_whether_it_is_in_sync_refuses() {
     let f = Fake::new();
-    answers(&f, vec![Err("quality-data does not answer".into())]);
+    answers(&f, vec![Err("core does not answer".into())]);
     let mut s = State::new("1.2.0");
     run(&f, &mut s, Who::Person);
     refused(
         &f,
         &s,
-        "whether the replica is in sync is not known (quality-data does not answer)",
+        "whether the replica is in sync is not known (core does not answer)",
     );
 }
 

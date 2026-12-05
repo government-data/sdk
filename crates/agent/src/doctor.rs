@@ -46,7 +46,7 @@ fn finding(check: &'static str, outcome: Outcome, detail: impl Into<String>) -> 
 
 /// `key` of the core's `.env`, if set.
 fn core_env(install: &Path, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(install.join("quality-data/.env")).ok()?;
+    let text = std::fs::read_to_string(install.join("core/.env")).ok()?;
     let prefix = format!("{key}=");
     text.lines()
         .filter_map(|l| l.trim().strip_prefix(prefix.as_str()))
@@ -99,7 +99,7 @@ pub fn web_certificate(install: &Path) -> Finding {
     if core_env(install, "QD_TLS_MODE").as_deref() == Some("acme") {
         return finding(check, Outcome::Pass, "Let's Encrypt (acme)");
     }
-    let core = install.join("quality-data");
+    let core = install.join("core");
     let read = |f: &str| {
         std::fs::read_to_string(core.join(f))
             .ok()

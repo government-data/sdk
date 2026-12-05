@@ -21,13 +21,13 @@ notes = "What is new."
 percent = 10
 pilots = ["inst-0001"]
 
-[modules.quality-data]
+[modules.core]
 version = "1.4.0"
 package = "qd.tar.gz"
 requires = ["lake"]
 
-[modules.quality-data.images]
-api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/quality-data/api@sha256:{DIGEST}"
+[modules.core.images]
+api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
 {extra_module}
 "#
     )
@@ -45,7 +45,7 @@ rustfs = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/lake-rustfs/rustfs@sha2
 
 fn with_packages(name: &str) -> std::path::PathBuf {
     let d = dir(name);
-    std::fs::write(d.join("qd.tar.gz"), b"quality-data package").unwrap();
+    std::fs::write(d.join("qd.tar.gz"), b"core package").unwrap();
     std::fs::create_dir_all(d.join("packages")).unwrap();
     std::fs::write(d.join("packages/lake.tar.gz"), b"lake package").unwrap();
     d
@@ -61,9 +61,9 @@ fn a_platform_version_is_read_with_its_packages_hashed_and_its_pilots_hidden() {
     assert!(v.reversible && !v.urgent && !v.paused, "the defaults");
     assert_eq!(v.rollout.pilots, [installation_hash("inst-0001")]);
     assert_eq!(v.rollout.percent, 10);
-    let qd = &v.modules["quality-data"];
+    let qd = &v.modules["core"];
     assert_eq!(qd.requires, ["lake"]);
-    assert_eq!(qd.package.key, "packages/quality-data/1.4.0.tar.gz");
+    assert_eq!(qd.package.key, "packages/core/1.4.0.tar.gz");
     assert_eq!(v.modules["lake-rustfs"].provides, ["lake"]);
     assert_eq!(
         v.modules["lake-rustfs"].package.key,
@@ -92,9 +92,9 @@ fn an_unknown_field_a_bad_pilot_a_missing_package_or_a_bad_name_is_refused() {
     assert!(parse(&pilot, &d).unwrap_err().contains("pilot"));
     let missing = file("").replace("qd.tar.gz", "none.tar.gz");
     assert!(parse(&missing, &d).unwrap_err().contains("none.tar.gz"));
-    let name = file("").replace("[modules.quality-data", "[modules.\"../qd\"");
+    let name = file("").replace("[modules.core", "[modules.\"../qd\"");
     assert!(parse(&name, &d).is_err());
-    let reserved = file("").replace("[modules.quality-data", "[modules.tools");
+    let reserved = file("").replace("[modules.core", "[modules.tools");
     assert!(parse(&reserved, &d).unwrap_err().contains("reserved"));
     assert!(parse(&file(""), Path::new("/nonexistent")).is_err());
     std::fs::remove_dir_all(d).unwrap();

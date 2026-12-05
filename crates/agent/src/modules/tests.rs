@@ -199,7 +199,7 @@ impl ModuleHost for Fake {
 
 #[test]
 fn docs_is_added_from_the_installed_version_and_served() {
-    let f = Fake::new(&[("quality-data", "")]);
+    let f = Fake::new(&[("core", "")]);
     assert_eq!(add(&f, "docs").unwrap(), Added::default());
     assert_eq!(
         f.calls(),
@@ -208,7 +208,7 @@ fn docs_is_added_from_the_installed_version_and_served() {
             "download docs",
             "pull docs",
             "put_package docs",
-            "put_modules 1.4.0 docs,quality-data order quality-data,docs",
+            "put_modules 1.4.0 core,docs order core,docs",
             "up docs",
             "routes",
             "healthy docs",
@@ -220,13 +220,13 @@ fn docs_is_added_from_the_installed_version_and_served() {
 
 #[test]
 fn docs_is_removed_and_its_route_goes() {
-    let f = Fake::new(&[("quality-data", ""), ("docs", DOCS)]);
+    let f = Fake::new(&[("core", ""), ("docs", DOCS)]);
     assert_eq!(remove(&f, "docs").unwrap(), Warnings::new());
     assert_eq!(
         f.calls(),
         [
             "down docs",
-            "put_modules 1.4.0 quality-data order quality-data",
+            "put_modules 1.4.0 core order core",
             "routes",
             "tell",
             "report module_removed 1.4.0 docs 1.0.0",
@@ -236,7 +236,7 @@ fn docs_is_removed_and_its_route_goes() {
 
 #[test]
 fn a_module_whose_required_capability_is_missing_is_not_added() {
-    let f = Fake::new(&[("quality-data", "")]).with_index("query-trino", REQUIRES_LAKE);
+    let f = Fake::new(&[("core", "")]).with_index("query-trino", REQUIRES_LAKE);
     let err = add(&f, "query-trino").unwrap_err();
     assert!(err.contains("not added") && err.contains("lake 1"), "{err}");
     assert_eq!(
@@ -245,7 +245,7 @@ fn a_module_whose_required_capability_is_missing_is_not_added() {
         "nothing put"
     );
 
-    let f = Fake::new(&[("quality-data", ""), ("lake-rustfs", PROVIDES_LAKE)])
+    let f = Fake::new(&[("core", ""), ("lake-rustfs", PROVIDES_LAKE)])
         .with_index("query-trino", REQUIRES_LAKE);
     assert!(add(&f, "query-trino").is_ok());
 }
@@ -253,26 +253,23 @@ fn a_module_whose_required_capability_is_missing_is_not_added() {
 #[test]
 fn a_missing_optional_requirement_warns() {
     let optional = "requires: { capabilities: [{ name: lake, version: 1, protocols: [s3], optional: true }] }\n";
-    let f = Fake::new(&[("quality-data", "")]).with_index("observability", optional);
+    let f = Fake::new(&[("core", "")]).with_index("observability", optional);
     let warnings = add(&f, "observability").unwrap().warnings;
     assert!(warnings[0].contains("optional"), "{warnings:?}");
 }
 
 #[test]
 fn removing_the_only_provider_of_a_required_capability_is_refused() {
-    let f = Fake::new(&[
-        ("quality-data", REQUIRES_LAKE),
-        ("lake-rustfs", PROVIDES_LAKE),
-    ]);
+    let f = Fake::new(&[("core", REQUIRES_LAKE), ("lake-rustfs", PROVIDES_LAKE)]);
     let err = remove(&f, "lake-rustfs").unwrap_err();
     assert!(
-        err.contains("quality-data requires lake 1 from lake-rustfs"),
+        err.contains("core requires lake 1 from lake-rustfs"),
         "{err}"
     );
     assert!(f.calls().is_empty(), "nothing stopped");
 
     let f = Fake::new(&[
-        ("quality-data", REQUIRES_LAKE),
+        ("core", REQUIRES_LAKE),
         ("lake-rustfs", PROVIDES_LAKE),
         ("lake-other", PROVIDES_LAKE),
     ]);
@@ -282,14 +279,14 @@ fn removing_the_only_provider_of_a_required_capability_is_refused() {
 
 #[test]
 fn what_cannot_be_added_or_removed_is_refused_before_anything_changes() {
-    let f = Fake::new(&[("quality-data", ""), ("docs", DOCS)]);
+    let f = Fake::new(&[("core", ""), ("docs", DOCS)]);
     assert!(add(&f, "docs").unwrap_err().contains("already installed"));
     assert!(add(&f, "grafana")
         .unwrap_err()
         .contains("has no module grafana"));
     assert!(remove(&f, "grafana").unwrap_err().contains("not installed"));
-    assert!(remove(&f, "quality-data").unwrap_err().contains("the core"));
-    let mut f = Fake::new(&[("quality-data", "")]);
+    assert!(remove(&f, "core").unwrap_err().contains("the core"));
+    let mut f = Fake::new(&[("core", "")]);
     f.update_running = true;
     assert!(add(&f, "docs").unwrap_err().contains("update is under way"));
     assert!(f.calls().is_empty());

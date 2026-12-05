@@ -177,7 +177,7 @@ fn missing_or_empty_files_are_refused() {
 fn with_connect_it_opens_there_and_names_the_url_host() {
     let installation = Pki::new("installation CA");
     // A name no resolver knows: only `connect` reaches the server.
-    let name = "quality-data.internal.invalid";
+    let name = "core.internal.invalid";
     let (port, seen) = server_for(name, &installation, &installation);
     let (ca, cert, key) = files("connect", &installation, &installation);
     let at = format!("127.0.0.1:{port}").parse().unwrap();

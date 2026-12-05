@@ -73,7 +73,7 @@ impl Provisioner {
 
     /// The last non-empty `key` of the core's `.env`.
     fn core_env(&self, key: &str) -> Result<String, String> {
-        let env = self.paths.install_dir().join("quality-data/.env");
+        let env = self.paths.install_dir().join("core/.env");
         let text = std::fs::read_to_string(&env).map_err(|e| format!("{}: {e}", env.display()))?;
         let prefix = format!("{key}=");
         text.lines()
@@ -166,7 +166,7 @@ impl Provision for Provisioner {
         if self.core_env("QD_TLS_MODE").unwrap_or_default() == "acme" {
             return Ok(false);
         }
-        let core = self.paths.install_dir().join("quality-data");
+        let core = self.paths.install_dir().join("core");
         let read = |f: &str| std::fs::read_to_string(core.join(f)).ok();
         let (Some(web), Some(ca)) = (read("certs/local.crt"), read("ca/ca.crt")) else {
             return Ok(false);
@@ -332,7 +332,7 @@ mod tests {
             BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
         };
         let (p, root) = provisioner("webca");
-        let core = root.join("opt/quality-data/quality-data");
+        let core = root.join("opt/quality-data/core");
         std::fs::create_dir_all(core.join("certs")).unwrap();
         std::fs::create_dir_all(core.join("ca")).unwrap();
         std::fs::write(core.join(".env"), "QD_TLS_MODE=file\n").unwrap();
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn the_database_host_is_the_cores_server_name_and_without_an_api_the_core_fails() {
         let (p, root) = provisioner("host");
-        let env = root.join("opt/quality-data/quality-data/.env");
+        let env = root.join("opt/quality-data/core/.env");
         std::fs::create_dir_all(env.parent().unwrap()).unwrap();
         std::fs::write(
             &env,
@@ -381,7 +381,7 @@ mod tests {
         assert!(p.core_values().unwrap_err().contains("no INTERNAL_DOMAIN"));
         std::fs::write(
             &env,
-            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/quality-data/quality-data/machine\n",
+            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/quality-data/core/machine\n",
         )
         .unwrap();
         assert_eq!(
@@ -393,7 +393,7 @@ mod tests {
         );
         assert_eq!(
             p.machine_source().unwrap(),
-            PathBuf::from("/opt/quality-data/quality-data/machine")
+            PathBuf::from("/opt/quality-data/core/machine")
         );
         std::fs::write(&env, "POSTGRES_SERVER_NAME=\n").unwrap();
         assert!(p

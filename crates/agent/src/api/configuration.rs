@@ -1,17 +1,19 @@
-//! The `updater/v1` calls of an entity's configuration release (decision
-//! 0024, point 7), served by quality-data's catalog:
+//! The calls of an entity's configuration release (decision 0024, point
+//! 7), served by the module that consumes `catalog` (core decision 0107:
+//! the quality module, no longer the core) under its `configuration.path`
+//! (`/updater/v1/configuration`) on its internal route:
 //!
 //! | Call | Method |
 //! | --- | --- |
-//! | `PUT /updater/v1/configuration/{version}` | [`UpdaterApi::put_configuration`] |
-//! | `GET /updater/v1/configuration` | [`UpdaterApi::configuration`] |
-//! | `PUT /updater/v1/configuration/{version}/dashboards` | [`UpdaterApi::put_configuration_dashboards`] |
+//! | `PUT <path>/{version}` | [`UpdaterApi::put_configuration`] |
+//! | `GET <path>` | [`UpdaterApi::configuration`] |
+//! | `PUT <path>/{version}/dashboards` | [`UpdaterApi::put_configuration_dashboards`] |
 //!
 //! The catalog's files travel in the body only; no body is logged.
 
 use serde::{Deserialize, Serialize};
 
-use super::UpdaterApi;
+use super::{ModuleAt, UpdaterApi};
 use crate::configuration::state::Dashboards;
 
 /// A rules file of a dataset.
@@ -132,15 +134,15 @@ struct DashboardsBody<'a> {
 impl UpdaterApi {
     /// `PUT /updater/v1/configuration/{version}`: the release to the
     /// catalog, a draft or (on an empty catalog) straight to `main`.
-    pub fn put_configuration(&self, s: &Submission) -> Result<Answer, String> {
+    pub fn put_configuration(&self, at: &ModuleAt, s: &Submission) -> Result<Answer, String> {
         let body = serde_json::to_value(s).map_err(|e| e.to_string())?;
-        let v = self.call("PUT", &format!("/configuration/{}", s.version), Some(&body))?;
+        let v = self.call_module(at, "PUT", &format!("/{}", s.version), Some(&body))?;
         serde_json::from_value(v).map_err(|e| format!("PUT configuration: its answer: {e}"))
     }
 
     /// `GET /updater/v1/configuration`.
-    pub fn configuration(&self) -> Result<Overview, String> {
-        let v = self.call("GET", "/configuration", None)?;
+    pub fn configuration(&self, at: &ModuleAt) -> Result<Overview, String> {
+        let v = self.call_module(at, "GET", "", None)?;
         serde_json::from_value(v).map_err(|e| format!("GET configuration: its answer: {e}"))
     }
 
@@ -148,13 +150,14 @@ impl UpdaterApi {
     /// dashboards' step did.
     pub fn put_configuration_dashboards(
         &self,
+        at: &ModuleAt,
         version: &str,
         sha256: &str,
         dashboards: &Dashboards,
     ) -> Result<(), String> {
         let body = serde_json::to_value(DashboardsBody { sha256, dashboards })
             .map_err(|e| e.to_string())?;
-        let path = format!("/configuration/{version}/dashboards");
-        self.call("PUT", &path, Some(&body)).map(|_| ())
+        let rest = format!("/{version}/dashboards");
+        self.call_module(at, "PUT", &rest, Some(&body)).map(|_| ())
     }
 }

@@ -25,6 +25,26 @@ struct Imported {
 }
 
 impl DockerCompose {
+    /// Where the installed module that consumes the catalog takes it (core
+    /// decision 0107), if one does.
+    pub fn catalog_module(&self) -> Result<Option<crate::api::ModuleAt>, String> {
+        for module in self.installed()?.modules.keys() {
+            let Some(m) = crate::manifests::read(&self.install, module)? else {
+                continue;
+            };
+            if let Some(c) = m
+                .configuration
+                .filter(|c| c.consumes == module_manifest::CATALOG)
+            {
+                return Ok(Some(crate::api::ModuleAt {
+                    module: module.clone(),
+                    path: c.path,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     /// The installed module that consumes the dashboards, and its manifest.
     fn dashboards_module(&self) -> Result<Option<(String, Manifest)>, String> {
         for module in self.installed()?.modules.keys() {

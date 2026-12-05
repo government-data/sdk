@@ -44,6 +44,21 @@ pub struct Permissions {
 pub struct Action {
     pub name: String,
     pub description: InLanguages,
+    /// The kind of resource it acts on (`source`: its resources are
+    /// `source/<name>`, core decision 0107); none, the installation as a
+    /// whole. Needs a core that takes it (1.4.0 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+}
+
+/// A resource kind: a lower-case letter, then lower-case letters, digits
+/// and `-`, at most 32.
+fn resource_kind(kind: &str) -> bool {
+    kind.len() <= 32
+        && kind.starts_with(|c: char| c.is_ascii_lowercase())
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// A managed policy, `<module>:<Name>`, and the actions it allows.
@@ -113,6 +128,12 @@ pub(crate) fn validate<'a>(
     };
     for a in &p.actions {
         check_own(module, "permissions.actions", &a.name, &a.description)?;
+        if a.resource.as_deref().is_some_and(|k| !resource_kind(k)) {
+            return Err(invalid(format!(
+                "permissions.actions: {:?}: its resource is lower-case letters, digits and -, at most 32",
+                a.name
+            )));
+        }
         if !declared.actions.insert(a.name.as_str()) {
             return Err(invalid(format!(
                 "permissions.actions: {:?} appears twice",

@@ -47,7 +47,7 @@ pub(crate) fn platform(version: &str, upgrade_from: &str, percent: u8) -> Value 
         "version": version,
         "upgrade_from": upgrade_from,
         "rollout": { "percent": percent },
-        "modules": { "quality-data": module("quality-data", version) },
+        "modules": { "core": module("core", version) },
     })
 }
 
