@@ -58,7 +58,7 @@ core_checkout_web() { # DIR VERSION TAG: qd-dev/core-web:TAG
   pnpm="${QD_DEV_CORE_PNPM:-$HOME/.cache/node/corepack/v1/pnpm/9.15.4/bin/pnpm.cjs}"
   [ -f "$pnpm" ] || die "no pnpm at $pnpm (QD_DEV_CORE_PNPM)"
   say "building the core's web from $dir on this host (pnpm $(node "$pnpm" --version))"
-  mkdir -p "$ctx/src"
+  rm -rf -- "${ctx:?}/src" && mkdir -p "$ctx/src"
   tar -C "$dir" --exclude=node_modules --exclude=dist --exclude=target --exclude=.git -cf - . | tar -C "$ctx/src" -xf -
   wait_for_builds
   # The workspace's scripts call pnpm by name: that pnpm first on PATH.
@@ -68,7 +68,8 @@ core_checkout_web() { # DIR VERSION TAG: qd-dev/core-web:TAG
     nice -n 19 ionice -c3 pnpm install --frozen-lockfile --silent &&
     nice -n 19 ionice -c3 pnpm run build) >&2 || die "the core's web did not build"
   cp "$dir/infra/web/nginx.conf" "$ctx/nginx.conf"
-  mv "$ctx/src/apps/web/dist" "$ctx/dist" && rm -rf "$ctx/src"
+  # A dist left by an earlier build would take this one inside it.
+  rm -rf -- "${ctx:?}/dist" && mv "$ctx/src/apps/web/dist" "$ctx/dist" && rm -rf "$ctx/src"
   chmod -R a+rX "$ctx/dist" "$ctx/nginx.conf"
   cat >"$ctx/Dockerfile" <<EOF
 FROM $base
