@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use module_manifest::{Frame, Manifest, Permissions};
+use module_manifest::{Frame, Manifest, MenuRequires, Permissions};
 use serde::Serialize;
 
 /// What a core understands beyond the first `updater/v1` calls (decision
@@ -18,6 +18,8 @@ impl Features {
     /// `menu.requires` in `PUT /updater/v1/modules`, checked by the apps
     /// menu.
     pub const MENU_REQUIRES: &'static str = "menu-requires";
+    /// `menu.requires` as a list, any of whose actions shows the entry.
+    pub const MENU_REQUIRES_ANY: &'static str = "menu-requires-any";
     /// `permissions` in `PUT /updater/v1/modules`.
     pub const MODULE_PERMISSIONS: &'static str = "module-permissions";
     /// `POST /updater/v1/audit`.
@@ -115,9 +117,10 @@ pub struct Capability {
 pub struct ModuleMenu {
     pub label: InLanguages,
     pub path: InLanguages,
-    /// The action a person must hold to see it (absent: everyone).
+    /// What a person must hold to see it: one action, or a list of which any
+    /// will do (absent: everyone).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub requires: Option<String>,
+    pub requires: Option<MenuRequires>,
     /// Its icon, the checked SVG's text (decision 0022; absent: none). Set
     /// by the host, which reads it from the package.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,7 +154,11 @@ impl InstalledModule {
         // everyone (decision 0009, point 6).
         let menu = manifest
             .and_then(|m| m.menu.as_ref())
-            .filter(|menu| menu.requires.is_none() || features.has(Features::MENU_REQUIRES))
+            .filter(|menu| match &menu.requires {
+                None => true,
+                Some(MenuRequires::One(_)) => features.has(Features::MENU_REQUIRES),
+                Some(MenuRequires::AnyOf(_)) => features.has(Features::MENU_REQUIRES_ANY),
+            })
             .zip(route)
             .map(|(menu, route)| {
                 let path = menu.paths(route);

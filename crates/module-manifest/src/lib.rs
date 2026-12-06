@@ -68,7 +68,9 @@ pub use oidc::{
     MAX_ROLE_VALUES, RESERVED_CLAIMS,
 };
 pub use permissions::{Action, Permissions, Policy};
-pub use route::{gate_role, Auth, InLanguages, Menu, Route, Via, RESERVED_ROUTE_SEGMENTS};
+pub use route::{
+    gate_role, Auth, InLanguages, Menu, MenuRequires, Route, Via, RESERVED_ROUTE_SEGMENTS,
+};
 pub use secrets::{
     database_prefix, GeneratedSecret, SecretContent, SecretKind, Secrets, DATABASE_PASSWORD,
     ISSUED_SECRETS, MAX_CREATED_DATABASES, OIDC_MACHINE_SECRET, OIDC_PEOPLE_SECRET, SECRET_BYTES,

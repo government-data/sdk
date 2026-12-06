@@ -1,7 +1,7 @@
 //! `permissions` and `menu.requires` (decision 0009): each rule refused and
 //! accepted; the manifests of today parse unchanged.
 
-use module_manifest::{Manifest, ManifestError};
+use module_manifest::{Manifest, ManifestError, MenuRequires};
 
 /// Part of the example of decision 0009, point 1 (invented values only).
 const BI: &str = r"
@@ -44,7 +44,10 @@ fn refused(text: &str, why: &str) {
 fn the_example_reads_its_actions_policies_and_menu_condition() {
     let m = Manifest::parse(BI).unwrap();
     let menu = m.menu.as_ref().unwrap();
-    assert_eq!(menu.requires.as_deref(), Some("bi-superset:Author"));
+    assert_eq!(
+        menu.requires,
+        Some(MenuRequires::One("bi-superset:Author".into()))
+    );
     let p = m.permissions.as_ref().unwrap();
     assert_eq!(p.actions[1].name, "bi-superset:Administer");
     assert_eq!(p.actions[0].description.es, "Crear gráficos y paneles");
@@ -77,6 +80,30 @@ fn a_menu_condition_names_an_own_action_or_a_cores() {
     let no_permissions = "name: m\nversion: 1.0.0\nroute: { path: /m, service: s, port: 1 }\n\
         menu: { label: { en: M, es: M }, requires: m:Use }\n";
     refused(no_permissions, "not in permissions.actions");
+}
+
+#[test]
+fn a_menu_condition_may_be_any_of_several_actions() {
+    let any = bi_with(
+        "requires: bi-superset:Author",
+        "requires: [quality:ViewResults, bi-superset:Author]",
+    );
+    let m = Manifest::parse(&any).unwrap();
+    assert_eq!(
+        m.menu.unwrap().requires.unwrap().actions(),
+        ["quality:ViewResults", "bi-superset:Author"]
+    );
+    refused(
+        &bi_with(
+            "requires: bi-superset:Author",
+            "requires: [quality:ViewResults, bi-superset:Edit]",
+        ),
+        "not in permissions.actions",
+    );
+    refused(
+        &bi_with("requires: bi-superset:Author", "requires: []"),
+        "an empty list",
+    );
 }
 
 #[test]
