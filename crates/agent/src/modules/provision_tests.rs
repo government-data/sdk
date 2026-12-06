@@ -27,7 +27,7 @@ const ALL: [&str; 4] = [
 ];
 
 fn fake() -> Fake {
-    let mut f = Fake::new(&[("quality-data", ""), ("query-trino", TRINO)]).with_index("bi", BI);
+    let mut f = Fake::new(&[("core", ""), ("query-trino", TRINO)]).with_index("bi", BI);
     f.provision = FakeProvision::with_features(&ALL);
     f
 }
@@ -229,7 +229,7 @@ fn an_older_core_refuses_clients_and_permissions_before_anything_changes() {
 #[test]
 fn a_consumed_capability_without_a_token_audience_is_refused() {
     let mut f = Fake::new(&[
-        ("quality-data", ""),
+        ("core", ""),
         (
             "query-trino",
             "provides: { capabilities: [{ name: sql-query, version: 1, protocols: [q] }] }\n",
@@ -259,7 +259,7 @@ fn a_purge_under_way_refuses_add() {
 
 #[test]
 fn a_module_with_secrets_only_needs_no_core_feature() {
-    let f = Fake::new(&[("quality-data", "")]).with_index(
+    let f = Fake::new(&[("core", "")]).with_index(
         "cache",
         "secrets: { generate: [{ name: key, bytes: 16 }] }\n",
     );
@@ -346,7 +346,7 @@ const ORCH: &str =
 
 #[test]
 fn declared_audiences_and_the_requires_go_with_the_machine_client_and_are_shown() {
-    let mut f = Fake::new(&[("quality-data", ""), ("query-trino", TRINO)]).with_index("orch", ORCH);
+    let mut f = Fake::new(&[("core", ""), ("query-trino", TRINO)]).with_index("orch", ORCH);
     f.provision = FakeProvision::with_features(&ALL);
     let added = add(&f, "orch").unwrap();
     let sent = f.provision.sent.borrow();

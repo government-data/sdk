@@ -67,13 +67,13 @@ mod tests {
         let paths = Paths::under(&r);
         let opt = paths.install_dir().to_path_buf();
         let uid = {
-            std::fs::create_dir_all(opt.join("quality-data/machine")).unwrap();
+            std::fs::create_dir_all(opt.join("core/machine")).unwrap();
             std::fs::metadata(&opt).unwrap().uid()
         };
-        assert!(sync(&paths).unwrap_err().contains("quality-data/.env"));
-        let source = opt.join("quality-data/machine");
+        assert!(sync(&paths).unwrap_err().contains("core/.env"));
+        let source = opt.join("core/machine");
         std::fs::write(
-            opt.join("quality-data/.env"),
+            opt.join("core/.env"),
             format!("QD_MACHINE_DIR={}\n", source.display()),
         )
         .unwrap();

@@ -15,6 +15,7 @@ dependencies = [
  "aws-client",
  "base64 0.22.1",
  "chrono",
+ "config-model",
  "flate2",
  "hex",
  "hmac",
@@ -220,6 +221,18 @@ checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
 dependencies = [
  "chrono",
  "phf",
+]
+
+[[package]]
+name = "config-model"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "semver",
+ "serde",
+ "serde-saphyr",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]
@@ -959,6 +972,7 @@ dependencies = [
  "aws-client",
  "base64 0.22.1",
  "chrono",
+ "config-model",
  "flate2",
  "hex",
  "index-model",

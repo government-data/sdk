@@ -15,7 +15,7 @@
 #
 # Images: public ones by the digest the module pins (pulled once), the
 # module's own built from the checkout (a Rust binary built in a container
-# capped at 2 CPUs and QD_DEV_BUILD_MEMORY, then copied into the release's
+# capped at QD_DEV_BUILD_CPUS (2) and QD_DEV_BUILD_MEMORY, then copied into the release's
 # distroless base), or the CI artifact of the checkout's commit.
 
 PIN_TRAEFIK=docker.io/library/traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
@@ -26,6 +26,7 @@ PIN_MIMIR=docker.io/grafana/mimir@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd7
 PIN_ALLOY=docker.io/grafana/alloy@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4
 PIN_VALKEY=docker.io/valkey/valkey@sha256:139d21c97b1a956e42e29b1e4ede4752a6ff52d1a0db9ef0ff4954a570f23976
 PIN_TRINO=docker.io/trinodb/trino@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+PIN_DOLT=docker.io/dolthub/dolt-sql-server@sha256:24bdcff7a90bef6d15e8825be502f1c057842d079411390448dc13398c8bf619
 PIN_BUSYBOX=docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 RUST_BUILDER=docker.io/library/rust:1.90-bookworm
 DISTROLESS=gcr.io/distroless/cc-debian12:nonroot
@@ -33,9 +34,9 @@ DISTROLESS=gcr.io/distroless/cc-debian12:nonroot
 # The modules in the order they are added: what each requires comes first.
 modules_of() { # WITH_TRINO
   if [ "$1" = 1 ]; then
-    echo lake-rustfs observability docs orchestrator engine-trino query-trino bi-superset
+    echo lake-rustfs observability docs orchestrator engine-trino query-trino quality bi-superset
   else
-    echo lake-rustfs observability docs orchestrator qd-dev-sql bi-superset
+    echo lake-rustfs observability docs orchestrator qd-dev-sql quality bi-superset
   fi
 }
 
@@ -47,25 +48,30 @@ module_spec() {
   M_DIR=. M_FILES=(module.yaml compose.yml) M_IMAGES=()
   case "$1" in
     lake-rustfs)
-      M_REPO="$SRC/lake-rustfs" M_FILES=(module.yaml compose.yml compose)
+      M_REPO="$SRC/rustfs" M_FILES=(module.yaml compose.yml compose)
       M_IMAGES=("rustfs=pin:$PIN_RUSTFS" "gate=pin:$PIN_TRAEFIK" admin=lake-admin) ;;
     observability)
       M_REPO="$SRC/grafana" M_FILES=(module.yaml compose.yml config locales)
       M_IMAGES=("grafana=pin:$PIN_GRAFANA" "loki=pin:$PIN_LOKI" "mimir=pin:$PIN_MIMIR"
         "alloy=pin:$PIN_ALLOY" "gate=pin:$PIN_TRAEFIK") ;;
     docs) M_REPO="$SRC/docs" M_IMAGES=(web=docker:Dockerfile) ;;
+    quality) # data quality, out of the core (core decision 0107): its server
+      # and web in one image, and Dolt, its catalog, by digest.
+      M_REPO="$SRC/quality" M_FILES=(module.yaml compose.yml dolt icon.svg icon-LICENSE.txt)
+      M_IMAGES=(quality=docker:Dockerfile "dolt=pin:$PIN_DOLT") ;;
     orchestrator)
       M_REPO="$SRC/orchestrator" M_DIR=modules/orchestrator M_FILES=(.)
-      M_IMAGES=(orchestrator=rust:orchestrator-server:orchestrator) ;;
+      # With its people's web (modules/orchestrator/Dockerfile's web stage).
+      M_IMAGES=(orchestrator=rust:orchestrator-server:orchestrator:modules/orchestrator/web=/usr/share/orchestrator/web) ;;
     engine-trino)
       M_REPO="$SRC/orchestrator" M_DIR=modules/engine-trino M_FILES=(.)
       M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK"
         "engine-trino=rust:engine-trino-service:trino-job-runner+trino-rules") ;;
     query-trino)
-      M_REPO="$SRC/query-trino" M_FILES=(module.yaml compose.yml proxy trino)
+      M_REPO="$SRC/trino" M_FILES=(module.yaml compose.yml proxy trino)
       M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK") ;;
     bi-superset)
-      M_REPO="$SRC/bi-superset" M_IMAGES=(superset=docker:image/Dockerfile "valkey=pin:$PIN_VALKEY") ;;
+      M_REPO="$SRC/superset" M_IMAGES=(superset=docker:image/Dockerfile "valkey=pin:$PIN_VALKEY") ;;
     qd-dev-sql) # a stand-in provider of sql-query without Trino
       M_REPO="$HERE" M_DIR=sql-query M_IMAGES=("coordinator=pin:$PIN_BUSYBOX") ;;
     *) echo "unknown module $1 (modules: $(modules_of 1) qd-dev-sql)" >&2; return 1 ;;
@@ -74,24 +80,41 @@ module_spec() {
 
 # package NAME: the package from the working tree, into
 # $DEV/packages/out/NAME/<version>.tar.gz (the agent names a version's
-# folder after the package's file); prints its path.
+# folder after the package's file); prints its path. With
+# PACKAGE_AS_RELEASED=1, as the module's release makes it (no stand-in
+# names) into $DEV/packages/released/NAME/: what a published version holds.
 package() {
   module_spec "$1" || return 1
   local stage="$DEV/packages/$1" src="$M_REPO/$M_DIR" out version
+  local outs="$DEV/packages/out"
+  [ "${PACKAGE_AS_RELEASED:-}" = 1 ] && outs="$DEV/packages/released" stage="$DEV/packages/released-stage/$1"
   [ -f "$src/module.yaml" ] || { echo "no $src/module.yaml" >&2; return 1; }
   rm -rf -- "${stage:?}" && mkdir -p "$stage"
   (cd "$src" && git ls-files -co --exclude-standard -z -- "${M_FILES[@]}") |
     (cd "$src" && tar --null -T - -cf -) | tar -x -C "$stage"
   if [ "${M_FILES[*]}" = . ]; then rm -rf -- "${stage:?}/Dockerfile" "${stage:?}/crates"; fi
+  # The menu icon the manifest names (menu.icon, a file of the package),
+  # whatever the module's file list says.
+  local icon
+  icon="$(sed -n 's/^[[:space:]]*icon:[[:space:]]*["'"'"']\{0,1\}\([^"'"'"' #]*\).*$/\1/p' "$src/module.yaml" | head -1)"
+  case "$icon" in
+    "" | /* | *..*) ;;
+    *) [ -f "$src/$icon" ] && mkdir -p "$stage/$(dirname "$icon")" && cp "$src/$icon" "$stage/$icon" ;;
+  esac
   local f
   for f in "$stage"/compose.yml "$stage"/*.yml; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ "${PACKAGE_AS_RELEASED:-}" != 1 ] || continue
     sed -i -e 's/\bdata-quality-edge\b/qd-dev-edge/g' -e 's/\bdata-quality-db\b/qd-dev-db/g' "$f"
   done
+  # A manifest whose version is its checkout's version.txt (0.0.0, as the
+  # core's and quality's tools/package.sh fill it).
+  if grep -qx 'version: 0\.0\.0' "$stage/module.yaml" && [ -f "$M_REPO/version.txt" ]; then
+    sed -i "s/^version: 0\.0\.0\$/version: $(tr -d '[:space:]' <"$M_REPO/version.txt")/" "$stage/module.yaml"
+  fi
   chmod -R u=rwX,go=rX "$stage"
   version="$(sed -n 's/^version: *\([^ #]*\).*$/\1/p' "$stage/module.yaml")"
-  out="$DEV/packages/out/$1/$version.tar.gz"
-  rm -rf -- "$DEV/packages/out/$1" && mkdir -p "$DEV/packages/out/$1"
+  out="$outs/$1/$version.tar.gz"
+  rm -rf -- "${outs:?}/$1" && mkdir -p "$outs/$1"
   tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu -cf - . | gzip -n >"$out"
   echo "$out"
 }
@@ -103,16 +126,61 @@ wait_for_builds() { # no build of another session at the same time (AGENTS.md)
   done
 }
 
-rust_image() { # TAG REPO PACKAGE BINS(+-separated): built capped, in a container
-  local tag=$1 repo=$2 pkg=$3 bins=$4 b
+# QD_DEV_CORE_SOURCE=DIR (absolute, or relative to the module's checkout,
+# e.g. ../core-local-dev): a module that names the core's crates by their
+# git pin (the orchestrator's `logging`) is built against that core checkout
+# instead, before the core's change is published (core decision 0102,
+# ruling 2). Never committed in the module: a cargo [patch] passed with
+# --config, the checkout mounted read-only at /core, and the module's
+# Cargo.lock a writable copy laid over its own (the patch changes it), so
+# the build is not --locked. Sets core_args (docker) and core_build (cargo).
+CORE_GIT_URL=https://github.com/government-data/core
+core_source() { # REPO PACKAGE
+  local repo=$1 pkg=$2 dir crates c lock
+  [ -n "${QD_DEV_CORE_SOURCE:-}" ] || return 0
+  crates="$(grep -E "^[a-z0-9_-]+ = \{ *git = \"$CORE_GIT_URL\"" "$repo/Cargo.toml" | cut -d' ' -f1)"
+  [ -n "$crates" ] || return 0
+  case "$QD_DEV_CORE_SOURCE" in
+    /*) dir="$QD_DEV_CORE_SOURCE" ;;
+    *) dir="$repo/$QD_DEV_CORE_SOURCE" ;;
+  esac
+  dir="$(cd "$dir" 2>/dev/null && pwd)" || { echo "QD_DEV_CORE_SOURCE: no folder $QD_DEV_CORE_SOURCE" >&2; return 1; }
+  echo "building $pkg against the core at $dir (${crates//$'\n'/ })" >&2
+  dir="$(staged "$dir" "core-for-$pkg")" || return 1
+  lock="$DEV/build/$pkg.Cargo.lock"
+  mkdir -p "$DEV/build" && cp "$repo/Cargo.lock" "$lock" || return 1
+  core_args=(-v "$dir:/core:ro" -v "$lock:/src/Cargo.lock")
+  core_build=()
+  for c in $crates; do
+    [ -f "$dir/crates/$c/Cargo.toml" ] || { echo "QD_DEV_CORE_SOURCE: no crate $c in $dir" >&2; return 1; }
+    core_build+=(--config "patch.\"$CORE_GIT_URL\".$c.path=\"/core/crates/$c\"")
+  done
+}
+
+# staged SRC NAME: a copy of SRC to build from, under $DEV/build/src/NAME,
+# without the folders an editor session leaves (`.claude/`, which a
+# workspace's `crates/*` would take for a crate), targets or node_modules.
+staged() {
+  local out="$DEV/build/src/$2"
+  mkdir -p "$out" && rsync -a --delete --exclude .claude/ --exclude /target/ --exclude node_modules/ \
+    "$1/" "$out/" && echo "$out"
+}
+
+rust_image() { # TAG REPO PACKAGE BINS(+-separated) [WEB_DIR=DEST]: built capped, in a container
+  # WEB_DIR=DEST: a pnpm web in the repository, built and copied to DEST.
+  local tag=$1 repo=$2 pkg=$3 bins=$4 web=${5:-} b
   local ctx="$DEV/build/$pkg"
   wait_for_builds
   docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
-  echo "building $pkg in a container (2 CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
-  nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus 2 --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
-    -e CARGO_BUILD_JOBS=2 -e CARGO_HOME=/cargo -v "$repo:/src:ro" -v qd-dev-cargo:/cargo \
-    -v "qd-dev-target-$pkg:/target" -w /src "$RUST_BUILDER" \
-    cargo build --release --locked -p "$pkg" --target-dir /target >&2 || return 1
+  local cpus="${QD_DEV_BUILD_CPUS:-2}"
+  echo "building $pkg in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
+  local core_args=() core_build=(--locked) src
+  core_source "$repo" "$pkg" || return 1
+  src="$(staged "$repo" "$pkg")" || return 1
+  nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
+    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -v "$src:/src:ro" -v qd-dev-cargo:/cargo \
+    -v "qd-dev-target-$pkg:/target" "${core_args[@]}" -w /src "$RUST_BUILDER" \
+    cargo build --release "${core_build[@]}" -p "$pkg" --target-dir /target >&2 || return 1
   rm -rf -- "${ctx:?}" && mkdir -p "$ctx"
   local copy=() first=""
   for b in ${bins//+/ }; do
@@ -121,14 +189,29 @@ rust_image() { # TAG REPO PACKAGE BINS(+-separated): built capped, in a containe
     copy+=("COPY $b /usr/local/bin/$b")
     [ -n "$first" ] || first=$b
   done
-  printf 'FROM %s\n%s\nUSER nonroot\nENTRYPOINT ["/usr/local/bin/%s"]\n' "$DISTROLESS" \
+  local stage=""
+  if [ -n "$web" ]; then # built on this host (Docker Hub limits pulls of a node image)
+    mkdir -p "$ctx/web"
+    tar -C "$repo/${web%%=*}" --exclude=node_modules --exclude=dist -cf - . | tar -C "$ctx/web" -xf -
+    wait_for_builds
+    # pnpm by its real path: NixOS's /usr/bin (envfs) resolves a name for the caller only,
+    # and pnpm's script, read again by node, is not found there.
+    local pnpm
+    pnpm="${QD_DEV_PNPM:-$(type -ap pnpm | grep -v -E '^/(usr/)?bin/' | head -1)}"
+    pnpm="$(readlink -f "${pnpm:-$(command -v pnpm)}")"
+    (cd "$ctx/web" && nice -n 19 ionice -c3 "$pnpm" install --frozen-lockfile --silent &&
+      nice -n 19 ionice -c3 "$pnpm" run build) >&2 || return 1
+    chmod -R a+rX "$ctx/web/dist" # read by the image's nonroot user (this shell's umask is tighter)
+    copy+=("COPY web/dist ${web#*=}")
+  fi
+  printf '%sFROM %s\n%s\nUSER nonroot\nENTRYPOINT ["/usr/local/bin/%s"]\n' "$stage" "$DISTROLESS" \
     "$(printf '%s\n' "${copy[@]}")" "$first" >"$ctx/Dockerfile"
   docker build -q -t "$tag" "$ctx" >/dev/null || return 1
 }
 
 lake_admin_image() { # the adapter of the checkout's commit: local, CI's, or built
   local sha
-  sha="$(git -C "$SRC/lake-rustfs" rev-parse HEAD)"
+  sha="$(git -C "$SRC/rustfs" rev-parse HEAD)"
   local tag="lake-rustfs-admin:$sha"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     local run
@@ -139,7 +222,7 @@ lake_admin_image() { # the adapter of the checkout's commit: local, CI's, or bui
       docker load -i "$DEV"/build/ci/*.tar >/dev/null && break
     done
   fi
-  docker image inspect "$tag" >/dev/null 2>&1 || rust_image "$tag" "$SRC/lake-rustfs" lake-rustfs-admin lake-rustfs-admin ||
+  docker image inspect "$tag" >/dev/null 2>&1 || rust_image "$tag" "$SRC/rustfs" lake-rustfs-admin lake-rustfs-admin ||
     return 1
   # Loaded or built here, it has no registry digest: named by its id, as
   # module.sh does (the master runs none of lake-rustfs's services).
@@ -167,9 +250,11 @@ images() {
         echo "building $ref from $M_REPO" >&2
         nice -n 19 docker build -q -f "$M_REPO/${src#docker:}" -t "$ref" "$M_REPO" >/dev/null || return 1 ;;
       rust:*)
-        local rest="${src#rust:}"
+        local rest="${src#rust:}" bins web=""
+        bins="${rest#*:}"
+        [ "${bins#*:}" = "$bins" ] || { web="${bins#*:}"; bins="${bins%%:*}"; }
         ref="qd-dev/$m-$name:$stamp"
-        rust_image "$ref" "$M_REPO" "${rest%%:*}" "${rest#*:}" || return 1 ;;
+        rust_image "$ref" "$M_REPO" "${rest%%:*}" "$bins" "$web" || return 1 ;;
       lake-admin) ref="$(lake_admin_image)" || return 1 ;;
     esac
     echo "$name=$ref" >>"$file.new"

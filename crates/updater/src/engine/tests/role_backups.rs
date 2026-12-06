@@ -32,7 +32,7 @@ fn with_no_role_volume_it_updates_as_before() {
         &[
             "back_up",
             "role_backup:quality-data-1",
-            "save_package:quality-data:1.2.0",
+            "save_package:core:1.2.0",
         ],
     );
 }
@@ -81,7 +81,7 @@ fn a_machine_that_fails_its_dump_fails_the_backup() {
     let mut s = State::new("1.2.0");
     run(&f, &mut s, Who::Person);
     not_updated(&f, &s, "lake-1: not enough free space");
-    assert!(!f.did("save_package:quality-data:1.2.0"));
+    assert!(!f.did("save_package:core:1.2.0"));
 }
 
 #[test]

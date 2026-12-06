@@ -95,6 +95,27 @@ pub fn unmet(module: &Manifest, installed: &[Manifest]) -> Vec<Unmet> {
         .collect()
 }
 
+/// The core's module name (decision 0026).
+pub const CORE: &str = "core";
+
+/// Why `module`'s range of the core's versions (`requires.core`) is not
+/// met by the installed core, if it is not: none installed, or another
+/// version.
+pub fn core_unmet(module: &Manifest, installed: &[Manifest]) -> Option<String> {
+    let range = module.requires.core.as_ref()?;
+    match installed.iter().find(|m| m.name == CORE) {
+        None => Some(format!(
+            "{} requires the core {range}: none is installed",
+            module.name
+        )),
+        Some(core) if !range.matches(&core.version) => Some(format!(
+            "{} requires the core {range}: {} is installed",
+            module.name, core.version
+        )),
+        Some(_) => None,
+    }
+}
+
 /// What the installed modules would lose if `removed` were removed: every
 /// requirement met now that no other installed module would meet. A
 /// required one refuses the removal; an optional one warns.

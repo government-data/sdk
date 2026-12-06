@@ -8,11 +8,13 @@
 //!   service: web         # a service of the module's compose
 //!   port: 8080
 //!   via: gate            # optional: the service runs on a role machine
+//!   s3: true             # optional: signed S3 requests on any path too
 //! auth: forward          # forward | oidc
 //! menu:
 //!   label: { en: User guide, es: Guía de usuario }
 //!   path: { en: /docs/, es: /docs/es/ }      # default: route.path + "/"
 //!   icon: icon.svg       # optional: an SVG of the package (decision 0022)
+//!   frame: { … }         # optional: how it follows the shell (`crate::Frame`)
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,13 @@ pub struct Route {
     /// network (decision 0009, amendment of 2026-11-30).
     #[serde(default)]
     pub via: Option<Via>,
+    /// Whether the service also answers the S3 API on the site's host: a
+    /// request signed with AWS Signature Version 4 (its `Authorization`
+    /// header, or a presigned URL's `X-Amz-Algorithm`) goes to `service`
+    /// whatever its path, as an S3 client in the browser sends `GET /` and
+    /// `/<bucket>/…` (a lake's console).
+    #[serde(default)]
+    pub s3: bool,
 }
 
 /// How a route reaches a service that does not run on the master.
@@ -101,6 +110,10 @@ pub struct Menu {
     /// 0022); the agent checks its content when it reads it.
     #[serde(default)]
     pub icon: Option<String>,
+    /// How its app follows the shell's theme and language (decision 0094
+    /// of the core).
+    #[serde(default)]
+    pub frame: Option<crate::Frame>,
 }
 
 impl Menu {
@@ -216,6 +229,9 @@ fn validate_menu(menu: &Menu, route: &Route) -> Result<(), ManifestError> {
                 "menu.icon {icon:?}: a relative path of the package ending in .svg"
             )));
         }
+    }
+    if let Some(frame) = &menu.frame {
+        crate::frame::validate(frame)?;
     }
     Ok(())
 }

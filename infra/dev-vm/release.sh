@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# The release path on the three guests against Floci (decision 0023): a
+# version made from the checkouts and published in Floci on this computer
+# (platform.sh floci-publish, Floci reached by the guests at the network's
+# .1), the master installed by the real install.sh, then the lake and the
+# worker joined. The agent runs in the development mode (QD_DEV_AWS_ENDPOINT,
+# no Roles Anywhere), also as its service (a drop-in). Needs `terraform
+# apply` with floci_registry set, and this computer's firewall letting the
+# guests reach Floci's port.
+#
+#   infra/dev-vm/release.sh publish [VERSION]   # make and publish a version in Floci
+#   infra/dev-vm/release.sh agent               # sync the sdk to the master, build the agent there
+#   infra/dev-vm/release.sh master [VERSION]    # install.sh on the master (the enrolment signed here)
+#   infra/dev-vm/release.sh status
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SDK="$(cd "$HERE/../.." && pwd)"
+SSH=(ssh -F "$HERE/.ssh/config")
+DEV="${QD_DEV_HOME:-$HOME/.local/state/qd-dev}"
+FD="$DEV/floci"
+MASTER=qd-master
+DOMAIN="$(cd "$HERE" && terraform output -raw app_domain 2>/dev/null || echo qd.test)"
+GATEWAY=10.80.0.1
+# Floci on port 80: its registry is then named without a port, as the core
+# requires of a registry host.
+export QD_DEV_FLOCI_PORT="${QD_DEV_FLOCI_PORT:-80}"
+ENDPOINT="http://$GATEWAY$([ "$QD_DEV_FLOCI_PORT" = 80 ] || echo ":$QD_DEV_FLOCI_PORT")"
+QSDK="${QD_DEV_QSDK:-$SDK/target/debug/qsdk}"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+on() { local h=$1; shift; "${SSH[@]}" "$h" "$@"; }
+floci_env() {
+  export QD_DEV_AWS_ENDPOINT="http://127.0.0.1:$QD_DEV_FLOCI_PORT" AWS_ACCESS_KEY_ID=test \
+    AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 AWS_PAGER="" \
+    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+}
+newest() { aws --endpoint-url "http://127.0.0.1:$QD_DEV_FLOCI_PORT" s3 cp s3://qd-dev-releases/index/stable.json - 2>/dev/null |
+  jq -r '.versions[]?.version' | sort -V | tail -1; }
+
+cmd_publish() {
+  QD_DEV_FLOCI_BIND="$GATEWAY" "$SDK/tools/dev/platform.sh" floci-publish "$@"
+}
+
+cmd_agent() {
+  on "$MASTER" mkdir -p src
+  rsync -az --delete -e "${SSH[*]}" --exclude /target/ --exclude node_modules/ --exclude .terraform/ \
+    --exclude '*.tfstate*' --exclude /infra/dev-vm/.ssh/ --exclude .claude/ "$SDK/" "$MASTER:src/sdk/"
+  on "$MASTER" '. ~/.cargo/env && cd src/sdk && nice cargo build -q -j "$(nproc)" -p agent --bin quality-data-agent'
+  say "agent built on $MASTER"
+}
+
+cmd_master() {
+  local version="${1:-}" out="$FD/vm" code rc
+  floci_env
+  [ -n "$version" ] || version="$(newest)"
+  [ -n "$version" ] || die "no version in Floci's index: release.sh publish first"
+  [ -x "$QSDK" ] || die "no qsdk at $QSDK"
+  mkdir -p "$out"
+  jq -n --rawfile k "$FD/index-key.pem" '{
+    releases_bucket: {value: "qd-dev-releases"},
+    trust_anchor_arn: {value: "arn:aws:rolesanywhere:us-east-1:000000000000:trust-anchor/qd-dev"},
+    profile_arn: {value: "arn:aws:rolesanywhere:us-east-1:000000000000:profile/qd-dev"},
+    installation_role_arn: {value: "arn:aws:iam::000000000000:role/quality-data-installation"},
+    index_public_key_pem: {value: $k}}' >"$out/outputs.json"
+  [ -s "$out/code" ] || "$QSDK" new-installation --domain "$DOMAIN" --outputs "$out/outputs.json" >"$out/code" ||
+    die "qsdk new-installation failed"
+  code="$(cat "$out/code")"
+  # Never run in the development mode (no Roles Anywhere): a stub, pinned by its own hash.
+  printf '#!/bin/sh\necho "development mode: no Roles Anywhere" >&2\nexit 1\n' >"$out/aws_signing_helper"
+  on "$MASTER" mkdir -p qd-install
+  scp -q -F "$HERE/.ssh/config" "$FD/index-key.pem" "$out/aws_signing_helper" "$MASTER:qd-install/"
+  # The agent's service in the development mode too: every AWS call to Floci.
+  on "$MASTER" "sudo mkdir -p /etc/systemd/system/quality-data-agent.service.d && sudo tee /etc/systemd/system/quality-data-agent.service.d/floci.conf >/dev/null" <<EOF
+[Service]
+Environment=QD_DEV_AWS_ENDPOINT=$ENDPOINT AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1
+EOF
+  local run="chmod 755 qd-install/aws_signing_helper && sudo env QD_DEV_AWS_ENDPOINT=$ENDPOINT \
+AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
+QD_SIGNING_HELPER_SHA256=\$(sha256sum qd-install/aws_signing_helper | cut -d' ' -f1) \
+src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem --machine-name $MASTER \
+--agent src/sdk/target/debug/quality-data-agent --signing-helper qd-install/aws_signing_helper \
+--version $version --address 10.80.0.10"
+  rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
+  tail -15 "$out/install.log"
+  if [ "$rc" = 10 ]; then
+    on "$MASTER" sudo cat /etc/quality-data/enrolment/request.csr >"$out/request.csr"
+    if [ ! -s "$FD/ca/ca.pem" ]; then
+      mkdir -p "$FD/ca" && chmod 700 "$FD/ca"
+      openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+        -subj "/CN=qd-dev floci CA" -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$FD/ca/ca.key" -out "$FD/ca/ca.pem" 2>/dev/null
+    fi
+    "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
+      --out "$out/certificate.pem" "$out/request.csr" || die "sign-enrolment failed"
+    scp -q -F "$HERE/.ssh/config" "$out/certificate.pem" "$MASTER:qd-install/"
+    rc=0; on "$MASTER" "$run --certificate qd-install/certificate.pem" >>"$out/install.log" 2>&1 || rc=$?
+    tail -25 "$out/install.log"
+  fi
+  [ "$rc" = 0 ] || die "install.sh on $MASTER failed (exit $rc): $out/install.log"
+  say "the master installed $version from Floci's signed index: https://$DOMAIN"
+}
+
+cmd_status() {
+  on "$MASTER" 'sudo qd status 2>/dev/null || sudo docker ps --format "{{.Names}} {{.Status}}"'
+}
+
+case "${1:-}" in
+  publish) shift; cmd_publish "$@" ;;
+  agent) cmd_agent ;;
+  master) shift; cmd_master "$@" ;;
+  status) cmd_status ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
+esac

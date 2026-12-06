@@ -172,7 +172,7 @@ fn the_installed_modules_are_put_whole() {
     let none = Features::default();
     let modules = [
         InstalledModule::new("orchestrator", "2.0.1", Some(&orchestrator), &none),
-        InstalledModule::new("quality-data", "1.4.0", None, &none),
+        InstalledModule::new("core", "1.4.0", None, &none),
         InstalledModule::new("docs", "0.2.0", Some(&docs), &none),
     ];
     api(&base).put_modules(&modules).unwrap();
@@ -187,7 +187,7 @@ fn the_installed_modules_are_put_whole() {
         json!({"modules": [
             {"name": "orchestrator", "version": "2.0.1", "drain_path": "/internal/drain",
              "route_path": null, "menu": null},
-            {"name": "quality-data", "version": "1.4.0", "drain_path": null,
+            {"name": "core", "version": "1.4.0", "drain_path": null,
              "route_path": null, "menu": null},
             {"name": "docs", "version": "0.2.0", "drain_path": null, "route_path": "/docs",
              "menu": {"label": {"en": "User guide", "es": "Guía de usuario"},
@@ -199,6 +199,62 @@ fn the_installed_modules_are_put_whole() {
     assert!(err.contains("400 bad module"), "{err}");
     // An HTTP error is an answer.
     assert!(!no_answer(&err), "{err}");
+}
+
+#[test]
+fn the_menu_frame_goes_to_the_core_as_the_manifest_declares_it() {
+    let board = module_manifest::Manifest::parse(
+        "name: board\nversion: 1.0.0\nroute: { path: /board, service: web, port: 3000 }\n\
+         menu:\n  label: { en: Board, es: Tablero }\n  frame:\n    \
+         theme: { values: { light: default }, storage: { theme-mode: '{theme}' } }\n    \
+         lang: { request: { method: PATCH, path: api/prefs, body: { language: '{lang}' } }, \
+         reload: true }\n",
+    )
+    .unwrap();
+    let m = InstalledModule::new("board", "1.0.0", Some(&board), &Features::default());
+    let body = serde_json::to_value(&m).unwrap();
+    assert_eq!(
+        body["menu"]["frame"],
+        json!({
+            "theme": {"values": {"light": "default"}, "storage": {"theme-mode": "{theme}"},
+                      "reload": false},
+            "lang": {"request": {"method": "PATCH", "path": "api/prefs",
+                                 "body": {"language": "{lang}"}},
+                     "reload": true},
+        })
+    );
+    // Without one, the menu has no `frame` (the other test's body).
+    let plain = BI.replace(", requires: 'bi:Author'", "");
+    let plain = module_manifest::Manifest::parse(&plain).unwrap();
+    let m = InstalledModule::new("bi", "1.0.0", Some(&plain), &Features::default());
+    let body = serde_json::to_value(&m).unwrap();
+    assert!(body["menu"].get("frame").is_none(), "{body}");
+}
+
+#[test]
+fn the_frame_bar_goes_to_the_core_with_its_optional_parts_left_out() {
+    let parse = |bar: &str| {
+        module_manifest::Manifest::parse(&format!(
+            "name: board\nversion: 1.0.0\nroute: {{ path: /board, service: web, port: 3000 }}\n\
+             menu:\n  label: {{ en: Board, es: Tablero }}\n  frame:\n    bar: {bar}\n"
+        ))
+        .unwrap()
+    };
+    let body = |m: &module_manifest::Manifest| {
+        let m = InstalledModule::new("board", "1.0.0", Some(m), &Features::default());
+        serde_json::to_value(&m).unwrap()
+    };
+    let full = parse("{ selector: header, hide: ['header > :last-child', '#x'], room: 10 }");
+    assert_eq!(
+        body(&full)["menu"]["frame"],
+        json!({"bar": {"selector": "header", "hide": ["header > :last-child", "#x"],
+                       "room": 10}})
+    );
+    let bare = parse("{ selector: 'header:not(.page-header)' }");
+    assert_eq!(
+        body(&bare)["menu"]["frame"],
+        json!({"bar": {"selector": "header:not(.page-header)"}})
+    );
 }
 
 /// A module with a menu condition and permissions (invented).
@@ -405,7 +461,7 @@ fn an_update_is_requested_and_a_refusal_says_why() {
     assert!(err.contains("409 an update is in progress"), "{err}");
     let (base, _) = server(&[]);
     let err = api(&base).request_update().unwrap_err();
-    assert!(err.contains("answered 404"), "an older quality-data: {err}");
+    assert!(err.contains("answered 404"), "an older core: {err}");
     assert!(no_answer(&api(&closed()).request_update().unwrap_err()));
 }
 
@@ -501,4 +557,21 @@ fn a_module_s_removal_path_is_sent_and_none_is_left_out() {
         .unwrap()
         .get("removal_path")
         .is_none());
+}
+
+#[test]
+fn the_configuration_goes_to_the_module_that_takes_the_catalog() {
+    let (base, sent) = server(&[(
+        "GET /modules/quality/updater/v1/configuration",
+        200,
+        r#"{"releases": []}"#,
+    )]);
+    let at = ModuleAt {
+        module: "quality".into(),
+        path: "/updater/v1/configuration".into(),
+    };
+    let overview = api(&format!("{base}/api")).configuration(&at).unwrap();
+    assert!(overview.releases.is_empty());
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent[0].1, "/modules/quality/updater/v1/configuration");
 }

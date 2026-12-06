@@ -58,7 +58,7 @@ fn archive() -> Vec<u8> {
     b.into_inner().unwrap()
 }
 
-const MANIFEST: &str = "name: quality-data\nversion: 1.3.0\ndata:\n  databases:\n    \
+const MANIFEST: &str = "name: core\nversion: 1.3.0\ndata:\n  databases:\n    \
     - { name: quality }\n    - { name: scratch, critical: false }\n  volumes:\n    \
     - { name: catalog, service: api, path: /var/lib/dolt }\n  keys:\n    \
     - { path: secrets/a.key }\n    - { path: tmp/cache, critical: false }\n";
@@ -66,14 +66,14 @@ const MANIFEST: &str = "name: quality-data\nversion: 1.3.0\ndata:\n  databases:\
 /// quality-data installed with `MANIFEST` and its key; the adapter with a
 /// runner that writes `archive`.
 fn installed(r: &Path, archive: Vec<u8>) -> (ModuleData, Rc<Cp>) {
-    let module = r.join("opt/quality-data/quality-data");
+    let module = r.join("opt/quality-data/core");
     std::fs::create_dir_all(module.join("current")).unwrap();
     std::fs::create_dir_all(module.join("secrets")).unwrap();
     std::fs::write(module.join("current/module.yaml"), MANIFEST).unwrap();
     std::fs::write(module.join("secrets/a.key"), "key bytes").unwrap();
     let record = r.join("var/lib/quality-data/updater/installed.json");
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
-    let json = r#"{"version":"1.3.0","modules":{},"order":["quality-data"]}"#;
+    let json = r#"{"version":"1.3.0","modules":{},"order":["core"]}"#;
     std::fs::write(&record, json).unwrap();
     let cp = Rc::new(Cp {
         archive,
@@ -117,24 +117,24 @@ fn critical_volumes_and_keys_are_backed_up_and_checked() {
     let ran = cp.ran.borrow();
     assert_eq!(ran.len(), 1);
     let line = ran[0].line();
-    assert!(line.contains("--project-name quality-data"), "{line}");
+    assert!(line.contains("--project-name core"), "{line}");
     assert!(line.ends_with(".env cp api:/var/lib/dolt -"), "{line}");
-    let tar = dir.join("modules/quality-data/volumes/catalog.tar");
+    let tar = dir.join("modules/core/volumes/catalog.tar");
     assert_eq!(ran[0].stdout.as_deref(), Some(tar.as_path()));
-    let key = dir.join("modules/quality-data/keys/secrets/a.key");
+    let key = dir.join("modules/core/keys/secrets/a.key");
     assert_eq!(std::fs::read_to_string(&key).unwrap(), "key bytes");
     assert_eq!(
         std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    assert!(!dir.join("modules/quality-data/keys/tmp").exists());
+    assert!(!dir.join("modules/core/keys/tmp").exists());
     let list: Vec<Piece> = serde_json::from_slice(&std::fs::read(dir.join(LIST)).unwrap()).unwrap();
     assert_eq!(
         list[1],
         Piece::Key {
-            module: "quality-data".into(),
+            module: "core".into(),
             path: "secrets/a.key".into(),
-            file: "modules/quality-data/keys/secrets/a.key".into(),
+            file: "modules/core/keys/secrets/a.key".into(),
         }
     );
     std::fs::remove_dir_all(r).unwrap();
@@ -149,7 +149,7 @@ fn a_volume_backed_up_by_a_replica_is_not_copied() {
         "path: /var/lib/dolt }",
         "path: /var/lib/dolt, backup: replica }",
     );
-    let file = r.join("opt/quality-data/quality-data/current/module.yaml");
+    let file = r.join("opt/quality-data/core/current/module.yaml");
     std::fs::write(file, manifest).unwrap();
     // The key only: the volume is neither copied nor listed.
     assert_eq!(
@@ -172,7 +172,7 @@ fn a_replicated_volume_with_no_replica_is_copied_and_listed() {
         "path: /var/lib/dolt }",
         "path: /var/lib/dolt, backup: replica }",
     );
-    let file = r.join("opt/quality-data/quality-data/current/module.yaml");
+    let file = r.join("opt/quality-data/core/current/module.yaml");
     std::fs::write(file, manifest).unwrap();
     let named = |module: &str, volume: &str| Replica {
         module: module.into(),
@@ -187,7 +187,7 @@ fn a_replicated_volume_with_no_replica_is_copied_and_listed() {
         1
     );
     assert!(cp.ran.borrow().is_empty());
-    let dump = [named("quality-data", "catalog")];
+    let dump = [named("core", "catalog")];
     assert_eq!(
         data.back_up_into(&dir, &["quality".into()], &dump).unwrap(),
         2
@@ -197,10 +197,10 @@ fn a_replicated_volume_with_no_replica_is_copied_and_listed() {
     assert_eq!(
         list[0],
         Piece::Volume {
-            module: "quality-data".into(),
+            module: "core".into(),
             service: "api".into(),
             path: "/var/lib/dolt".into(),
-            file: "modules/quality-data/volumes/catalog.tar".into(),
+            file: "modules/core/volumes/catalog.tar".into(),
         }
     );
     std::fs::remove_dir_all(r).unwrap();
@@ -212,10 +212,7 @@ fn a_piece_that_cannot_be_backed_up_whole_is_no_backup() {
     let dir = backup_dir(&r);
     let (data, _) = installed(&r, archive());
     let err = data.back_up_into(&dir, &["other".into()], &[]).unwrap_err();
-    assert_eq!(
-        err,
-        "the database quality of quality-data is not on the server"
-    );
+    assert_eq!(err, "the database quality of core is not on the server");
     let whole = archive();
     let (data, _) = installed(&r, whole[..1536].to_vec());
     let err = data
@@ -228,7 +225,7 @@ fn a_piece_that_cannot_be_backed_up_whole_is_no_backup() {
         .unwrap_err();
     assert!(err.contains("holds nothing"), "{err}");
     let (data, _) = installed(&r, archive());
-    std::fs::remove_file(r.join("opt/quality-data/quality-data/secrets/a.key")).unwrap();
+    std::fs::remove_file(r.join("opt/quality-data/core/secrets/a.key")).unwrap();
     let err = data
         .back_up_into(&dir, &["quality".into()], &[])
         .unwrap_err();
@@ -242,7 +239,7 @@ fn a_restore_puts_back_each_key_and_copies_each_volume_s_archive_in() {
     let dir = backup_dir(&r);
     let (data, cp) = installed(&r, archive());
     data.back_up_into(&dir, &["quality".into()], &[]).unwrap();
-    let key = r.join("opt/quality-data/quality-data/secrets/a.key");
+    let key = r.join("opt/quality-data/core/secrets/a.key");
     std::fs::write(&key, "changed").unwrap();
     data.restore(&dir).unwrap();
     assert_eq!(std::fs::read_to_string(&key).unwrap(), "key bytes");
@@ -255,10 +252,7 @@ fn a_restore_puts_back_each_key_and_copies_each_volume_s_archive_in() {
     assert!(line.ends_with(".env cp - api:/var/lib"), "{line}");
     assert_eq!(
         ran[copy].stdin.as_deref(),
-        Some(
-            dir.join("modules/quality-data/volumes/catalog.tar")
-                .as_path()
-        )
+        Some(dir.join("modules/core/volumes/catalog.tar").as_path())
     );
     std::fs::remove_dir_all(r).unwrap();
 }
@@ -319,10 +313,7 @@ fn a_volume_that_cannot_be_emptied_is_not_restored_over() {
         cp.answers.borrow_mut().insert(0, (rule, answer));
         cp.ran.borrow_mut().clear();
         let err = data.restore(&dir).unwrap_err();
-        assert!(
-            err.contains("restoring quality-data /var/lib/dolt"),
-            "{err}"
-        );
+        assert!(err.contains("restoring core /var/lib/dolt"), "{err}");
         assert!(err.contains(says), "{err}");
         let copied = cp.ran.borrow().iter().any(|c| c.line().contains(" cp - "));
         assert!(!copied, "{says}: nothing is copied in");
@@ -335,7 +326,7 @@ fn a_critical_generated_secret_is_a_key_restored_with_mode_0400() {
     let r = root("generated");
     let dir = backup_dir(&r);
     let (data, _) = installed(&r, archive());
-    let module = r.join("opt/quality-data/quality-data");
+    let module = r.join("opt/quality-data/core");
     let text = format!(
         "{MANIFEST}secrets:\n  generate:\n    - {{ name: secret-key }}\n    \
          - {{ name: scratch-key, critical: false }}\n"
@@ -344,11 +335,9 @@ fn a_critical_generated_secret_is_a_key_restored_with_mode_0400() {
     std::fs::write(module.join("secrets/secret-key"), "qs-test-not-real").unwrap();
     std::fs::write(module.join("secrets/scratch-key"), "qs-test-not-real-2").unwrap();
     data.back_up_into(&dir, &["quality".into()], &[]).unwrap();
-    let copy = dir.join("modules/quality-data/keys/secrets/secret-key");
+    let copy = dir.join("modules/core/keys/secrets/secret-key");
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "qs-test-not-real");
-    assert!(!dir
-        .join("modules/quality-data/keys/secrets/scratch-key")
-        .exists());
+    assert!(!dir.join("modules/core/keys/secrets/scratch-key").exists());
     std::fs::remove_file(module.join("secrets/secret-key")).unwrap();
     data.restore(&dir).unwrap();
     let back = module.join("secrets/secret-key");
@@ -373,10 +362,10 @@ fn a_role_s_volume_is_never_copied_here_and_its_machines_dumps_are_listed() {
             "path: /var/lib/dolt, backup: replica }"
         )
     );
-    let file = r.join("opt/quality-data/quality-data/current/module.yaml");
+    let file = r.join("opt/quality-data/core/current/module.yaml");
     std::fs::write(file, manifest).unwrap();
     let dump = [Replica {
-        module: "quality-data".into(),
+        module: "core".into(),
         volume: "catalog".into(),
         state: ReplicaState::NoReplica,
     }];
@@ -387,7 +376,7 @@ fn a_role_s_volume_is_never_copied_here_and_its_machines_dumps_are_listed() {
     );
     assert!(cp.ran.borrow().is_empty(), "no cp on the master");
     let piece = crate::role_backups::RolePiece {
-        module: "quality-data".into(),
+        module: "core".into(),
         machine: "lake-1".into(),
         id: "20261121T120000000Z".into(),
         volume: "catalog".into(),

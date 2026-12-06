@@ -97,6 +97,6 @@ impl DockerCompose {
     /// The installation's names for the route files, from the core's
     /// `.env` ([`crate::route_site`]).
     fn site(&self) -> Result<crate::route_site::Site, String> {
-        crate::route_site::Site::read(&self.install.join("quality-data/.env"))
+        crate::route_site::Site::read(&self.install.join("core/.env"))
     }
 }

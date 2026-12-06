@@ -10,7 +10,7 @@ fn offer_with_requires(version: &str) -> Offer {
     let mut o = offer(version);
     for p in &mut o.packages {
         match p.module.as_str() {
-            "quality-data" => p.provides = vec!["lake".into()],
+            "core" => p.provides = vec!["lake".into()],
             _ => p.requires = vec!["lake".into()],
         }
     }
@@ -27,9 +27,9 @@ fn a_module_is_applied_after_those_providing_what_it_requires() {
     in_order(
         &f,
         &[
-            "download_package:quality-data:1.3.0",
+            "download_package:core:1.3.0",
             "download_package:orchestrator:1.3.0",
-            "put_package:quality-data:/packages/quality-data-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
+            "put_package:core:/packages/core-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
             "put_package:orchestrator:/packages/orchestrator-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
             "put_version:1.3.0",
             "start:1.3.0",
@@ -42,7 +42,7 @@ fn a_module_is_applied_after_those_providing_what_it_requires() {
         }
         _ => None,
     });
-    assert_eq!(order.unwrap(), ["quality-data", "orchestrator"]);
+    assert_eq!(order.unwrap(), ["core", "orchestrator"]);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn modules_that_require_each_other_are_not_prepared() {
     let f = Fake::new();
     let mut o = offer_with_requires("1.3.0");
     for p in &mut o.packages {
-        if p.module == "quality-data" {
+        if p.module == "core" {
             p.requires = vec!["sql-query".into()];
         } else {
             p.provides = vec!["sql-query".into()];
@@ -77,7 +77,7 @@ fn modules_that_require_each_other_are_not_prepared() {
 
 #[test]
 fn a_damaged_package_of_one_module_prepares_nothing() {
-    let f = Fake::new().failing("package:quality-data");
+    let f = Fake::new().failing("package:core");
     let mut s = State::new("1.2.0");
     run(&f, &mut s, Who::Person);
     assert_eq!(s.phase, Phase::Idle);
@@ -89,7 +89,7 @@ fn a_damaged_package_of_one_module_prepares_nothing() {
 
 #[test]
 fn if_one_module_does_not_apply_the_whole_version_goes_back() {
-    let f = Fake::new().failing("put:/packages/quality-data-1.3.0.tar.gz");
+    let f = Fake::new().failing("put:/packages/orchestrator-1.3.0.tar.gz");
     let mut s = State::new("1.2.0");
     run(&f, &mut s, Who::Person);
     assert_eq!(s.phase, Phase::Idle);
@@ -103,9 +103,9 @@ fn if_one_module_does_not_apply_the_whole_version_goes_back() {
     in_order(
         &f,
         &[
-            "put_package:orchestrator:/packages/orchestrator-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
+            "put_package:core:/packages/core-1.3.0.tar.gz:remove=assets/app-1.2.0.js",
+            "put_package:core:/releases/core-1.2.0.tar:remove=assets/app-1.3.0.js",
             "put_package:orchestrator:/releases/orchestrator-1.2.0.tar:remove=assets/app-1.3.0.js",
-            "put_package:quality-data:/releases/quality-data-1.2.0.tar:remove=assets/app-1.3.0.js",
             "put_version:1.2.0",
             "start:1.2.0",
         ],
@@ -149,8 +149,5 @@ fn a_module_the_installation_has_not_added_is_left_alone() {
     assert!(!calls.iter().any(|c| c.contains("docs")), "{calls:?}");
     let put = f.put.borrow();
     let (_, modules) = put.last().unwrap();
-    assert_eq!(
-        modules.keys().collect::<Vec<_>>(),
-        ["orchestrator", "quality-data"]
-    );
+    assert_eq!(modules.keys().collect::<Vec<_>>(), ["core", "orchestrator"]);
 }

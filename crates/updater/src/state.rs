@@ -18,7 +18,7 @@ mod file;
 /// The core's module: the one whose version quality-data answers
 /// (decision 0014) and the one the state file's compatibility fields
 /// name (decision 0003).
-pub const CORE_MODULE: &str = "quality-data";
+pub const CORE_MODULE: &str = "core";
 
 /// A module at a platform version (decision 0003).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,10 +312,7 @@ mod tests {
                 .collect(),
         };
         Modules::from([
-            (
-                "quality-data".into(),
-                module(&[("api", "r/api"), ("web", "r/web")]),
-            ),
+            ("core".into(), module(&[("api", "r/api"), ("web", "r/web")])),
             ("orchestrator".into(), module(&[("server", "r/orch")])),
         ])
     }
@@ -325,7 +322,7 @@ mod tests {
             version: "1.3.0".into(),
             modules: modules("1.3.0"),
             packages: vec![ModulePackage {
-                module: "quality-data".into(),
+                module: "core".into(),
                 path: "/var/lib/quality-data/updater/packages/1.3.0.tar.gz".into(),
             }],
             notes: String::new(),

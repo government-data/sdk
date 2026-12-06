@@ -103,13 +103,13 @@ pub fn supply_registry(
     match supply.supply_if_due(now, &registry.0, &registry.1) {
         Supplied::NotDue => {}
         Supplied::Handed(expires_at) => {
-            tracing::info!(%expires_at, "the registry's token was handed to quality-data");
+            tracing::info!(%expires_at, "the registry's token was handed to the core");
         }
         Supplied::NotOffered => {
             tracing::debug!("quality-data takes no registry token yet");
         }
         Supplied::Failed(err) => {
-            tracing::warn!("the registry's token was not handed to quality-data: {err}");
+            tracing::warn!("the registry's token was not handed to the core: {err}");
         }
     }
 }
@@ -313,7 +313,43 @@ pub fn round(host: &dyn Host, state_file: &Path) -> Result<(), String> {
             s
         }
     };
+    // An entity's configuration release being applied holds the engine at
+    // idle (decision 0024, point 6); one waiting for approval does not.
+    if matches!(state.phase, updater::state::Phase::Idle) && configuration_holds(state_file) {
+        tracing::info!("a configuration release is being applied: the engine waits");
+        return Ok(());
+    }
     advance(host, &mut state, Who::Service)
+}
+
+/// Whether a configuration release holds the engine: its state file beside
+/// the engine's (`/var/lib/quality-data/configuration/state.json`).
+fn configuration_holds(state_file: &Path) -> bool {
+    let Some(data) = state_file.parent().and_then(Path::parent) else {
+        return false;
+    };
+    let file = data.join("configuration/state.json");
+    crate::configuration::state::ConfigState::load(&file).is_ok_and(|s| s.holds_engine())
+}
+
+/// The service's round of an entity's configuration release (decision
+/// 0024): an open one taken on (an approval read, the dashboards
+/// imported); a failure is logged and tried again at the next round.
+pub fn configuration_round(paths: &Paths) {
+    let state = crate::configuration::state::ConfigState::load(
+        &crate::configuration::files::ConfigFiles::new(paths).state_file(),
+    );
+    if !state.is_ok_and(|s| s.current.is_some_and(|c| c.phase.open())) {
+        return;
+    }
+    let done = crate::update::client(paths).and_then(|api| {
+        crate::configuration::files::with_api(paths, &api, |host| {
+            crate::configuration::round(host).map(|_| ())
+        })
+    });
+    if let Err(err) = done {
+        tracing::warn!("the configuration release's round: {err}");
+    }
 }
 
 /// Rounds, `every` apart, `rounds` of them (`None`: for as long as it

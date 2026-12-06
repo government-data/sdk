@@ -74,7 +74,12 @@ fn a_newer_version_comes_with_the_registry_and_is_prepared_through_aws() {
 
     // The orchestrator's package, at its module version, checked.
     let body = b"orchestrator package";
-    let mut p = o.packages[0].clone();
+    let mut p = o
+        .packages
+        .iter()
+        .find(|p| p.key.contains("orchestrator"))
+        .unwrap()
+        .clone();
     p.sha256 = hex::encode(Sha256::digest(body));
     aws.answer("GET /packages/orchestrator/1.4.0.tar.gz", 200, body);
     let path = c.download_package(&o, &p).unwrap();

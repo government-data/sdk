@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 
+use crate::configuration::Configuration;
 pub use crate::data::{Backup, Data, Database, Key, Volume};
 use crate::events::{Consumes, ProvidedEvent};
 use crate::internal_hosts::InternalHost;
@@ -73,6 +74,10 @@ pub struct Manifest {
     /// (decision 0019 point 6).
     #[serde(default)]
     pub internal_hosts: Vec<InternalHost>,
+    /// The part of an entity's configuration release it imports
+    /// (quality-sdk decision 0024; none: it imports nothing).
+    #[serde(default)]
+    pub configuration: Option<Configuration>,
     // Sections later steps of decision 0002 define: accepted, not read yet.
     #[serde(default)]
     images: Option<IgnoredAny>,
@@ -129,6 +134,11 @@ pub struct ProviderHold {
 pub struct Requires {
     #[serde(default)]
     pub capabilities: Vec<RequiredCapability>,
+    /// The versions of the core it runs against (decision 0026: every
+    /// module requires the core; its `/v1` API at these versions), as a
+    /// semver range (`>=1.4.0, <2.0.0`). None: any.
+    #[serde(default)]
+    pub core: Option<semver::VersionReq>,
 }
 
 /// A capability a module requires: by name, version and the protocols it

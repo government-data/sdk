@@ -13,7 +13,9 @@ pub mod code;
 pub mod command;
 pub mod compose;
 pub mod config;
+pub mod configuration;
 pub mod credentials;
+pub mod doctor;
 pub mod enrol;
 #[cfg(test)]
 mod fake_exec;
@@ -50,4 +52,4 @@ pub mod update;
 
 /// The core's own module: the installation itself, never removed, never
 /// provisioned a machine copy, and started before every other module.
-pub const CORE: &str = "quality-data";
+pub const CORE: &str = "core";

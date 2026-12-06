@@ -26,7 +26,7 @@ impl Root {
         MachineCopies::new(&Paths::under(&self.0))
     }
     fn source(&self) -> PathBuf {
-        self.0.join("opt/quality-data/quality-data/machine")
+        self.0.join("opt/quality-data/core/machine")
     }
     /// The core's `node` renewing: new files in the source.
     fn renew(&self, ca: &str, pem: &str) {
@@ -125,10 +125,7 @@ fn a_changed_mode_is_set_again_and_a_missing_source_fails_with_its_path() {
     assert_eq!(mode(&dir.join("ca.crt")), 0o444);
     std::fs::remove_file(root.source().join("machine.pem")).unwrap();
     let err = c.copy(&root.source(), "bi", uid).unwrap_err();
-    assert!(
-        err.contains("quality-data/machine/machine.pem (read)"),
-        "{err}"
-    );
+    assert!(err.contains("core/machine/machine.pem (read)"), "{err}");
     // The copy in use is kept, and nothing is left aside.
     assert_eq!(names(&dir), ["ca.crt", "machine.pem"]);
     let (written, failed) = c.sync(&root.source());
@@ -141,9 +138,7 @@ fn a_changed_mode_is_set_again_and_a_missing_source_fails_with_its_path() {
 fn the_core_s_own_folder_is_never_a_copy() {
     let root = Root::new("core");
     let c = root.copies();
-    let err = c
-        .copy(&root.source(), "quality-data", root.me())
-        .unwrap_err();
+    let err = c.copy(&root.source(), "core", root.me()).unwrap_err();
     assert!(err.contains("the source itself"));
 }
 

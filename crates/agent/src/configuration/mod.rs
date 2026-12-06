@@ -1,0 +1,288 @@
+//! An entity's configuration release applied by the agent (decision 0024,
+//! point 6): a small state machine beside the update engine, behind
+//! [`ConfigHost`] (the core, the files, the module that imports the
+//! dashboards), its state written before each step that changes something,
+//! every step safe to run twice.
+//!
+//! | Phase | What |
+//! | --- | --- |
+//! | `received` | the archive kept, its checksum and origin verified |
+//! | `submitted` | `PUT /updater/v1/configuration/{version}`: a draft, or `main` on an empty catalog |
+//! | `approved` | waits for the core: a steward approves the draft |
+//! | `dashboards` | the module providing `dashboards` imports them |
+//! | `done` | the core told what was imported |
+//!
+//! An apply is refused while the update engine is not idle; the engine
+//! waits while a release is `received`, `submitted` or `dashboards`, not
+//! while it waits for a steward. The agent never fetches a release by
+//! itself and sends no configuration to AWS.
+
+use semver::Version;
+
+use config_model::{sha256_hex, sums, Expected, Release};
+
+use crate::api::configuration::{Answer, DatasetBody, Overview, RulesFile, Submission};
+
+pub mod archive;
+pub mod cli;
+pub mod files;
+pub mod state;
+
+use state::{ConfigPhase, ConfigState, Current, Dashboards};
+
+/// What the configuration's steps need.
+pub trait ConfigHost {
+    /// Whether the update engine is idle.
+    fn engine_idle(&self) -> Result<bool, String>;
+    /// The platform version installed.
+    fn installed_platform(&self) -> Result<Version, String>;
+    /// The repository this installation takes (`qd config init`).
+    fn repository(&self) -> Result<Option<String>, String>;
+    fn load(&self) -> Result<ConfigState, String>;
+    fn save(&self, state: &ConfigState) -> Result<(), String>;
+    /// Keeps the archive and unpacks it; again, it changes nothing.
+    fn keep(&self, version: &str, sha256: &str, bytes: &[u8]) -> Result<(), String>;
+    /// The kept archive's bytes.
+    fn kept(&self, version: &str, sha256: &str) -> Result<Vec<u8>, String>;
+    fn submit(&self, submission: &Submission) -> Result<Answer, String>;
+    fn overview(&self) -> Result<Overview, String>;
+    /// Exports what it will overwrite, then imports the release's
+    /// dashboards with the module that provides them.
+    fn import_dashboards(&self, version: &str) -> Result<Dashboards, String>;
+    fn report_dashboards(
+        &self,
+        version: &str,
+        sha256: &str,
+        dashboards: &Dashboards,
+    ) -> Result<(), String>;
+}
+
+/// `qd config apply`'s request.
+#[derive(Debug, Clone)]
+pub struct Apply<'a> {
+    pub bytes: &'a [u8],
+    /// The SHA-256 given (`--sha256`, or the archive's `SHA256SUMS` line).
+    pub sha256: &'a str,
+    pub operator: &'a str,
+    pub dry_run: bool,
+}
+
+/// What an apply ended in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Applied {
+    /// A dry run: what the core would do.
+    Checked(Box<Answer>),
+    /// The release where it stopped (waiting, done, refused, …).
+    Phase(Box<Current>),
+}
+
+/// The release's identity as `qd` prints it before asking.
+pub fn describe(bytes: &[u8], host: &dyn ConfigHost) -> Result<Release, String> {
+    verify(bytes, host)
+}
+
+/// Applies a release: verified, kept, sent to the core, and as far as it
+/// goes now (a draft waits for its approval; the service's rounds go on).
+pub fn apply(host: &dyn ConfigHost, request: &Apply<'_>) -> Result<Applied, String> {
+    if !host.engine_idle()? {
+        return Err(
+            "a platform update is in progress; apply again when `qd status` says idle".into(),
+        );
+    }
+    let got = sha256_hex(request.bytes);
+    sums::check(request.sha256, &got).map_err(|e| e.to_string())?;
+    let release = verify(request.bytes, host)?;
+    let m = &release.manifest;
+    let version = m.version.to_string();
+    let mut state = host.load()?;
+    match state.received.get(&version) {
+        Some(sha) if *sha != got => {
+            return Err(format!(
+                "release {version} was received with SHA-256 {sha}; these bytes are {got}: \
+                 a release is never replaced, a fix is a new version"
+            ))
+        }
+        Some(_) if !request.dry_run => {
+            if let Some(c) = state.current.as_ref().filter(|c| c.version == version) {
+                // The same bytes again: where it is, or on from there.
+                return if c.phase.open() {
+                    advance(host).map(|c| Applied::Phase(Box::new(c)))
+                } else {
+                    Ok(Applied::Phase(Box::new(c.clone())))
+                };
+            }
+        }
+        _ => {}
+    }
+    if let Some(c) = state.current.as_ref() {
+        if c.phase.holds_engine() && c.version != version {
+            return Err(format!(
+                "release {} is being applied ({}); it goes on at the agent's next round",
+                c.version,
+                c.phase.name()
+            ));
+        }
+    }
+    let mut submission = submission(&release, &got, request.operator)?;
+    if request.dry_run {
+        submission.dry_run = true;
+        return host
+            .submit(&submission)
+            .map(|a| Applied::Checked(Box::new(a)));
+    }
+    host.keep(&version, &got, request.bytes)?;
+    state.received.insert(version.clone(), got.clone());
+    // A release waiting for approval is superseded: the core marks its
+    // draft so when it takes this one.
+    state.current = Some(Current {
+        version,
+        sha256: got,
+        repository: m.repository.clone(),
+        source_tag: m.source_tag.clone(),
+        source_commit: m.source_commit.clone(),
+        operator: request.operator.to_string(),
+        phase: ConfigPhase::Received,
+        detail: String::new(),
+        main_commit: None,
+        dashboards: None,
+        reported: false,
+    });
+    host.save(&state)?;
+    advance(host).map(|c| Applied::Phase(Box::new(c)))
+}
+
+/// The release's checks against the installation.
+fn verify(bytes: &[u8], host: &dyn ConfigHost) -> Result<Release, String> {
+    let repository = host
+        .repository()?
+        .ok_or("no repository configured: run `qd config init OWNER/REPO` first")?;
+    let expected = Expected {
+        repository: Some(repository),
+        platform: Some(host.installed_platform()?),
+    };
+    let members = archive::members(bytes)?;
+    Release::verify(members, &expected).map_err(|e| e.to_string())
+}
+
+/// The core's body for `release`.
+fn submission(release: &Release, sha256: &str, operator: &str) -> Result<Submission, String> {
+    let m = &release.manifest;
+    let datasets = release
+        .catalog()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|d| DatasetBody {
+            dataset: d.dataset,
+            mapping: d.mapping,
+            rules: d
+                .rules
+                .into_iter()
+                .map(|(file, yaml)| RulesFile { file, yaml })
+                .collect(),
+        })
+        .collect();
+    Ok(Submission {
+        version: m.version.to_string(),
+        source_tag: m.source_tag.clone(),
+        source_commit: m.source_commit.clone(),
+        repository: m.repository.clone(),
+        sha256: sha256.to_string(),
+        operator: operator.to_string(),
+        dry_run: false,
+        datasets,
+        sources: named(release.sources()),
+        campaigns: named(release.campaigns()),
+        schedules: named(release.schedules()),
+    })
+}
+
+fn named(files: Vec<(String, String)>) -> Vec<crate::api::configuration::SourceBody> {
+    files
+        .into_iter()
+        .map(|(name, yaml)| crate::api::configuration::SourceBody { name, yaml })
+        .collect()
+}
+
+/// Takes the current release as far as it goes now; where it stopped.
+pub fn advance(host: &dyn ConfigHost) -> Result<Current, String> {
+    let mut state = host.load()?;
+    let mut c = state.current.clone().ok_or("no configuration release")?;
+    loop {
+        match c.phase {
+            ConfigPhase::Received => {
+                let bytes = host.kept(&c.version, &c.sha256)?;
+                let release = verify(&bytes, host)?;
+                let answer = host.submit(&submission(&release, &c.sha256, &c.operator)?)?;
+                c.phase = ConfigPhase::Submitted;
+                follow(&mut c, &answer.state, answer.main_commit, answer.reason);
+            }
+            ConfigPhase::Submitted | ConfigPhase::Approved => {
+                let overview = host.overview()?;
+                let listed = overview
+                    .releases
+                    .into_iter()
+                    .find(|r| r.version == c.version && r.sha256 == c.sha256);
+                let Some(l) = listed else {
+                    return Err(format!("the core does not know release {}", c.version));
+                };
+                let before = c.phase;
+                follow(&mut c, &l.state, l.main_commit, l.reason);
+                if c.phase == before {
+                    save(host, &mut state, &c)?;
+                    return Ok(c);
+                }
+            }
+            ConfigPhase::Dashboards if c.dashboards.is_none() => {
+                c.dashboards = Some(host.import_dashboards(&c.version)?);
+            }
+            ConfigPhase::Dashboards => {
+                let d = c.dashboards.clone().unwrap_or(Dashboards::Skipped);
+                host.report_dashboards(&c.version, &c.sha256, &d)?;
+                c.reported = true;
+                c.phase = ConfigPhase::Done;
+            }
+            _ => {
+                save(host, &mut state, &c)?;
+                return Ok(c);
+            }
+        }
+        save(host, &mut state, &c)?;
+    }
+}
+
+/// The phase the core's `state` means.
+fn follow(c: &mut Current, state: &str, main: Option<String>, reason: Option<String>) {
+    c.phase = match state {
+        "applied" => {
+            c.main_commit = main;
+            ConfigPhase::Dashboards
+        }
+        "pending_approval" => ConfigPhase::Approved,
+        "refused" => ConfigPhase::Refused,
+        "superseded" => ConfigPhase::Superseded,
+        "discarded" => ConfigPhase::Discarded,
+        _ => c.phase,
+    };
+    if let Some(reason) = reason {
+        c.detail = reason;
+    }
+}
+
+fn save(host: &dyn ConfigHost, state: &mut ConfigState, c: &Current) -> Result<(), String> {
+    state.current = Some(c.clone());
+    host.save(state)
+}
+
+/// The service's round: an open release taken on; nothing without one.
+pub fn round(host: &dyn ConfigHost) -> Result<Option<Current>, String> {
+    let state = host.load()?;
+    match state.current {
+        Some(c) if c.phase.open() => advance(host).map(Some),
+        _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod cli_tests;
+#[cfg(test)]
+mod tests;

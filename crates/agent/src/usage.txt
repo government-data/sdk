@@ -14,6 +14,31 @@ commands:
             key=value a line, for the installer; exit status 2 when it is
             not a valid code. Reads no file
   config    read and check /etc/quality-data/agent.toml
+  config init OWNER/REPO [--replace]
+            the repository whose configuration releases this installation
+            takes (/etc/quality-data/configuration.yaml); another one only
+            with --replace
+  config apply ARCHIVE (--sha256 HEX | --sums SHA256SUMS) [--dry-run] [--yes]
+            apply an entity's configuration release (decision 0024): the
+            archive downloaded from the entity repository's release, its
+            checksum, recorded repository and files checked, shown and
+            confirmed (--yes in scripts); then sent to quality-data's
+            catalog, as a draft a steward approves (straight to main on an
+            empty catalog), and its dashboards imported once approved.
+            --dry-run: the compile check and the changes only. Refused
+            while a platform update is in progress
+  config status
+            the repository and the last configuration release, where it is
+  admin-link EMAIL [--force]
+            the administrator's one-time link to choose a password, from
+            the running core (the first administrator, or a person locked
+            out); --force issues a new link for an existing one
+  doctor    what the installation needs, checked on this server, each with
+            how to put it right: the domain and the machine name resolve,
+            the web's certificate (public, the installation CA's, or
+            self-signed), the internal certificate, the core answering the
+            installed version, the modules' health. Changes nothing; exit
+            status 1 when a check fails
   status    what is installed (the platform version and its modules), the
             update engine's phase and last outcome, and an install in
             progress, read from this server's files (exit status 1 when

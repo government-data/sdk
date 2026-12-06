@@ -154,3 +154,18 @@ fn todays_manifests_parse_unchanged() {
         assert!(m.menu.is_none_or(|menu| menu.requires.is_none()));
     }
 }
+
+#[test]
+fn an_action_may_name_the_kind_of_resource_it_acts_on() {
+    let with = |kind: &str| {
+        Manifest::parse(&format!(
+            "name: quality\nversion: 1.0.0\npermissions:\n  actions:\n    - name: quality:ViewSources\n      resource: {kind}\n      description: {{ en: View sources, es: Ver fuentes }}\n"
+        ))
+    };
+    let m = with("source").unwrap();
+    let action = &m.permissions.unwrap().actions[0];
+    assert_eq!(action.resource.as_deref(), Some("source"));
+    for bad in ["Source", "dash/board", "9lives"] {
+        assert!(with(bad).is_err(), "{bad}");
+    }
+}

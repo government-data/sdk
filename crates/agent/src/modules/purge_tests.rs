@@ -12,7 +12,7 @@ const BI: &str = "route: { path: /bi, service: web, port: 8088 }\nauth: oidc\n\
     data: { databases: [{ name: bi, create: true }] }\n";
 
 fn added() -> Fake {
-    let mut f = Fake::new(&[("quality-data", "")]).with_index("bi", BI);
+    let mut f = Fake::new(&[("core", "")]).with_index("bi", BI);
     f.provision = FakeProvision::with_features(&["module-clients"]);
     add(&f, "bi").unwrap();
     f.provision.notes.borrow_mut().clear();
@@ -69,9 +69,7 @@ fn without_the_confirmation_or_for_the_core_nothing_happens() {
     let f = added();
     assert!(purge(&f, "bi", "").unwrap_err().contains("confirm"));
     assert!(purge(&f, "bi", "docs").unwrap_err().contains("confirm"));
-    assert!(purge(&f, "quality-data", "quality-data")
-        .unwrap_err()
-        .contains("the core"));
+    assert!(purge(&f, "core", "core").unwrap_err().contains("the core"));
     assert!(purge(&f, "../x", "../x")
         .unwrap_err()
         .contains("cannot name"));

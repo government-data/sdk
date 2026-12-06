@@ -43,6 +43,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
         rest: Vec::new(),
     };
     while let Some(arg) = args.next() {
+        // `config init|apply|status` take their own options.
+        if a.command.as_deref() == Some("config") && !matches!(arg.as_str(), "-h" | "--help") {
+            a.rest.push(arg);
+            continue;
+        }
         match arg.as_str() {
             "--root" => match args.next() {
                 Some(dir) => a.paths = Paths::under(&PathBuf::from(dir)),
@@ -82,7 +87,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             other
                 if matches!(
                     a.command.as_deref(),
-                    Some("module" | "code" | "credentials")
+                    Some("module" | "code" | "credentials" | "admin-link")
                 ) =>
             {
                 a.rest.push(other.to_string())
@@ -101,7 +106,8 @@ fn main() -> ExitCode {
     let paths = &a.paths;
     match a.command.as_deref() {
         Some("enrol") => enrol(paths, a.installation.as_deref()),
-        Some("config") => config(paths),
+        Some("config") if a.rest.is_empty() => config(paths),
+        Some("config") => configuration(paths, &a.rest),
         Some("check") => match agent::check::run(paths, a.installed.as_deref(), a.download) {
             Ok(()) => {
                 println!("check           PASS");
@@ -118,6 +124,8 @@ fn main() -> ExitCode {
         Some("renew") => renew(paths, a.force),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
+        Some("doctor") => doctor(paths),
+        Some("admin-link") => admin_link(paths, &a.rest, a.force),
         Some("code") => code(&a.rest),
         Some("credentials") => credentials(paths, &a.rest),
         Some(other) => usage(&format!("unknown command {other:?}")),
@@ -182,6 +190,58 @@ fn status(paths: &Paths) -> ExitCode {
     }
 }
 
+/// `qd admin-link EMAIL [--force]`: the administrator's one-time link to
+/// choose a password (core decision 0086), asked of the running core: what
+/// a person ran as `docker exec … server admin-access`.
+fn admin_link(paths: &Paths, rest: &[String], force: bool) -> ExitCode {
+    let [email] = rest else {
+        return usage("admin-link needs an e-mail address");
+    };
+    if !email.contains('@') || email.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return usage("admin-link needs an e-mail address");
+    }
+    let core = paths.install_dir().join("core");
+    let mut cmd = std::process::Command::new("docker");
+    cmd.args(["compose", "--project-name", "core", "--project-directory"])
+        .arg(core.join("current"))
+        .arg("--env-file")
+        .arg(core.join(".env"))
+        .args([
+            "exec",
+            "-T",
+            "api",
+            "/usr/local/bin/server",
+            "admin-access",
+            "--email",
+            email,
+        ]);
+    if force {
+        cmd.arg("--force");
+    }
+    match cmd.status() {
+        Ok(s) if s.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("error: docker: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `qd doctor`: each check with how to put it right; exit 1 when one fails.
+fn doctor(paths: &Paths) -> ExitCode {
+    let findings = agent::doctor::run(paths);
+    print!("{}", agent::doctor::report(&findings));
+    if findings
+        .iter()
+        .any(|f| f.outcome == agent::doctor::Outcome::Fail)
+    {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 fn usage(error: &str) -> ExitCode {
     eprintln!("error: {error}\n\n{}", USAGE.trim_end());
     ExitCode::from(2)
@@ -216,6 +276,31 @@ fn enrol(paths: &Paths, installation: Option<&str>) -> ExitCode {
     );
     print!("{}", done.request_pem);
     ExitCode::SUCCESS
+}
+
+/// `config init|apply|status`: an entity's configuration release
+/// (decision 0024), applied by this agent.
+fn configuration(paths: &Paths, rest: &[String]) -> ExitCode {
+    let mut confirm = |question: &str| {
+        use std::io::Write;
+        print!("{question}");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        matches!(answer.trim(), "y" | "Y" | "yes")
+    };
+    match agent::configuration::cli::command(paths, rest, &mut confirm) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Read and check the settings, and say what they point at.
@@ -323,6 +408,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::sync_machine_files(paths);
         agent::service::sync_gate_routes(paths);
         agent::service::sync_module_hosts(paths);
+        agent::service::configuration_round(paths);
     };
     agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before);
     ExitCode::SUCCESS

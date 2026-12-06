@@ -196,7 +196,9 @@ pub fn add(host: &dyn ModuleHost, module: &str) -> Result<Added, String> {
 /// meet; refused when a required one is not met.
 fn requirements(m: &Manifest, installed: &[Manifest]) -> Result<Warnings, String> {
     let mut warnings = Vec::new();
-    let mut missing = Vec::new();
+    let mut missing: Vec<String> = module_manifest::core_unmet(m, installed)
+        .into_iter()
+        .collect();
     for u in unmet(m, installed) {
         let what = format!(
             "{} requires {} {} ({:?})",

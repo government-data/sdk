@@ -18,6 +18,7 @@
 //! | a module's clients, purge and audit | [`modules`] (decision 0009) |
 //! | `GET /updater/v1/modules/{module}/gates` | a route `via: gate`'s machine ([`crate::gate_routes`], decision 0009) |
 //! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
+//! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
 
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ use updater::state::State;
 
 use crate::host::{Api, Features, InstalledModule};
 
+pub mod configuration;
 pub mod internal_files;
 pub mod modules;
 pub mod renew;
@@ -59,6 +61,15 @@ impl std::fmt::Debug for UpdaterApi {
             .field("base", &self.base)
             .finish_non_exhaustive()
     }
+}
+
+/// Where a module takes a call of the agent: its name and the path its
+/// service serves the call under (its manifest's `configuration.path`, core
+/// decision 0107).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleAt {
+    pub module: String,
+    pub path: String,
 }
 
 impl UpdaterApi {
@@ -98,7 +109,34 @@ impl UpdaterApi {
 
     /// One call; its JSON answer (`null` when it has none).
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
-        let mut request = Request::new(method, &format!("{}{PREFIX}{path}", self.base));
+        let url = format!("{}{PREFIX}{path}", self.base);
+        self.send_json(method, &url, &format!("{method} {PREFIX}{path}"), body)
+    }
+
+    /// One call to `rest` under a module's `at` on its internal route
+    /// (`/modules/<module><path>`, beside the core's `/api`); its JSON
+    /// answer.
+    pub(crate) fn call_module(
+        &self,
+        at: &ModuleAt,
+        method: &str,
+        rest: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
+        let root = self.base.strip_suffix("/api").unwrap_or(&self.base);
+        let url = format!("{root}/modules/{}{}{rest}", at.module, at.path);
+        let what = format!("{method} {}{rest} of {}", at.path, at.module);
+        self.send_json(method, &url, &what, body)
+    }
+
+    fn send_json(
+        &self,
+        method: &str,
+        url: &str,
+        what: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
+        let mut request = Request::new(method, url);
         request
             .headers
             .push(("accept".into(), "application/json".into()));
@@ -108,7 +146,6 @@ impl UpdaterApi {
                 .push(("content-type".into(), "application/json".into()));
             request.body = body.to_string().into_bytes();
         }
-        let what = format!("{method} {PREFIX}{path}");
         let r = self
             .transport
             .send(request)

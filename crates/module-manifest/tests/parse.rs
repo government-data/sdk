@@ -74,14 +74,14 @@ fn a_manifest_with_name_and_version_only_has_none_of_the_rest() {
 fn defaults_a_check_timeout_critical_data_and_required_capabilities() {
     let m = Manifest::parse(
         r"
-name: quality-data
+name: core
 version: 2.0.0
 requires:
   capabilities:
     - { name: lake, version: 1, protocols: [s3], optional: true }
     - { name: mail, version: 2, protocols: [smtp] }
 health:
-  checks: [{ service: api, command: [quality-data, health] }]
+  checks: [{ service: api, command: [core, health] }]
 data:
   databases: [{ name: quality }]
 ",

@@ -84,7 +84,7 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
     std::fs::write(dir.join("internal.yml"), "core's").unwrap();
     std::fs::write(dir.join("module-gone.yml"), "old").unwrap();
     let installed = vec![
-        ("quality-data".to_string(), manifest("quality-data", "")),
+        ("core".to_string(), manifest("core", "")),
         ("old".to_string(), None),
         ("docs".to_string(), manifest("docs", DOCS)),
     ];
@@ -125,18 +125,13 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
 #[test]
 fn a_route_needs_the_folder_and_the_site_and_none_needs_nothing() {
     let dir = root("missing").join("internal");
-    let no_site = Err("quality-data/.env: not there".to_string());
-    assert!(sync(
-        &dir,
-        &[("quality-data".into(), manifest("quality-data", ""))],
-        &no_site
-    )
-    .is_ok());
+    let no_site = Err("core/.env: not there".to_string());
+    assert!(sync(&dir, &[("core".into(), manifest("core", ""))], &no_site).is_ok());
     let docs = [("docs".into(), manifest("docs", DOCS))];
     let err = sync(&dir, &docs, &on_site()).unwrap_err();
     assert!(err.contains("module-docs.yml"), "{err}");
     let err = sync(&dir, &docs, &no_site).unwrap_err();
-    assert!(err.contains("quality-data/.env"), "{err}");
+    assert!(err.contains("core/.env"), "{err}");
 }
 
 #[test]
@@ -257,4 +252,29 @@ fn internal_hosts_are_tcp_routers_passed_through_on_websecure() {
         "removed with the module"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_route_with_s3_also_takes_the_signed_requests_on_any_path() {
+    let m = manifest(
+        "lake",
+        "route: { path: /lake, service: s3, port: 9000, s3: true }\n",
+    )
+    .unwrap();
+    let text = render("lake", m.route.as_ref().unwrap(), m.auth, false, &site());
+    assert!(text.contains(
+        "    module-lake-s3:\n      rule: \"Host(`qd.example.test`) && (HeaderRegexp(`Authorization`, \
+         `^AWS4-HMAC-SHA256 `) || QueryRegexp(`X-Amz-Algorithm`, `^AWS4-HMAC-SHA256$`))\"\n      \
+         entryPoints: [websecure]\n      tls:\n        certResolver: \"letsencrypt\"\n      \
+         priority: 100\n      service: module-lake\n  services:"
+    ), "{text}");
+    let docs = manifest("docs", DOCS).unwrap();
+    let plain = render(
+        "docs",
+        docs.route.as_ref().unwrap(),
+        docs.auth,
+        false,
+        &site(),
+    );
+    assert!(!plain.contains("-s3:"), "{plain}");
 }

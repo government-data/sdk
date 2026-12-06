@@ -15,6 +15,7 @@ repository = "https://github.com/government-data/sdk"
 # The SDK's own crates.
 agent = { path = "crates/agent" }
 aws-client = { path = "crates/aws-client" }
+config-model = { path = "crates/config-model" }
 index-model = { path = "crates/index-model" }
 module-manifest = { path = "crates/module-manifest" }
 updater = { path = "crates/updater" }

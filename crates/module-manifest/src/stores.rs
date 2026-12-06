@@ -1,5 +1,5 @@
 //! A module's stores in the lake (decision 0019 point 4): buckets of its
-//! own, outside the warehouses, each with one user limited to it.
+//! own, outside the warehouse, each with one user limited to it.
 //!
 //! ```yaml
 //! requires:
@@ -7,10 +7,10 @@
 //!     - { name: lake, version: 1, protocols: [s3, mtls-gate], stores: [logs, metrics] }
 //! ```
 //!
-//! The bucket is `qd-store-<module>-<name>`, never `qd-tenant-*`, so no
-//! warehouse policy reaches it. The agent issues its keys as
-//! `lake-store-<name>-access-key` and `lake-store-<name>-secret-key` in
-//! the module's `secrets/`.
+//! The bucket is `qd-store-<module>-<name>`, never the warehouse `qd-lake`
+//! (core decision 0101), so no warehouse policy reaches it. The agent
+//! issues its keys as `lake-store-<name>-access-key` and
+//! `lake-store-<name>-secret-key` in the module's `secrets/`.
 
 use crate::model::RequiredCapability;
 use crate::validate::{check_unique, invalid};

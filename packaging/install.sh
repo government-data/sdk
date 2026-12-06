@@ -41,17 +41,19 @@
 #    server: --sdk is refused (exit 2), and a qsdk or quality-sdk left in
 #    /usr/local/bin by an earlier install is noticed, not removed.
 # 5. agent.toml (no secret).
-# 6. The core's files beside its versions, in /opt/quality-data/quality-data
+# 6. The core's files beside its versions, in /opt/quality-data/core
 #    (core decisions 0080, 0081, 0082): .env (0600), secrets/ (the database
 #    URL for the API's user, uid 65532; PostgreSQL's password for its user,
-#    uid 70; the secrets of the core's module.yaml, uid 65532: Dolt's root
-#    and application passwords, the lake's STS issuer's keys and the OIDC
+#    uid 70; the secrets of the core's module.yaml, uid 65532: the
+#    lake's STS issuer's keys and the OIDC
 #    provider's signing keys), certs/ (Traefik's default certificate,
 #    self-signed), ca/,
 #    internal/ and machine/. The web's certificate (core decision 0087),
 #    QD_TLS_MODE: `file` (the default) serves certs/local.crt, the
 #    certificate of --tls-cert and --tls-key (their public keys must match)
-#    or, without them, a self-signed one; `acme` is Let's Encrypt by
+#    or, without them, one the installation's CA signs once it has one
+#    (self-signed before), which the joining machines and the modules'
+#    OIDC clients trust through that CA; `acme` is Let's Encrypt by
 #    HTTP-01 (public DNS for --domain, port 80 open), and needs
 #    --acme-email, its contact. A run with other values changes only those
 #    lines of an existing .env. QD_CORE_ADDRESS is this server's address
@@ -89,8 +91,8 @@
 # A server whose agent.toml names another installation is refused (exit 2)
 # before anything changes: it is reinstalled, not taken over.
 #
-# It names only quality-data, the hub every installation has. A
-# quality-data .env from before the core's new database names or without
+# It names only the core, the hub every installation has (sdk decision
+# 0026: every module requires it). A core .env from before the core's new database names or without
 # QD_TLS_MODE is refused (exit 2) before anything changes: that
 # installation is moved by reinstall and restore (core decision 0088).
 #
@@ -205,7 +207,7 @@ fi
 ROOT="${A[root]:-}"
 if [[ -z "$ROOT" && $EUID -ne 0 ]]; then die "run it as root"; fi
 ETC="$ROOT/etc/quality-data" OPT="$ROOT/opt/quality-data" VAR="$ROOT/var/lib/quality-data"
-BIN="$ROOT/usr/local/bin" MOD="$OPT/quality-data"
+BIN="$ROOT/usr/local/bin" MOD="$OPT/core"
 AGENT=("$BIN/quality-data-agent")
 if [[ -n "$ROOT" ]]; then AGENT+=(--root "$ROOT"); fi
 
@@ -432,8 +434,7 @@ fi
 # The secrets the core's module.yaml declares (`secrets.generate`), made
 # as the agent makes them when missing (decisions 0009 and 0012) since the
 # agent generates them only once the core answers, and the core's compose
-# names them from its first start: Dolt's root and application passwords
-# (core decision 0080), the lake's STS issuer's access key (16 bytes) and
+# names them from its first start: the lake's STS issuer's access key (16 bytes) and
 # secret key (core decision 0091, point 4), and the OIDC provider's signing
 # keys (decision 0012, ruling 7). No newline, 0400, the API's user's (the
 # core's secrets.uid); a file that exists is kept, here and by the agent.
@@ -451,8 +452,6 @@ core_secret() { # core_secret KIND: random:<bytes> | ed25519 | p256, on stdout
   esac
 }
 CORE_SECRETS=(
-  dolt-root-password=random:32
-  dolt-app-password=random:32
   rustfs-sts-issuer-access-key=random:16
   rustfs-sts-issuer-secret-key=random:32
   oidc-signing-key=ed25519
@@ -493,12 +492,12 @@ fi
 # --- 7. The agent's install, and the core's first-start commands --------------------
 
 pkg() { # the agent's own command line for the module
-  docker compose --project-name quality-data --project-directory "$MOD/current" \
+  docker compose --project-name core --project-directory "$MOD/current" \
     --file "$MOD/current/compose.yml" --env-file "$MOD/.env" "$@"
 }
 oneshot() { # oneshot NAME ARGS...: an overlay of the package's PostgreSQL
   local name=$1; shift
-  docker compose --project-name quality-data --env-file "$MOD/.env" \
+  docker compose --project-name core --env-file "$MOD/.env" \
     --file "$MOD/current/infra/postgres/docker-compose.yml" --file "$MOD/current/infra/postgres/tls.yml" \
     --file "$MOD/current/infra/postgres/$name.yml" --profile "$name" run --rm --no-deps "$name" "$@"
 }
@@ -512,6 +511,7 @@ first_start() {
       --entrypoint /usr/local/bin/server "$image" \
       ca-init --name "${A[installation]}" --cert /run/qd-ca/ca.crt --key /run/qd-ca/ca.key
   fi
+  web_certificate
   # Done once PostgreSQL's machine certificate is there.
   [[ ! -s "$MOD/machine/machine.pem" ]] || return 0
   say "up -d postgres, without waiting"
@@ -524,6 +524,33 @@ first_start() {
     sleep 2
   done
   fail "app-machine did not succeed"
+}
+# Traefik's certificate when the customer gives none (no --tls-cert, not
+# acme): once the installation has its CA, a certificate for the domain
+# that CA signs replaces the self-signed one, so what trusts that CA alone
+# (the node agent of a joining machine, the modules' OIDC clients, given
+# it by the agent) reaches the web entry point. Made once, kept after.
+web_certificate() {
+  [[ -z "${A[tls-cert]:-}" && "$TLS_MODE" == file && -s "$MOD/ca/ca.key" ]] || return 0
+  local issuer subject
+  issuer="$(openssl x509 -in "$MOD/certs/local.crt" -noout -issuer 2>/dev/null)"
+  subject="$(openssl x509 -in "$MOD/certs/local.crt" -noout -subject 2>/dev/null)"
+  [[ "${issuer#issuer=}" == "${subject#subject=}" ]] || return 0
+  say "the web's certificate from the installation's CA (no --tls-cert)"
+  local tmp
+  tmp="$(mktemp -d)"
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -subj "/CN=${A[domain]}" -keyout "$tmp/local.key" -out "$tmp/local.csr" 2>/dev/null
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' \
+    "${A[domain]}" >"$tmp/ext"
+  openssl x509 -req -in "$tmp/local.csr" -CA "$MOD/ca/ca.crt" -CAkey "$MOD/ca/ca.key" \
+    -CAcreateserial -CAserial "$tmp/serial" -days 397 -extfile "$tmp/ext" -out "$tmp/local.crt" 2>/dev/null ||
+    { rm -rf "$tmp"; fail "the web's certificate could not be made from the installation's CA"; }
+  install -m 0600 "$tmp/local.key" "$MOD/certs/.local.key.new"
+  install -m 0644 "$tmp/local.crt" "$MOD/certs/.local.crt.new"
+  mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
+  mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
+  rm -rf "$tmp"
 }
 certificates() {
   say "updater-certificate"
@@ -605,7 +632,7 @@ fi
 if [[ -n "${A[admin-email]:-}" ]]; then
   say "the administrator's link to choose the password (core's server admin-access):"
   pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}" ||
-    fail "server admin-access failed: this quality-data version may not have it"
+    fail "server admin-access failed: this core version may not have it"
 else
   say "no --admin-email: run this again with --admin-email ADDRESS for the first administrator's link"
 fi

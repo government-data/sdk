@@ -13,7 +13,7 @@ const OBSERVABILITY: &str = "requires: { capabilities: [{ name: lake, version: 1
 const LAKE: &str = "provides: { capabilities: [{ name: lake, version: 1, protocols: [s3] }] }\n";
 
 fn fake(features: &[&str]) -> Fake {
-    let mut f = Fake::new(&[("quality-data", ""), ("lake-rustfs", LAKE)])
+    let mut f = Fake::new(&[("core", ""), ("lake-rustfs", LAKE)])
         .with_index("observability", OBSERVABILITY);
     f.provision = FakeProvision::with_features(features);
     f
@@ -23,7 +23,7 @@ fn lake_values() -> BTreeMap<String, String> {
     [
         ("QD_LAKE_NAME", "lake-1"),
         ("QD_LAKE_GATE", "lake-1:443"),
-        ("QD_LAKE_WAREHOUSE", "qd-tenant-platform"),
+        ("QD_LAKE_WAREHOUSE", "qd-lake"),
     ]
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .into()

@@ -5,7 +5,7 @@
 //! a module only from the signed index.
 //!
 //! ```text
-//! module_offline --root DIR [--api URL [--connect IP:PORT]] add NAME PACKAGE.tar.gz IMAGE=REF...
+//! module_offline --root DIR [--api URL [--connect IP:PORT]] add|reload NAME PACKAGE.tar.gz IMAGE=REF...
 //! module_offline --root DIR [--api URL [--connect IP:PORT]] remove|rotate NAME
 //! module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME
 //! ```
@@ -17,6 +17,17 @@
 //! `updater/v1` at URL is called with the agent's certificate for the
 //! internal entry point under DIR, as `[api] url` and `connect` would: the
 //! modules are put, and the clients, the purge and the audit go to it.
+//!
+//! `config init|apply|status|round` (for `tools/dev/platform.sh config`):
+//! an entity's configuration release applied as `qd config` applies it;
+//! `round` takes it on as the service's round would.
+//!
+//! `reload` (for `tools/dev/platform.sh reload`) puts an installed
+//! module's new package and images in place of its own, alone: it marks
+//! the module as an `add` that stopped and runs `add`, which resumes it
+//! (every step again, changing nothing that is done, then the module's
+//! containers recreated, its volumes kept). No backup, no drain and no
+//! other module touched: a development shortcut, not an update.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,12 +37,14 @@ use agent::compose::DockerCompose;
 use agent::config::ApiSettings;
 use agent::host::Api;
 use agent::host::{Compose, Features, InstalledModule, Packages};
+use agent::modules::provision::Progress;
 use agent::modules::provisioner::Provisioner;
 use agent::modules::purge::purge;
 use agent::modules::rotate::rotate;
 use agent::modules::{adapters, add, remove, ModuleHost, Provision};
 use agent::package_files::PackageFiles;
 use agent::paths::Paths;
+use agent::role_secrets;
 use module_manifest::Manifest;
 use updater::engine::{Installed, Offer, OfferedPackage};
 use updater::state::{Module, Modules};
@@ -122,6 +135,7 @@ impl ModuleHost for Offline {
         };
         let installed = self.compose.installed()?;
         let mut modules = Vec::new();
+        let mut manifests = Vec::new();
         for (name, m) in &installed.modules {
             let manifest = self.manifest(name)?;
             let mut told = InstalledModule::new(name, &m.version, manifest.as_ref(), &features);
@@ -129,11 +143,22 @@ impl ModuleHost for Offline {
             if let Some(manifest) = &manifest {
                 told.roles = Compose::roles(&self.compose, name, manifest);
                 told.events = Compose::events(&self.compose, name, manifest);
+                // Its menu icon, as the agent tells it (decision 0022).
+                if let Some(menu) = told.menu.as_mut() {
+                    menu.icon = Compose::menu_icon(&self.compose, name, manifest);
+                }
             }
             modules.push(told);
+            manifests.extend(manifest);
         }
         match &self.api {
-            Some(api) => api.put_modules(&modules),
+            Some(api) => {
+                api.put_modules(&modules)?;
+                if features.has(Features::ROLE_SECRETS) {
+                    self.hand_role_secrets(api, &modules, &manifests)?;
+                }
+                Ok(())
+            }
             None => {
                 let body = serde_json::json!({ "modules": modules });
                 println!("{body}");
@@ -148,6 +173,31 @@ impl ModuleHost for Offline {
     }
     /// No AWS: nothing is reported.
     fn report(&self, _kind: &str, _platform: &str, _module: &str, _version: &str, _detail: &str) {}
+}
+
+impl Offline {
+    /// Each module's roles' declared secrets to the core after the list,
+    /// as the agent's `tell_modules` does (decision 0013, ruling 44): the
+    /// core makes the query engine's lake user from them.
+    fn hand_role_secrets(
+        &self,
+        api: &UpdaterApi,
+        modules: &[InstalledModule],
+        manifests: &[Manifest],
+    ) -> Result<(), String> {
+        let read = |owner: &str, name: &str| self.provisioner.secret(owner, name);
+        for manifest in manifests {
+            let Some(told) = modules.iter().find(|m| m.name == manifest.name) else {
+                continue;
+            };
+            if let Some(body) =
+                role_secrets::of(&manifest.name, manifest, &told.roles, manifests, &read)
+            {
+                api.put_role_secrets(&manifest.name, &body)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn main() -> ExitCode {
@@ -196,7 +246,9 @@ fn main() -> ExitCode {
         images: Vec::new(),
     };
     let done = match rest {
-        [action, name, package, images @ ..] if action == "add" && !images.is_empty() => {
+        [action, name, package, images @ ..]
+            if (action == "add" || action == "reload") && !images.is_empty() =>
+        {
             for image in images {
                 let Some((n, r)) = image.split_once('=') else {
                     return usage();
@@ -204,7 +256,23 @@ fn main() -> ExitCode {
                 host.images.push((n.to_string(), r.to_string()));
             }
             host.package = PathBuf::from(package);
-            add(&host, name).map(|a| a.warnings)
+            let marked = if action == "reload" {
+                mark_reload(&host, name)
+            } else {
+                Ok(())
+            };
+            marked.and_then(|()| add(&host, name).map(|a| a.warnings))
+        }
+        [action] if action == "gate-routes" => gate_routes(&host),
+        // An entity's configuration release (decision 0024), as `qd config`
+        // does, confirmed without asking; `round` as the service's round.
+        [action, more @ ..] if action == "config" => {
+            let mut yes = |_: &str| true;
+            agent::configuration::cli::command_with(&host.paths, host.api.as_ref(), more, &mut yes)
+                .map(|lines| {
+                    lines.iter().for_each(|l| println!("{l}"));
+                    Vec::new()
+                })
         }
         [action, name] if action == "remove" => remove(&host, name),
         [action, name] if action == "rotate" => rotate(&host, name),
@@ -227,11 +295,49 @@ fn main() -> ExitCode {
     }
 }
 
+/// The routes `via: gate` written from the core's machines, as the agent's
+/// service round does before each round (it does not run here).
+fn gate_routes(host: &Offline) -> Result<Vec<String>, String> {
+    let api = host.api.as_ref().ok_or("gate-routes needs --api")?;
+    let failed = host.compose.sync_gate_routes(&|module| api.gates(module))?;
+    Ok(failed
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(module, err)| format!("{module}: its route through the gate: {err}"))
+        .collect())
+}
+
+/// `module`, installed, marked as an `add` that stopped, so `add` takes
+/// it again.
+fn mark_reload(host: &Offline, module: &str) -> Result<(), String> {
+    let (installed, _) = host.installed()?;
+    let m = installed
+        .modules
+        .get(module)
+        .ok_or_else(|| format!("{module} is not installed"))?;
+    let p = host.provision();
+    match p.progress(module)? {
+        Some(pr) if pr.operation == "adding" => return Ok(()), // a reload that stopped
+        Some(pr) => return Err(format!("{module} has {} under way", pr.operation)),
+        None => {}
+    }
+    p.save_progress(
+        module,
+        &Progress {
+            operation: "adding".into(),
+            version: m.version.clone(),
+            step: "prepared".into(),
+        },
+    )
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: module_offline --root DIR [--api URL [--connect IP:PORT]] add NAME \
+        "usage: module_offline --root DIR [--api URL [--connect IP:PORT]] add|reload NAME \
          PACKAGE.tar.gz IMAGE=REF...\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] remove|rotate NAME\n       \
+         module_offline --root DIR --api URL [--connect IP:PORT] gate-routes\n       \
+         module_offline --root DIR --api URL [--connect IP:PORT] config init|apply|status|round ...\n       \
          module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME"
     );
     ExitCode::from(2)

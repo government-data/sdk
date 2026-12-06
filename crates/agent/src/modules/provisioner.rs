@@ -73,7 +73,7 @@ impl Provisioner {
 
     /// The last non-empty `key` of the core's `.env`.
     fn core_env(&self, key: &str) -> Result<String, String> {
-        let env = self.paths.install_dir().join("quality-data/.env");
+        let env = self.paths.install_dir().join("core/.env");
         let text = std::fs::read_to_string(&env).map_err(|e| format!("{}: {e}", env.display()))?;
         let prefix = format!("{key}=");
         text.lines()
@@ -158,6 +158,26 @@ impl Provision for Provisioner {
     fn copy_ca(&self, module: &str) -> Result<PathBuf, String> {
         self.secrets.copy_ca(module)
     }
+    /// The core's web certificate (`certs/local.crt`, `QD_TLS_MODE=file`)
+    /// issued by the installation's CA (`ca/ca.crt`): its issuer is the
+    /// CA's subject. With ACME, or a certificate of another issuer, no.
+    fn web_signed_by_ca(&self) -> Result<bool, String> {
+        use x509_cert::der::DecodePem;
+        if self.core_env("QD_TLS_MODE").unwrap_or_default() == "acme" {
+            return Ok(false);
+        }
+        let core = self.paths.install_dir().join("core");
+        let read = |f: &str| std::fs::read_to_string(core.join(f)).ok();
+        let (Some(web), Some(ca)) = (read("certs/local.crt"), read("ca/ca.crt")) else {
+            return Ok(false);
+        };
+        let parse = |pem: &str| x509_cert::Certificate::from_pem(pem.as_bytes()).ok();
+        let (Some(web), Some(ca)) = (parse(&web), parse(&ca)) else {
+            return Ok(false);
+        };
+        Ok(web.tbs_certificate.issuer == ca.tbs_certificate.subject
+            && web.tbs_certificate.subject != ca.tbs_certificate.subject)
+    }
     /// `POSTGRES_SERVER_NAME` of the core's `.env`: the alias PostgreSQL
     /// has on `data-quality-db`, and the name in its certificate.
     fn database_host(&self) -> Result<String, String> {
@@ -190,12 +210,31 @@ impl Provision for Provisioner {
     fn disable_clients(&self, module: &str) -> Result<(), String> {
         self.api()?.disable_clients(module)
     }
+    /// Asked again, every [`LAKE_WAIT_EVERY`] and [`LAKE_WAIT_TIMES`] times
+    /// at most, while the lake is `unavailable`: a lake machine just
+    /// approved starts its services within a minute or two of it.
     fn put_lake_stores(
         &self,
         module: &str,
         stores: &std::collections::BTreeMap<String, super::lake::StoreKeys>,
     ) -> Result<Vec<super::lake::StoreAnswer>, String> {
-        self.api()?.put_lake_stores(module, stores)
+        let api = self.api()?;
+        let mut answers = api.put_lake_stores(module, stores)?;
+        for _ in 1..LAKE_WAIT_TIMES {
+            let unavailable = answers.iter().any(|a| {
+                a.state == "failed"
+                    && a.detail
+                        .as_deref()
+                        .is_some_and(|d| d.starts_with("unavailable"))
+            });
+            if !unavailable {
+                break;
+            }
+            tracing::info!(%module, "the lake does not answer yet: its stores asked again");
+            std::thread::sleep(LAKE_WAIT_EVERY);
+            answers = api.put_lake_stores(module, stores)?;
+        }
+        Ok(answers)
     }
     /// Asked every [`LAKE_WAIT_EVERY`], [`LAKE_WAIT_TIMES`] times at most,
     /// while no lake machine is approved.
@@ -288,9 +327,50 @@ mod tests {
     }
 
     #[test]
+    fn the_web_certificate_is_the_cas_only_when_the_ca_issued_it() {
+        use rcgen::{
+            BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
+        };
+        let (p, root) = provisioner("webca");
+        let core = root.join("opt/quality-data/core");
+        std::fs::create_dir_all(core.join("certs")).unwrap();
+        std::fs::create_dir_all(core.join("ca")).unwrap();
+        std::fs::write(core.join(".env"), "QD_TLS_MODE=file\n").unwrap();
+        let ca_key = KeyPair::generate().unwrap();
+        let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let mut dn = DistinguishedName::new();
+        dn.push(DnType::CommonName, "inst CA");
+        ca.distinguished_name = dn;
+        let ca_cert = ca.self_signed(&ca_key).unwrap();
+        std::fs::write(core.join("ca/ca.crt"), ca_cert.pem()).unwrap();
+        // Self-signed (install.sh's first one): not the CA's.
+        let own_key = KeyPair::generate().unwrap();
+        let own = CertificateParams::new(vec!["qd.test".into()])
+            .unwrap()
+            .self_signed(&own_key)
+            .unwrap();
+        std::fs::write(core.join("certs/local.crt"), own.pem()).unwrap();
+        assert!(!p.web_signed_by_ca().unwrap());
+        // The CA's.
+        let issuer = rcgen::Issuer::new(ca, ca_key);
+        let leaf_key = KeyPair::generate().unwrap();
+        let leaf = CertificateParams::new(vec!["qd.test".into()])
+            .unwrap()
+            .signed_by(&leaf_key, &issuer)
+            .unwrap();
+        std::fs::write(core.join("certs/local.crt"), leaf.pem()).unwrap();
+        assert!(p.web_signed_by_ca().unwrap());
+        // ACME's: never.
+        std::fs::write(core.join(".env"), "QD_TLS_MODE=acme\n").unwrap();
+        assert!(!p.web_signed_by_ca().unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn the_database_host_is_the_cores_server_name_and_without_an_api_the_core_fails() {
         let (p, root) = provisioner("host");
-        let env = root.join("opt/quality-data/quality-data/.env");
+        let env = root.join("opt/quality-data/core/.env");
         std::fs::create_dir_all(env.parent().unwrap()).unwrap();
         std::fs::write(
             &env,
@@ -301,7 +381,7 @@ mod tests {
         assert!(p.core_values().unwrap_err().contains("no INTERNAL_DOMAIN"));
         std::fs::write(
             &env,
-            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/quality-data/quality-data/machine\n",
+            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/quality-data/core/machine\n",
         )
         .unwrap();
         assert_eq!(
@@ -313,7 +393,7 @@ mod tests {
         );
         assert_eq!(
             p.machine_source().unwrap(),
-            PathBuf::from("/opt/quality-data/quality-data/machine")
+            PathBuf::from("/opt/quality-data/core/machine")
         );
         std::fs::write(&env, "POSTGRES_SERVER_NAME=\n").unwrap();
         assert!(p

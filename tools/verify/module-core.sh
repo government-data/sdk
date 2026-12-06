@@ -23,7 +23,8 @@
 #
 # Optional, set by the caller before core_up: CORE_API_ARGS (an array of
 # more `docker run` arguments for the API), CORE_ENTRYPOINTS (more lines of
-# Traefik's entryPoints), and CORE_APP_MACHINE=1: the master's machine of
+# Traefik's entryPoints), CORE_TRAEFIK_STATIC (more top-level lines of
+# Traefik's static configuration), and CORE_APP_MACHINE=1: the master's machine of
 # role `app` made by `server app-machine` as the installer does, named
 # INTERNAL_DOMAIN (then one label, as a machine name is:
 # QS_VERIFY_INTERNAL_DOMAIN), its files (ca.crt, machine.pem, …) in
@@ -54,8 +55,14 @@ DOMAIN="${QS_VERIFY_DOMAIN:-qd.qs-verify.test}"
 INTERNAL_DOMAIN="${QS_VERIFY_INTERNAL_DOMAIN:-qs-verify-internal.test}"
 CN="${QS_VERIFY_CORE_NAME:-qs-verify-core}"
 EDGE="${QS_VERIFY_EDGE:-data-quality-edge}"
-WEB="https://$DOMAIN:$PORT"
+# The public origin as browsers send it: no port when it is the default 443,
+# or OAuth redirect URIs registered with ":443" never match a module's.
+WEB="https://$DOMAIN"
+[ "$PORT" = 443 ] || WEB="$WEB:$PORT"
 API_URL="https://$INTERNAL_DOMAIN:$IPORT/api"
+# Where the API hands jobs to the orchestrator: the core package's default
+# (its internal name, here with the internal entry point's port).
+ORCHESTRATOR_URL="https://$INTERNAL_DOMAIN:$IPORT/modules/orchestrator/internal"
 ADMIN_EMAIL=admin@qs-verify.test
 ADMIN_PASSWORD="Qs-Verify-$RANDOM$RANDOM-Pw1"
 ALPINE="${ALPINE_IMAGE:-alpine:3}"
@@ -65,8 +72,13 @@ if [ "${QD_DEV_PLATFORM:-}" != 1 ] && docker ps -a --format '{{.Names}}' | grep 
   exit 2
 fi
 
-# The core's files at CORE_FILES_REF, read through gh (no checkout needed).
+# The core's files at CORE_FILES_REF, read through gh (no checkout needed),
+# or from the checkout CORE_FILES_DIR.
 core_file() { # PATH DEST
+  if [ -n "${CORE_FILES_DIR:-}" ]; then
+    cp "$CORE_FILES_DIR/$1" "$2"
+    return
+  fi
   gh api "repos/government-data/core/contents/$1?ref=${CORE_FILES_REF:-main}" --jq .content | base64 -d >"$2"
 }
 
@@ -188,6 +200,7 @@ EOF
   local apienv=(-e APP_HOST=0.0.0.0 -e APP_PORT=8080 -e "DATABASE_URL=$db"
     -e "APP_PUBLIC_URL=$WEB" -e "OAUTH_REDIRECT_BASE=$WEB/api" -e "INTERNAL_DOMAIN=$INTERNAL_DOMAIN"
     -e "TRAEFIK_INTERNAL_PORT=$IPORT" -e INTERNAL_CLIENT_CERT_HEADER=trusted
+    -e "ORCHESTRATOR_INTERNAL_URL=$ORCHESTRATOR_URL"
     -e CA_CERT_FILE=/run/qd-ca/ca.crt -e CA_KEY_FILE=/run/qd-ca/ca.key
     -e "SETTINGS_ENCRYPTION_KEY=$settings" -e OIDC_SIGNING_KEY_FILE=/run/secrets/oidc-signing-key
     -e OIDC_SIGNING_KEY_ES256_FILE=/run/secrets/oidc-signing-key-es256 -v "$WORK/secrets:/run/secrets:ro"
@@ -203,6 +216,10 @@ EOF
   local up=""
   for _ in $(seq 60); do
     docker logs "$CN-api" 2>&1 | grep -q '"msg":"listening"' && { up=yes; break; }
+    # Or its health answers: the line above is INFO, absent when the API
+    # logs at a higher level.
+    docker run --rm --network "container:$CN-api" "${PIN_BUSYBOX:-busybox}" \
+      wget -q -O /dev/null -T 2 http://127.0.0.1:8080/health >/dev/null 2>&1 && { up=yes; break; }
     sleep 1
   done
   [ -n "$up" ] || { echo "the API did not start: $(docker logs --tail 5 "$CN-api" 2>&1)"; return 1; }
@@ -280,6 +297,7 @@ ${CORE_ENTRYPOINTS:-}
 ping: {}
 providers:
   file: { directory: /etc/traefik/dynamic, watch: true }
+${CORE_TRAEFIK_STATIC:-}
 EOF
   docker network create "$EDGE" >/dev/null
   docker create --name "$CN-traefik" "${restart[@]}" ${CORE_TRAEFIK_ARGS[@]+"${CORE_TRAEFIK_ARGS[@]}"} \

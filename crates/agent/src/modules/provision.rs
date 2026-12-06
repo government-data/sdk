@@ -54,6 +54,12 @@ pub trait Provision {
     fn copy_ca(&self, module: &str) -> Result<PathBuf, String>;
     /// The name the core's PostgreSQL is reached by (`POSTGRES_SERVER_NAME`).
     fn database_host(&self) -> Result<String, String>;
+    /// Whether the web entry point's certificate is one the installation's
+    /// CA signed (install.sh's when there is no public one): a module that
+    /// signs people in through it then needs that CA (`QD_WEB_CA_FILE`).
+    fn web_signed_by_ca(&self) -> Result<bool, String> {
+        Ok(false)
+    }
     /// The installation's own values every provisioned module gets
     /// (decision 0012, ruling R1 of 2026-11-29): `QD_CORE_NAME` and
     /// `QD_CORE_URL`.
@@ -304,6 +310,12 @@ pub fn provision(
         let host = crate::module_secrets::issuer_host(&answer.issuer)?;
         env.push(("QD_OIDC_ISSUER", answer.issuer));
         env.push(("QD_OIDC_HOST", host));
+        // The issuer's certificate is the installation CA's: the module's
+        // OIDC client trusts that CA (its copy), with no hand on the server.
+        if p.web_signed_by_ca()? {
+            let ca = p.copy_ca(&m.name)?;
+            env.push(("QD_WEB_CA_FILE", ca.display().to_string()));
+        }
         if let Some(id) = answer.people_client_id {
             env.push(("QD_OIDC_PEOPLE_CLIENT_ID", id));
         }

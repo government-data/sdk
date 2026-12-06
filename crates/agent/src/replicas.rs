@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn only_a_module_with_a_replicated_volume_is_asked() {
         let asked = RefCell::new(Vec::new());
-        let replicas = collect(["quality-data", "docs", "lake-rustfs"], manifest, |m| {
+        let replicas = collect(["core", "docs", "lake-rustfs"], manifest, |m| {
             asked.borrow_mut().push(m.to_string());
             Ok(ReplicaState::Behind)
         })
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn with_no_replicated_volume_nothing_is_asked() {
-        let replicas = collect(["quality-data", "docs"], manifest, |_| {
+        let replicas = collect(["core", "docs"], manifest, |_| {
             panic!("the core is not asked")
         })
         .unwrap();

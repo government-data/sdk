@@ -45,7 +45,7 @@ impl TokenSink for FakeCore {
     }
     fn put_registry(&self, token: &RegistryToken) -> Result<(), String> {
         if self.refuses.get() {
-            return Err("PUT /updater/v1/registry: quality-data answered 503".into());
+            return Err("PUT /updater/v1/registry: core answered 503".into());
         }
         self.handed.borrow_mut().push(token.clone());
         Ok(())

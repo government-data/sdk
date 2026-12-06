@@ -43,7 +43,7 @@ impl Fake {
             Some((w, n)) if w == what && n > 0 => {
                 self.no_answer.set(Some((w, n - 1)));
                 Err(CallError::NoAnswer(format!(
-                    "{what}: quality-data does not answer: invalid peer certificate"
+                    "{what}: core does not answer: invalid peer certificate"
                 )))
             }
             _ => Ok(()),
@@ -77,7 +77,7 @@ impl Installer for Fake {
             version: v.into(),
             modules: [
                 ("docs".into(), module.clone()),
-                ("quality-data".into(), module.clone()),
+                ("core".into(), module.clone()),
                 ("reports".into(), module),
             ]
             .into(),
@@ -86,7 +86,7 @@ impl Installer for Fake {
             packages: vec![
                 package("reports", &["db"], &[]),
                 package("docs", &[], &[]),
-                package("quality-data", &[], &["db"]),
+                package("core", &[], &["db"]),
             ],
             notes: String::new(),
             registry: None,
@@ -167,14 +167,14 @@ fn setup(name: &str) -> (Fake, Files, PathBuf) {
 
 const PREPARE: [&str; 9] = [
     "choose 1.0.0",
+    "download core",
     "download docs",
-    "download quality-data",
     "download reports",
     "pull 1.0.0",
+    "put_package core",
     "put_package docs",
-    "put_package quality-data",
     "put_package reports",
-    "put_version 1.0.0 quality-data,docs,reports",
+    "put_version 1.0.0 core,docs,reports",
 ];
 
 /// The provision step: quality-data told the modules and handed the

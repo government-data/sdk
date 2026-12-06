@@ -20,7 +20,7 @@ const DOCS: &str = "requires: { capabilities: [{ name: lake, version: 1, protoco
 
 fn fake(features: Option<&[&str]>) -> Fake {
     let mut f = Fake::new(&[
-        ("quality-data", ""),
+        ("core", ""),
         ("orchestrator", ORCHESTRATOR),
         ("engine-x", ENGINE),
         ("lake-rustfs", LAKE),

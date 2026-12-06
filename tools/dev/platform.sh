@@ -6,12 +6,18 @@
 # packages and images). No AWS, no ECR, no account. See tools/dev/README.md.
 #
 #   tools/dev/platform.sh up [--without-trino] [--core-image REF | --core-checkout DIR]
-#   tools/dev/platform.sh reload MODULE [--no-build]
+#   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
+#   tools/dev/platform.sh floci-release [VERSION]     # a version made from the checkouts, for Floci
+#   tools/dev/platform.sh floci-publish [VERSION]     # that version's images to Floci's ECR, published
+#   tools/dev/platform.sh reload MODULE [--no-build] [--full]
+#   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
+#   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
+#   tools/dev/platform.sh renew [--force]   # the lake machine's and the Trino worker's certificates
 #   tools/dev/platform.sh down [--purge]
 #
 # Names: containers, networks and volumes qd-dev-…, except the Compose
-# projects the agent names itself: quality-data (the core's PostgreSQL)
+# projects the agent names itself: core (the core's PostgreSQL)
 # and each module's own (observability, docs, …). Ports, on 127.0.0.1:
 # QD_DEV_PORT (443, and 80 beside it), QD_DEV_INTERNAL_PORT (8444),
 # QD_DEV_LAKE_PORT (8445). State: QD_DEV_HOME (~/.local/state/qd-dev).
@@ -37,23 +43,36 @@ WORK="$DEV"
 . "$HERE/lib/lake.sh"
 # shellcheck source=tools/dev/lib/node.sh
 . "$HERE/lib/node.sh"
+# shellcheck source=tools/dev/lib/renew.sh
+. "$HERE/lib/renew.sh"
+# shellcheck source=tools/dev/lib/core.sh
+. "$HERE/lib/core.sh"
+# shellcheck source=tools/dev/lib/floci.sh
+. "$HERE/lib/floci.sh"
+# shellcheck source=tools/dev/lib/floci_release.sh
+. "$HERE/lib/floci_release.sh"
 WORKER=qd-dev-trino-1
 R="$DEV/root"
-CORE="$R/opt/quality-data/quality-data"
+CORE="$R/opt/quality-data/core"
 DBNET=qd-dev-db
 CATNET=qd-dev-catalog
 DOLT_IMAGE=docker.io/dolthub/dolt-sql-server:2.6.1
 GW="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')" # host-gateway
-METRICS=qd-dev-metrics
 PGVOL=qd-dev-core-pgdata
 BIN="$DEV/bin"
 STATE="$DEV/platform.env"
+EXAMPLES_DIR="${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}"
 ADMIN_EMAIL=qd-dev-setup@example.test
 ADMIN_PASSWORD="Qd-Dev-$(openssl rand -hex 12)-Pw1"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "quality-data")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
+installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "core")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
+# The agent reads Docker's group from the socket under its root and writes
+# it into every module's .env as QD_DOCKER_GID; under $R there is none, so
+# Alloy got the compose file's default group and could not read the
+# containers' logs. A link to the host's socket gives the agent its group.
+docker_socket_link() { mkdir -p "$R/var/run" && ln -sfn /var/run/docker.sock "$R/var/run/docker.sock"; }
 # shellcheck disable=SC2024 # the log is this user's, written by this shell
 agent() { sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" "$@" >>"$DEV/logs/agent" 2>&1; }
 
@@ -111,17 +130,9 @@ ci_images() { # SHA: core's CI artifacts image-api and image-web of that commit,
   return 1
 }
 
-core_images() { # [--core-image REF | --core-checkout DIR]: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_REF
-  if [ -n "${CORE_CHECKOUT:-}" ]; then
-    wait_for_builds
-    say "building the core's API and web from $CORE_CHECKOUT (heavy: minutes, and the API is a Rust build)"
-    local v
-    v="$(tr -d '[:space:]' <"$CORE_CHECKOUT/version.txt")"
-    for i in api web; do
-      nice -n 19 docker build -q -f "$CORE_CHECKOUT/infra/docker/$i.Dockerfile" -t "qd-dev/core-$i:local" \
-        --build-arg "APP_VERSION=$v" "$CORE_CHECKOUT" >/dev/null || die "the core's $i image did not build"
-    done
-    QD_API_IMAGE=qd-dev/core-api:local CORE_WEB_IMAGE=qd-dev/core-web:local CORE_FILES_REF=main
+core_images() { # [--core-image REF | --core-checkout DIR]: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_REF|DIR
+  if [ -n "${CORE_CHECKOUT:-}" ]; then # lib/core.sh: capped, no Docker Hub pull
+    core_checkout_images "$CORE_CHECKOUT"
     return
   fi
   local ref="${CORE_IMAGE:-latest}" sha
@@ -159,6 +170,11 @@ core_settings() {
     CORE_ENTRYPOINTS+=$'\n'"  web: { address: \":80\", http: { redirections: { entryPoint: { to: websecure, scheme: https } } } }"
     CORE_TRAEFIK_ARGS+=(-p 127.0.0.1:80:80)
   fi
+  core_metrics # lib/core.sh: the labelled metrics ports, as the core's package
+  CORE_API_ARGS+=("${API_METRICS[@]}")
+  CORE_TRAEFIK_ARGS+=("${TRAEFIK_METRICS[@]}")
+  CORE_ENTRYPOINTS+=$'\n'"$METRICS_ENTRYPOINTS"
+  CORE_TRAEFIK_STATIC=$TRAEFIK_STATIC
 }
 
 # Dolt, the catalog, as the core's infra/dolt (without its TLS): the API
@@ -168,13 +184,14 @@ dolt_up() {
   local d="$DEV/dolt" pw
   mkdir -p "$d/init"
   for f in init/10-app-user.sh init/20-catalog.sh config.yaml; do core_file "infra/dolt/$f" "$d/$f"; done
+  dolt_metrics_tls "$d/config.yaml"
   chmod 0755 "$d" "$d/init" "$d"/init/* && chmod 0644 "$d/config.yaml"
   pw="$(openssl rand -hex 16)"
   docker network create --internal "$CATNET" >/dev/null
   docker run -d --name "$CN-dolt" --restart unless-stopped --network "$CATNET" \
     -e "DOLT_ROOT_PASSWORD=$(openssl rand -hex 16)" -e DOLT_ROOT_HOST=localhost -e DOLT_APP_USER=qd_app \
     -e "DOLT_APP_PASSWORD=$pw" -e DOLT_LOG_LEVEL=warning -e DOLT_MAX_CONNECTIONS=200 \
-    -v "$CN-dolt:/var/lib/dolt" -v "$d/config.yaml:/etc/dolt/servercfg.d/config.yaml:ro" \
+    "${DOLT_METRICS[@]}" -v "$CN-dolt:/var/lib/dolt" -v "$d/config.yaml:/etc/dolt/servercfg.d/config.yaml:ro" \
     -v "$d/init:/docker-entrypoint-initdb.d:ro" "$DOLT_IMAGE" >/dev/null || return 1
   for _ in $(seq 60); do
     docker exec "$CN-dolt" dolt sql -q 'SELECT 1' >/dev/null 2>&1 && break
@@ -195,24 +212,6 @@ tcp:
       service: qd-dev-internal
   services:
     qd-dev-internal: { loadBalancer: { servers: [{ address: "127.0.0.1:$IPORT" }] } }
-# orchestrator reads the caller's subject in X-Forwarded-Tls-Client-Cert-Info;
-# the agent's internal router passes only the PEM (X-Forwarded-Tls-Client-Cert),
-# so the core's drain is refused 401. Until one of them changes, this router
-# (above the agent's) passes both, so an update's drain is answered.
-http:
-  routers:
-    qd-dev-orchestrator-internal:
-      rule: "Host(\`$INTERNAL_DOMAIN\`) && PathPrefix(\`/modules/orchestrator/\`)"
-      priority: 1000
-      entryPoints: [internal]
-      tls: { options: machines }
-      service: module-orchestrator@file
-      middlewares: [module-orchestrator-internal-strip@file, qd-dev-cert-info]
-  middlewares:
-    qd-dev-cert-info:
-      passTLSClientCert:
-        pem: true
-        info: { serialNumber: true, subject: { organization: true, organizationalUnit: true, commonName: true } }
 EOF
 }
 
@@ -238,10 +237,15 @@ web_cert() {
 # module container on qd-dev-edge gets a forwarder in its own network
 # namespace, 127.0.0.1:443 to the core's Traefik on host-gateway (TLS
 # passed through), so the module reaches the issuer as a browser does. Not
-# where a service listens on 443 itself (Trino), nor on the host's network
-# (Alloy: the host's 127.0.0.1:443 is the core's Traefik already). Made
+# where a service listens on 443 itself (Trino's coordinator: see
+# coordinator_issuer), nor on the host's network (Alloy: the host's
+# 127.0.0.1:443 is the core's Traefik already). Made
 # again after anything recreates or restarts a module's containers.
 loopbacks() {
+  # What an update or a restart undoes, made again first (every caller is after one).
+  db_net
+  gate_routes
+  lake_oidc
   [ "$DOMAIN" = localhost ] || return 0
   mkdir -p "$DEV/loop" && chmod 0755 "$DEV/loop"
   cat >"$DEV/loop/loop.yml" <<EOF
@@ -255,11 +259,12 @@ EOF
     [ "$(docker inspect -f '{{index .Config.Labels "qd-dev.joins"}}' "$c")" = \
       "$(docker inspect -f '{{.Id}}' "${c#qd-dev-loop-}" 2>/dev/null)" ] || docker rm -f "$c" >/dev/null 2>&1
   done
-  for m in $(installed_modules) "${1:-}"; do
+  for m in $(installed_modules) "${1:-}" "$LAKEP"; do
     [ -n "$m" ] || continue
     for c in $(docker ps --filter "label=com.docker.compose.project=$m" --format '{{.Names}}'); do
+      case "$m:$c" in "$LAKEP:$LAKEP-rustfs-"*) ;; "$LAKEP:"*) continue ;; esac # the lake: RustFS's sign-in only
       case "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" in host | container:*) continue ;; esac
-      case "$c" in engine-trino-coordinator-*) continue ;; esac
+      case "$c" in engine-trino-coordinator-*) coordinator_issuer "$c"; continue ;; esac
       docker container inspect "qd-dev-loop-$c" >/dev/null 2>&1 && continue
       docker run -d --name "qd-dev-loop-$c" --restart unless-stopped --network "container:$c" \
         --label "qd-dev.joins=$(docker inspect -f '{{.Id}}' "$c")" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
@@ -269,13 +274,33 @@ EOF
   done
 }
 
+# Trino's coordinator listens on 443 itself, so it gets no forwarder, and curl
+# takes `localhost` for the loopback whatever /etc/hosts says: the
+# coordinator could not fetch the issuer's keys (https://localhost/api/oauth/jwks)
+# and refused every job token. Its entrypoint fetches them with curl, as the
+# image's user, whose HOME is /tmp: a .curlrc there connects `localhost` on
+# the web's port to the core's Traefik on host-gateway, the way an
+# installation maps the issuer's host (QD_OIDC_HOST) to host-gateway. Only
+# that curl reads it (Trino itself is Java); the name, its certificate and
+# the Host header stay the issuer's. In the container's own layer: made
+# again with each round of forwarders; the keys load at the entrypoint's
+# next refresh (TRINO_JWKS_REFRESH_SECONDS, 300 s).
+coordinator_issuer() { # CONTAINER
+  local rc="connect-to = \"localhost:$PORT:$GW:$PORT\""
+  [ "$(docker exec "$1" cat /tmp/.curlrc 2>/dev/null)" = "$rc" ] && return 0
+  docker exec -i "$1" bash -c 'cat >/tmp/.curlrc' <<<"$rc" || say "no issuer route for $1"
+}
+
 # --- up -------------------------------------------------------------------------
 module_env() { # MODULE: what a development machine adds to its .env before the agent's lines
   local d="$R/opt/quality-data/$1"
   mkdir -p "$d"
   case "$1" in
     bi-superset) printf 'QD_DB_SSLMODE=disable\nQD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
-    orchestrator) printf 'QD_DB_SSLMODE=disable\nQD_METRICS_VOLUME=%s\n' "$METRICS" >>"$d/.env" ;;
+    # Grafana exchanges the sign-in code with the core over the web entry
+    # point, whose certificate the development CA signs.
+    observability) printf 'QD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
+    orchestrator) printf 'QD_DB_SSLMODE=disable\n' >>"$d/.env" ;;
     # The smallest tier: Trino's heap at most 6 GB (the module exposes no
     # smaller knob in its compose; what it takes idle is measured in README).
     engine-trino) printf 'TRINO_TIER=xs\n' >>"$d/.env" ;;
@@ -310,7 +335,7 @@ fresh_up() {
     [ -x "$EXAMPLES/update_offline" ] ||
     die "build the agent's examples first: cargo build -j 2 -p agent --example module_offline --example update_offline"
   local m
-  for m in $(modules_of "$WITH_TRINO") quality-data "$LAKEP"; do
+  for m in $(modules_of "$WITH_TRINO") core "$LAKEP"; do
     [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$m")" ] || die "a Compose project $m exists: not touching it"
   done
   for n in "$DBNET" "$CATNET"; do docker network inspect "$n" >/dev/null 2>&1 && die "the network $n exists"; done
@@ -323,7 +348,7 @@ fresh_up() {
     images "$m" --build >/dev/null || die "the images of $m"
   done
   printf 'QD_API_IMAGE=%s\nCORE_WEB_IMAGE=%s\nCORE_FILES_REF=%s\nWITH_TRINO=%s\n' \
-    "$QD_API_IMAGE" "$CORE_WEB_IMAGE" "$CORE_FILES_REF" "$WITH_TRINO" >"$STATE"
+    "$QD_API_IMAGE" "$CORE_WEB_IMAGE" "${CORE_FILES_REF:-${CORE_FILES_DIR:-}}" "$WITH_TRINO" >"$STATE"
   core_settings
   core_preflight || die "the core's names or ports are taken"
   say "starting the core"
@@ -340,13 +365,13 @@ fresh_up() {
   local api
   api="$(core_agent_call GET /updater/v1/version | jq -r .version)"
   cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
-{"version": "1.0.0", "modules": {"quality-data": {"version": "$api", "images": {}}}, "order": ["quality-data"]}
+{"version": "1.0.0", "modules": {"core": {"version": "$api", "images": {}}}, "order": ["core"]}
 EOF
+  docker_socket_link
   # Its files as the agent lays a module out (a backup packs them): the
   # version's folder and `current` a link to it.
   mv "$CORE/current" "$CORE/$api" && ln -s "$api" "$CORE/current"
   docker network create "$DBNET" >/dev/null && docker network connect --alias "$CN-postgres" "$DBNET" "$CN-postgres"
-  docker volume create "$METRICS" >/dev/null
   say "joining the lake machine"
   lake_join || die "the lake machine did not join"
   if [ "$WITH_TRINO" = 1 ]; then machine_join "$WORKER" trino-worker || die "the Trino worker did not join"; fi
@@ -362,6 +387,29 @@ EOF
     fi
     loopbacks # before the next module, which may need this one's sign-in
   done
+}
+
+gate_routes() { # the routes via a role machine's gate (lake-rustfs's console), as the service round writes them
+  # A build of the examples that has gate-routes (the shared target may hold an older one).
+  grep -qa 'gate-routes needs --api' "$EXAMPLES_DIR/module_offline" 2>/dev/null &&
+    ! cmp -s "$EXAMPLES_DIR/module_offline" "$BIN/module_offline" &&
+    cp "$EXAMPLES_DIR/module_offline" "$EXAMPLES_DIR/update_offline" "$BIN/" 2>/dev/null
+  grep -qa 'gate-routes needs --api' "$BIN/module_offline" ||
+    { say "module_offline has no gate-routes: cargo build -j 2 -p agent --example module_offline"; return 0; }
+  lake_address
+  # The master's machine certificate, which the core's Traefik presents to a gate (on an
+  # installation the core's package copies it there at each start).
+  [ -s "$DEV/app/machine.pem" ] && install -m 0600 "$DEV/app/machine.pem" "$CORE/internal/.app-machine.pem.new" &&
+    mv -f "$CORE/internal/.app-machine.pem.new" "$CORE/internal/app-machine.pem"
+  # Its own log: reload's last line is the agent log's.
+  sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" gate-routes \
+    >"$DEV/logs/gate-routes" 2>&1 || say "the routes through a gate were not written: $(tail -1 "$DEV/logs/gate-routes")"
+}
+
+db_net() { # the core's PostgreSQL on the modules' database network, by its name:
+  # an update recreates it on its own project's network only (Compose).
+  docker inspect -f '{{json .NetworkSettings.Networks}}' "$CN-postgres" 2>/dev/null | grep -q "\"$DBNET\"" ||
+    docker network connect --alias "$CN-postgres" "$DBNET" "$CN-postgres" || say "PostgreSQL is not on $DBNET"
 }
 
 start_all() { # a platform made before: start what down stopped
@@ -382,10 +430,12 @@ start_all() { # a platform made before: start what down stopped
 }
 
 cmd_up() {
-  WITH_TRINO=1 CORE_IMAGE="" CORE_CHECKOUT=""
+  WITH_TRINO=1 CORE_IMAGE="" CORE_CHECKOUT="" FLOCI_MODE="" FLOCI_INSTALL=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --without-trino) WITH_TRINO=0 ;;
+      --floci) FLOCI_MODE=1 ;;
+      --no-install) FLOCI_INSTALL="" ;;
       --core-image) CORE_IMAGE="${2:?}"; shift ;;
       --core-checkout) CORE_CHECKOUT="$(cd "${2:?}" && pwd)"; shift ;;
       *) die "up: unknown option $1" ;;
@@ -393,11 +443,13 @@ cmd_up() {
     shift
   done
   sudo -n true || die "sudo without a password is needed: the agent runs as root"
+  if [ -n "$FLOCI_MODE" ]; then cmd_up_floci; return; fi
   wait_alone
   if [ -f "$STATE" ] && docker container inspect "$CN-api" >/dev/null 2>&1; then
     say "starting the platform made before (down --purge to make it again)"
     check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 6000 || echo 2500)}"
     start_all
+    renew_stand_ins --auto # no qd-node renews them (lib/renew.sh)
   else
     check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 6000 || echo 2500)}"
     check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
@@ -417,32 +469,93 @@ summary() {
 }
 
 # --- reload -----------------------------------------------------------------------
+# reload MODULE: that module alone, by module_offline's `reload` (the
+# agent's `add`, resumed over the installed module): its package and images
+# put, its containers recreated, its volumes kept; no backup, no drain, no
+# other module restarted. --full: a whole-platform update by the update
+# engine instead (every module backed up and restarted, minutes), e.g. for
+# a module whose roles run on another machine.
 cmd_reload() {
-  local m=${1:?reload MODULE} build=--build pkg next imgs=() pid start rc
-  [ "${2:-}" = --no-build ] && build=""
+  local m=${1:?reload MODULE} build=--build full="" pkg imgs=() start a
+  shift
+  for a in "$@"; do
+    case "$a" in
+      --no-build) build="" ;;
+      --full) full=1 ;;
+      *) die "reload: unknown option $a" ;;
+    esac
+  done
   [ -f "$STATE" ] || die "no platform: up first"
   installed_modules | grep -qx "$m" || die "$m is not installed (installed: $(installed_modules | tr '\n' ' '))"
   start=$SECONDS
+  renew_stand_ins --auto
   wait_for_builds
+  docker_socket_link
   pkg="$(package "$m")" || die "the package of $m"
   images "$m" $build >/dev/null || die "the images of $m"
   mapfile -t imgs <"$DEV/images/$m"
-  next="$(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
-  say "updating $m (platform $next) by the agent's update engine"
-  # shellcheck disable=SC2024 # the log is this user's
-  sudo -n "$BIN/update_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" --helper "$PIN_BUSYBOX" \
-    "$next" "$pkg" "${imgs[@]}" >>"$DEV/logs/agent" 2>&1 &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do lake_role_backups; sleep 3; done # the lake machine's part
-  wait "$pid"
-  rc=$?
-  [ "$rc" = 0 ] || die "the update failed: $(tail -3 "$DEV/logs/agent")"
+  if [ -n "$full" ]; then
+    reload_full "$m" "$pkg" "${imgs[@]}"
+  else
+    reload_one "$m" "$pkg" "${imgs[@]}"
+  fi
   if [ "$m" = lake-rustfs ]; then # the lake machine runs the new package too
     cp -r "$DEV/packages/lake-rustfs"/. "$DEV/lake/" && lake_compose up --detach --wait >>"$DEV/logs/lake-up" 2>&1
     lake_fwd
   fi
   loopbacks
   say "$m reloaded in $((SECONDS - start)) s: $(tail -1 "$DEV/logs/agent")"
+}
+
+reload_one() { # MODULE PACKAGE IMAGE=REF...
+  local m=$1 pkg=$2 ex
+  shift 2
+  ex="${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}/module_offline"
+  [ "$ex" -nt "$BIN/module_offline" ] && cp "$ex" "$BIN/module_offline"
+  # The agent extracts a version's folder again only when its file list
+  # changed: removed first, so a file changed at the same version is taken.
+  sudo -n rm -rf -- "$R/opt/quality-data/$m/$(basename "$pkg" .tar.gz)"
+  say "reloading $m alone (module_offline reload)"
+  agent reload "$m" "$pkg" "$@" ||
+    die "the reload failed: $(tail -3 "$DEV/logs/agent") (an older module_offline? cargo build -j 2 -p agent --example module_offline)"
+}
+
+reload_full() { # MODULE PACKAGE IMAGE=REF...
+  local m=$1 pkg=$2 next pid rc
+  shift 2
+  next="$(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
+  say "updating $m (platform $next) by the agent's update engine"
+  # shellcheck disable=SC2024 # the log is this user's
+  sudo -n "$BIN/update_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" --helper "$PIN_BUSYBOX" \
+    "$next" "$pkg" "$@" >>"$DEV/logs/agent" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do lake_role_backups; sleep 3; done # the lake machine's part
+  wait "$pid"
+  rc=$?
+  [ "$rc" = 0 ] || die "the update failed: $(tail -3 "$DEV/logs/agent")"
+}
+
+# --- an entity's configuration release (sdk decision 0024) -------------------------
+cmd_config() { # init|apply|status|round ...: `qd config`, by the agent's own code
+  local ex
+  [ -f "$STATE" ] || die "no platform: up first"
+  ex="${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}/module_offline"
+  [ "$ex" -nt "$BIN/module_offline" ] && cp "$ex" "$BIN/module_offline"
+  case "${1:-}" in
+    apply) # the archive and its sums read by root: absolute paths
+      local a out=()
+      for a in "${@:2}"; do
+        if [ -f "$a" ]; then a="$(realpath "$a")"; fi
+        out+=("$a")
+      done
+      set -- apply "${out[@]}"
+      ;;
+    init | status | round) ;;
+    *) die "config: init OWNER/REPO, apply ARCHIVE --sums SHA256SUMS [--dry-run], status or round" ;;
+  esac
+  # As `qd config`, confirmed without asking; the service's round does not
+  # run here: `config round` takes an approved release on (its dashboards).
+  sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" config "$@"
 }
 
 # --- status, logs, web-dev, down -----------------------------------------------------
@@ -468,6 +581,7 @@ cmd_status() {
     say "  $m $(sudo -n jq -r ".modules[\"$m\"].version" "$R/var/lib/quality-data/updater/installed.json"):" \
       "$(docker compose -p "$m" ps -a --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ')"
   done
+  renew_warn
   say "memory of its containers: $(memory_mib) MiB in all"
 }
 
@@ -511,6 +625,7 @@ cmd_down() {
     docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
     docker compose -p "$WORKER" stop >/dev/null 2>&1
     docker stop "$LAKE_FWD" "$CN-traefik" "$CN-web" "$CN-api" "$CN-dolt" "$CN-postgres" >/dev/null 2>&1
+    docker stop "$FLOCI" >/dev/null 2>&1
     say "stopped; volumes and state kept in $DEV (up starts it again, down --purge removes it)"
     return
   fi
@@ -519,6 +634,7 @@ cmd_down() {
   for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP" "$WORKER"; do remove_project "$m"; done
   [ -f "$CORE/current/compose.yml" ] && core_down
   docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" "$CN-dolt" >/dev/null 2>&1
+  floci_down purge
   docker network rm "$DBNET" "$CATNET" "$EDGE" "$CN-net" >/dev/null 2>&1
   # The build caches (qd-dev-cargo, qd-dev-target-*) stay: docker volume rm them to free the disk.
   docker volume ls -q | grep -E '^qd-dev-' | grep -v -E '^qd-dev-(cargo|target-)' |
@@ -531,10 +647,15 @@ cmd_down() {
 case "${1:-}" in
   up) shift; cmd_up "$@" ;;
   reload) shift; cmd_reload "$@" ;;
+  core-update) shift; cmd_core_update "$@" ;;
+  config) shift; cmd_config "$@" ;;
+  floci-release) shift; cmd_floci_release "$@" ;;
+  floci-publish) shift; cmd_floci_publish "$@" ;;
   status) cmd_status ;;
+  renew) shift; [ -f "$STATE" ] || die "no platform: up first"; renew_stand_ins "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
   refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand
   down) shift; cmd_down "$@" ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -47,6 +47,19 @@ commands:
       verifies with the index key (FILE, PEM, or else KMS's public key).
       AWS credentials come from the environment.
 
+  config pack [--repo DIR] [--out DIR] [--repository OWNER/NAME]
+              [--platform RANGE] [--check]
+      In an entity repository's CI, on its tag (decision 0024): pack its
+      configuration release from DIR (default .), a clean checkout whose
+      HEAD is tagged v<version.txt>: the files git tracks under catalog/
+      and superset/export/ (as dashboards/), checked (allowlist, sizes,
+      secrets), described in configuration.yaml, written to DIR (default
+      out/) as configuration-<version>.tar.gz and SHA256SUMS. The same tag
+      gives the same bytes. The repository defaults to GITHUB_REPOSITORY,
+      else the origin remote; the platform range to platform.txt. With
+      --check (pull requests): no tag nor clean tree needed, nothing
+      written. No AWS.
+
 Development only: with QD_DEV_AWS_ENDPOINT=http://host:port set, publish and
 revoke call that AWS emulator (Floci) instead of AWS; new-installation calls
 no AWS and takes the emulator's outputs file. Never set it for a real account.";
@@ -80,6 +93,7 @@ fn main() -> ExitCode {
             &["channel", "bucket", "region", "kms-key", "index-key"],
         )
         .and_then(|a| publish(&a)),
+        "config" => config(args.collect()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -97,6 +111,49 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `config pack`: the release, or with `--check` only its checks.
+fn config(args: Vec<String>) -> Result<(), String> {
+    use sdk_cli::config_pack::{pack, write, Request};
+    let Some((action, rest)) = args.split_first() else {
+        return Err("config needs pack".into());
+    };
+    if action != "pack" {
+        return Err(format!("unknown config action {action:?}: pack"));
+    }
+    let check = rest.iter().any(|a| a == "--check");
+    let rest = rest.iter().filter(|a| *a != "--check").cloned();
+    let a = Args::parse(rest, &["repo", "out", "repository", "platform"])?;
+    if !a.positional.is_empty() {
+        return Err(format!("unexpected {:?}", a.positional));
+    }
+    let request = Request {
+        repo: PathBuf::from(a.get("repo").unwrap_or(".")),
+        repository: a.get("repository").map(str::to_string),
+        platform: a.get("platform").map(str::to_string),
+        check,
+    };
+    let packed = pack(&request)?;
+    let m = &packed.manifest;
+    println!("repository  {}", m.repository);
+    println!(
+        "version     {} ({}, {})",
+        m.version, m.source_tag, m.source_commit
+    );
+    println!("platform    {}", m.platform);
+    println!("files       {}", m.files.len());
+    if check {
+        println!("check       PASS (nothing written)");
+        return Ok(());
+    }
+    let out = request.repo.join(a.get("out").unwrap_or("out"));
+    let out = a.get("out").map_or(out, PathBuf::from);
+    let (archive, sums) = write(&packed, &out)?;
+    println!("archive     {}", archive.display());
+    println!("sha256      {}", packed.sha256);
+    println!("sums        {}", sums.display());
+    Ok(())
 }
 
 fn usage(error: &str) -> ExitCode {
