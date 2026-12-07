@@ -356,8 +356,14 @@ fn install(paths: &Paths, version: Option<&str>) -> ExitCode {
     }
 }
 
+/// One JSON object per line on stderr, into journald (decision 0027):
+/// `timestamp`, `level`, `message` and the event's fields at the top.
 fn logs() {
     tracing_subscriber::fmt()
+        .json()
+        .flatten_event(true)
+        .with_current_span(false)
+        .with_span_list(false)
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::INFO)
         .init();
