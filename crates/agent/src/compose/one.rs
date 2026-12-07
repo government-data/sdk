@@ -39,23 +39,6 @@ impl DockerCompose {
             .map_err(|e| format!("{module}: {e}"))
     }
 
-    /// `module`'s containers on the master restarted, as they are: what
-    /// each read at its start (its copy of the machine certificate) is read
-    /// again. Nothing when it is not installed or nothing of it runs here.
-    pub fn restart_one(&self, module: &str) -> Result<bool, String> {
-        if !self.order()?.iter().any(|m| m == module) || self.none_here(module) {
-            return Ok(false);
-        }
-        let mut args = vec!["restart"];
-        let on_master = self.on_master(module)?;
-        if let super::OnMaster::Only(services) = &on_master {
-            args.extend(services.iter().map(String::as_str));
-        }
-        self.run(module, &args)
-            .map(|_| true)
-            .map_err(|e| format!("{module}: {e}"))
-    }
-
     /// `module` down, its volumes kept (nothing to do when none of its
     /// services runs here).
     pub fn down_one(&self, module: &str) -> Result<(), String> {

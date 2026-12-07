@@ -418,22 +418,3 @@ fn a_one_shot_service_s_container_that_exited_with_code_0_is_healthy() {
     );
     std::fs::remove_dir_all(r).unwrap();
 }
-
-#[test]
-fn restarting_one_module_restarts_only_an_installed_module_s_containers() {
-    let r = root("restart-one");
-    let fake = std::rc::Rc::new(Fake::default());
-    let mut c = DockerCompose::new(&Paths::under(&r));
-    c.runner = Box::new(Shared(fake.clone()));
-    c.put_version(
-        "1.4.0",
-        &modules("1.4.0", 'a'),
-        &order(&["core", "lake-rustfs"]),
-    )
-    .unwrap();
-    assert_eq!(c.restart_one("lake-rustfs"), Ok(true));
-    // Not installed: its folder may still hold a copy.
-    assert_eq!(c.restart_one("observability"), Ok(false));
-    assert_eq!(running(&fake), ["lake-rustfs restart"]);
-    std::fs::remove_dir_all(r).unwrap();
-}
