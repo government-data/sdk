@@ -109,15 +109,21 @@ Types are `text`, `number`, `date` and `boolean`; the core's
   reads), sits beside the rules files and is imported with them: every
   rules file is compiled merged with it.
 
-Lint first, then import. The files are read inside the API container
-(distroless: no shell): copy the folder in, and name each file (a shell
-glob would expand on the host).
+Lint first, then import. The rule language and the catalog's import are
+the quality module's (core decision 0107), run by its `quality-server`.
+The lint needs no installation: run its image offline over the folder, as
+yourself, naming each file (a shell glob would expand on the host). The
+import writes the module's catalog, so it runs in the module's server
+container (distroless: no shell): copy the folder in first.
 
 ```sh
-docker cp ~/qd-data/catalog/customers qd-dev-core-api:/tmp/customers   # makes /tmp/customers
-docker exec qd-dev-core-api /usr/local/bin/server quality rules lint \
-  /tmp/customers/reglas_globales.yaml /tmp/customers/rules.yaml --mapping /tmp/customers/mapping.yaml
-docker exec qd-dev-core-api /usr/local/bin/server quality catalog import \
+QUALITY_IMAGE=...   # the quality module's image, e.g. the newest qd-dev/quality-quality
+docker run --rm --network none --user "$(id -u):$(id -g)" -v ~/qd-data/catalog/customers:/c:ro \
+  "$QUALITY_IMAGE" quality rules lint /c/reglas_globales.yaml /c/rules.yaml --mapping /c/mapping.yaml
+Q=$(docker ps -q --filter label=com.docker.compose.project=quality \
+  --filter label=com.docker.compose.service=server)
+docker cp ~/qd-data/catalog/customers "$Q":/tmp/customers   # makes /tmp/customers
+docker exec "$Q" /usr/local/bin/quality-server quality catalog import \
   --mapping /tmp/customers/mapping.yaml /tmp/customers/reglas_globales.yaml /tmp/customers/rules.yaml
 ```
 
