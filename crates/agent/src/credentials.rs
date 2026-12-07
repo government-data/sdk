@@ -18,7 +18,6 @@ pub fn sync(paths: &Paths) -> Result<Vec<String>, String> {
     let install = paths.install_dir();
     let copies = MachineCopies::new(paths);
     let secrets = ModuleSecrets::new(paths);
-    let compose = crate::compose::DockerCompose::new(paths);
     let mut names: Vec<String> = std::fs::read_dir(install)
         .map_err(|e| format!("{}: {e}", install.display()))?
         .flatten()
@@ -41,22 +40,10 @@ pub fn sync(paths: &Paths) -> Result<Vec<String>, String> {
             .copy(&source, &name, uid)
             .and_then(|wrote| Ok((wrote, secrets.give_all(&name, uid)?)));
         match done {
-            Ok((wrote, given)) => {
-                // Its containers read the certificate when they start.
-                let restarted = wrote
-                    && compose.restart_one(&name).unwrap_or_else(|e| {
-                        failed.push(format!("{name}: restart: {e}"));
-                        false
-                    });
-                lines.push(format!(
-                    "{name}: machine certificate {}, {given} secret files, owner uid {uid}",
-                    match (wrote, restarted) {
-                        (true, true) => "copied, containers restarted",
-                        (true, false) => "copied",
-                        _ => "unchanged",
-                    }
-                ));
-            }
+            Ok((wrote, given)) => lines.push(format!(
+                "{name}: machine certificate {}, {given} secret files, owner uid {uid}",
+                if wrote { "copied" } else { "unchanged" }
+            )),
             Err(e) => failed.push(format!("{name}: {e}")),
         }
     }
