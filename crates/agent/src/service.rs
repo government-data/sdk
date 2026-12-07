@@ -208,11 +208,29 @@ pub fn sync_machine_files(paths: &Paths) {
         }
     };
     let (written, failed) = crate::machine_copies::MachineCopies::new(paths).sync(&source);
+    let compose = DockerCompose::new(paths);
     for module in written {
         tracing::info!(%module, "the machine certificate was copied again");
+        restart_readers(&compose, &module);
     }
     for (module, err) in failed {
         tracing::warn!(%module, "its copy of the machine certificate is not up to date: {err}");
+    }
+}
+
+/// `module`'s containers restarted after its copy of the machine
+/// certificate changed: a container reads it when it starts (Trino's lake
+/// proxy, Alloy), and the core takes only the serial in use, so one that
+/// kept the old certificate is refused from the renewal on (the lake's
+/// gate, the alerts).
+pub fn restart_readers(compose: &DockerCompose, module: &str) {
+    match compose.restart_one(module) {
+        Ok(true) => tracing::info!(%module, "restarted to read the new machine certificate"),
+        Ok(false) => {}
+        Err(err) => tracing::warn!(
+            %module,
+            "not restarted after its machine certificate changed: {err}"
+        ),
     }
 }
 
