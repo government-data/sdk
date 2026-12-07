@@ -15,6 +15,7 @@ pub struct Paths {
     install: PathBuf,
     data: PathBuf,
     docker_socket: PathBuf,
+    journal: PathBuf,
 }
 
 impl Default for Paths {
@@ -36,6 +37,7 @@ impl Paths {
             install: root.join("opt/quality-data"),
             data: root.join("var/lib/quality-data"),
             docker_socket: root.join("var/run/docker.sock"),
+            journal: root.join("var/log/journal"),
         }
     }
 
@@ -91,6 +93,12 @@ impl Paths {
     /// written in every module's `.env` as `QD_DOCKER_GID` (decision 0019).
     pub fn docker_socket(&self) -> &Path {
         &self.docker_socket
+    }
+
+    /// The persistent journal, `/var/log/journal`: the group owning it is
+    /// written in every module's `.env` as `QD_JOURNAL_GID` (decision 0027).
+    pub fn journal(&self) -> &Path {
+        &self.journal
     }
 
     /// `/opt/quality-data`: the installed package's files.
@@ -209,5 +217,6 @@ mod tests {
         );
         assert_eq!(p.data_dir(), Path::new("/tmp/x/var/lib/quality-data"));
         assert_eq!(p.docker_socket(), Path::new("/tmp/x/var/run/docker.sock"));
+        assert_eq!(p.journal(), Path::new("/tmp/x/var/log/journal"));
     }
 }

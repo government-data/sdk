@@ -6,3 +6,8 @@ services:
     command: ["sleep", "2147483647"]
     restart: unless-stopped
     stop_grace_period: 1s
+    # Sleeps: nothing to read (decision 0027).
+    logging:
+      driver: local
+    labels:
+      qd.logs: "off"
