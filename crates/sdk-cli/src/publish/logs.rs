@@ -153,11 +153,13 @@ fn compose(p: &LocalPackage) -> Result<Option<String>, String> {
     let read = std::fs::write(&file, &p.bytes)
         .map_err(|e| format!("{}: {e}", file.display()))
         .and_then(|()| agent::package_archive::extract(&file, &files))
-        .and_then(|()| match std::fs::read_to_string(files.join("compose.yml")) {
-            Ok(t) => Ok(Some(t)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
-        });
+        .and_then(
+            |()| match std::fs::read_to_string(files.join("compose.yml")) {
+                Ok(t) => Ok(Some(t)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.to_string()),
+            },
+        );
     let _ = std::fs::remove_dir_all(&dir);
     read.map_err(|e| format!("{}: {e}", p.module))
 }
