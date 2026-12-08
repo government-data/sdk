@@ -135,6 +135,17 @@ pub fn write_env_keys(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: read: {e}", env.display())),
     };
+    // Already those lines, wherever they stand: unchanged (another writer
+    // of the same .env appends its own after them, and neither may move
+    // the other's every round).
+    let present: Vec<&str> = old
+        .lines()
+        .filter(|l| l.trim_start().starts_with(prefix))
+        .collect();
+    let wanted: Vec<String> = lines.iter().map(|(k, v)| format!("{k}='{v}'")).collect();
+    if present.len() == wanted.len() && present.iter().zip(&wanted).all(|(a, b)| a.trim() == b) {
+        return Ok(false);
+    }
     let mut kept: Vec<&str> = old
         .lines()
         .filter(|l| !l.trim_start().starts_with(prefix))

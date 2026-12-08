@@ -53,6 +53,12 @@ mod tests {
             "IMAGE_GRAFANA=g\nQD_TIMEZONE_X=keep\nQD_TIMEZONE='America/Bogota'\n"
         );
         assert!(!write_env(&env, "America/Bogota").unwrap());
+        // The mail's lines written after it leave it where it is, and
+        // neither writer changes the file again.
+        let mail = [("QD_MAIL_ENABLED".to_string(), "true".to_string())];
+        assert!(crate::module_mail::write_env(&env, &mail).unwrap());
+        assert!(!write_env(&env, "America/Bogota").unwrap());
+        assert!(!crate::module_mail::write_env(&env, &mail).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
