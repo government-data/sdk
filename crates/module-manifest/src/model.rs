@@ -78,6 +78,10 @@ pub struct Manifest {
     /// (quality-sdk decision 0024; none: it imports nothing).
     #[serde(default)]
     pub configuration: Option<Configuration>,
+    /// The platform's settings the agent keeps in step in its `.env` and
+    /// secrets ([`crate::SETTINGS`]; none: it reads none).
+    #[serde(default)]
+    pub settings: Vec<String>,
     // Sections later steps of decision 0002 define: accepted, not read yet.
     #[serde(default)]
     images: Option<IgnoredAny>,
@@ -342,6 +346,11 @@ impl Manifest {
                 .then(|| version(crate::ROLE_BACKUP_AGENT)),
         ];
         needed.into_iter().flatten().max()
+    }
+
+    /// Whether it asks for the platform's setting `name` ([`crate::SETTINGS`]).
+    pub fn wants(&self, name: &str) -> bool {
+        self.settings.iter().any(|s| s == name)
     }
 
     /// The stores it asks of the lake (decision 0019 point 4).
