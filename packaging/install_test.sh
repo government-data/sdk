@@ -4,7 +4,8 @@
 # Its arguments and refusals, Docker checked and installed with
 # --install-docker (fakes of apt-get, curl, gpg and dpkg), a whole install (the agent's three runs and
 # the core's commands between them, in core decision 0082's order), the
-# files and their modes and owners, a second run doing nothing, runs
+# files and their modes and owners, the journal's cap (decision 0027), a
+# second run doing nothing, runs
 # cut between the agent's runs then resumed, qd linked to the agent (another
 # qd refused), the agent enrolling (--sdk refused), and an .env from before the
 # core's new names or QD_TLS_MODE refused, and --code (decision 0018): the
@@ -294,6 +295,10 @@ check "the unit is installed, not enabled under --root" bash -c \
   "test -f '$ROOT/etc/systemd/system/quality-data-agent.service' && grep -q 'not run' '$WORK/out'"
 check "qd is a link to quality-data-agent beside it" \
   test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
+JOURNALD="$ROOT/etc/systemd/journald.conf.d/qd.conf"
+check "the journal is capped at 200 MB (0644)" bash -c \
+  "grep -qx '\[Journal\]' '$JOURNALD' && grep -qx 'SystemMaxUse=200M' '$JOURNALD' &&
+   test \$(stat -c %a '$JOURNALD') = 644"
 
 # --- run again: nothing more ---------------------------------------------------------
 
@@ -308,7 +313,14 @@ check "run again the .env and its passwords are kept" cmp -s "$WORK/env.before" 
 check "run again the OIDC signing key is kept" cmp -s "$WORK/oidc.before" "$MOD/secrets/oidc-signing-key"
 check "run again qd is still the link to quality-data-agent" \
   test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
+check "run again the journal's cap is kept and journald not restarted" bash -c \
+  "grep -qx 'SystemMaxUse=200M' '$JOURNALD' && ! grep -q 'journald' '$WORK/out'"
 check "without --admin-email it says how to get the administrator's link" grep -q -- '--admin-email' "$WORK/out"
+printf '[Journal]\nSystemMaxUse=4G\n' >"$JOURNALD"
+run "${ARGS[@]}"
+check "a changed journal cap is written back, journald's restart asked again" bash -c \
+  "test $rc = 0 && grep -qx 'SystemMaxUse=200M' '$JOURNALD' && ! grep -q '4G' '$JOURNALD' &&
+   grep -q 'journald not restarted for its new cap' '$WORK/out'"
 
 # --- the first administrator -----------------------------------------------------------
 

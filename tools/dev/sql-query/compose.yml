@@ -9,5 +9,6 @@ services:
     # Sleeps: nothing to read (decision 0027).
     logging:
       driver: local
+      options: { max-size: "10m", max-file: "2" }
     labels:
       qd.logs: "off"
