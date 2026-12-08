@@ -45,6 +45,8 @@ impl Features {
     pub const MACHINE_HOSTS: &'static str = "machine-hosts";
     /// `GET /updater/v1/mail` (core decision 0072, amended 2026-12-08).
     pub const MODULE_MAIL: &'static str = "module-mail";
+    /// `GET /updater/v1/platform`: the platform's time zone.
+    pub const MODULE_TIMEZONE: &'static str = "module-timezone";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)

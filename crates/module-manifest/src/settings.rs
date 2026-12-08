@@ -11,6 +11,11 @@
 //!   written as `QD_MAIL_*` in the module's `.env`, its password in
 //!   `secrets/mail-password`; the module's running services are brought up
 //!   again when it changed. An older agent ignores the key.
+//! - `timezone`: the platform's time zone (Settings → Platform), for a
+//!   module that shows times itself (Grafana's dashboards and alert
+//!   mail), read from the core (`GET /updater/v1/platform`) before each
+//!   round and written as `QD_TIMEZONE` in the module's `.env`; its
+//!   running services are brought up again when it changed.
 
 use crate::validate::{check_unique, invalid};
 use crate::ManifestError;
@@ -18,8 +23,11 @@ use crate::ManifestError;
 /// Settings → Mail for a module that sends mail itself.
 pub const MAIL: &str = "mail";
 
+/// The platform's time zone for a module that shows times itself.
+pub const TIMEZONE: &str = "timezone";
+
 /// Every setting a module may ask for.
-pub const SETTINGS: &[&str] = &[MAIL];
+pub const SETTINGS: &[&str] = &[MAIL, TIMEZONE];
 
 /// Each one of [`SETTINGS`], once.
 pub(crate) fn validate(settings: &[String]) -> Result<(), ManifestError> {
@@ -47,6 +55,8 @@ mod tests {
         assert!(m.unknown_keys.is_empty());
         let none = Manifest::parse(BASE).unwrap();
         assert!(!none.wants(super::MAIL));
+        let both = Manifest::parse(&format!("{BASE}settings: [mail, timezone]\n")).unwrap();
+        assert!(both.wants(super::MAIL) && both.wants(super::TIMEZONE));
     }
 
     #[test]

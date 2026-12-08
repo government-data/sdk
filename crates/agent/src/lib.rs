@@ -34,6 +34,7 @@ pub mod module_hosts;
 pub mod module_mail;
 pub mod module_roles;
 pub mod module_secrets;
+pub mod module_timezone;
 pub mod modules;
 pub mod package_archive;
 pub mod package_files;

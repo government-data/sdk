@@ -321,6 +321,49 @@ pub fn sync_mail(paths: &Paths) {
     }
 }
 
+/// The platform's time zone written again into every module that asks for
+/// it (`settings: [timezone]`) before each round; nothing is asked of a
+/// core without `module-timezone`, nor when no installed module asks.
+pub fn sync_timezone(paths: &Paths) {
+    let compose = DockerCompose::new(paths);
+    let wanted = compose.order().is_ok_and(|modules| {
+        modules.iter().any(|m| {
+            crate::manifests::read(paths.install_dir(), m)
+                .is_ok_and(|m| m.is_some_and(|m| m.wants(module_manifest::TIMEZONE)))
+        })
+    });
+    if !wanted {
+        return;
+    }
+    let timezone = Config::load(&paths.config_file()).and_then(|config| {
+        let settings = config
+            .api
+            .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+        let api = UpdaterApi::from_settings(&settings, paths)?;
+        let features = crate::host_ports::Api::features(&api)?;
+        if !features.has(crate::installed_module::Features::MODULE_TIMEZONE) {
+            return Ok(None);
+        }
+        api.platform_timezone().map(Some)
+    });
+    let timezone = match timezone {
+        Ok(Some(tz)) => tz,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::debug!("the platform's time zone was not asked: {err}");
+            return;
+        }
+    };
+    match compose.sync_timezone(&timezone) {
+        Ok(failed) => {
+            for (module, err) in failed {
+                tracing::warn!(%module, "its time zone is not up to date: {err}");
+            }
+        }
+        Err(err) => tracing::warn!("the modules' time zone was not looked at: {err}"),
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");
