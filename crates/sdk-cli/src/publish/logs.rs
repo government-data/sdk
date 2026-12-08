@@ -60,7 +60,7 @@ fn options_faults(module: &str, name: &str, service: &serde_json::Value) -> Vec<
             "{module}/{name}: logging.options.max-file is unset, not at most \"2\""
         )),
         Some(v) => match v.trim().parse::<u64>() {
-            Ok(n) if n >= 1 && n <= MAX_FILES => {}
+            Ok(n) if (1..=MAX_FILES).contains(&n) => {}
             _ => out.push(format!(
                 "{module}/{name}: logging.options.max-file is {v:?}, not at most \"2\""
             )),
