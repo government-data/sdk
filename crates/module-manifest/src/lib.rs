@@ -44,6 +44,7 @@ mod oidc;
 mod permissions;
 mod route;
 mod secrets;
+mod settings;
 mod stores;
 mod topology;
 mod validate;
@@ -68,11 +69,14 @@ pub use oidc::{
     MAX_ROLE_VALUES, RESERVED_CLAIMS,
 };
 pub use permissions::{Action, Permissions, Policy};
-pub use route::{gate_role, Auth, InLanguages, Menu, Route, Via, RESERVED_ROUTE_SEGMENTS};
+pub use route::{
+    gate_role, Auth, InLanguages, Menu, MenuRequires, Route, Via, RESERVED_ROUTE_SEGMENTS,
+};
 pub use secrets::{
     database_prefix, GeneratedSecret, SecretContent, SecretKind, Secrets, DATABASE_PASSWORD,
     ISSUED_SECRETS, MAX_CREATED_DATABASES, OIDC_MACHINE_SECRET, OIDC_PEOPLE_SECRET, SECRET_BYTES,
 };
+pub use settings::{MAIL, SETTINGS, TIMEZONE};
 pub use stores::{
     store_bucket, store_secrets, MAX_STORES, MAX_STORE_NAME, STORES_CAPABILITY,
     STORE_BUCKET_PREFIX, STORE_SECRET_PREFIX,

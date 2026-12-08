@@ -17,6 +17,7 @@
 //!         body: { language: "{lang}" }
 //!       reload: true
 //!     bar: { selector: header, room: 10 }        # `crate::Bar`
+//!     transient: [timezone]                      # query parameters left out
 //! ```
 
 use std::collections::BTreeMap;
@@ -34,6 +35,8 @@ const MAX_TEXT: usize = 200;
 /// The `storage` keys the core owns: a module may read them, not declare
 /// them (and any key that starts with `qd.`).
 pub const CORE_STORAGE_KEYS: &[&str] = &["starlight-theme", "orq.lang"];
+/// The most `transient` query parameters.
+const MAX_FRAME_TRANSIENT: usize = 8;
 
 /// How the module's app follows the shell, per preference.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -45,6 +48,12 @@ pub struct Frame {
     /// The app's own top bar, which carries the shell's avatar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar: Option<crate::Bar>,
+    /// Query parameters of the app's pages that the shell's address leaves
+    /// out, and a frame opened from that address too: a reload, a link or a
+    /// bookmark opens the page without them (Grafana's `timezone`, which
+    /// would pin the zone the page had and hide the platform's).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transient: Vec<String>,
 }
 
 /// How one preference reaches the app.
@@ -102,6 +111,22 @@ pub(crate) fn validate(frame: &Frame) -> Result<(), ManifestError> {
     }
     if let Some(bar) = &frame.bar {
         crate::bar::validate(bar)?;
+    }
+    if frame.transient.len() > MAX_FRAME_TRANSIENT {
+        return Err(invalid(format!(
+            "menu.frame.transient: at most {MAX_FRAME_TRANSIENT} parameters"
+        )));
+    }
+    for name in &frame.transient {
+        let shape = (1..=MAX_KEY).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+        if !shape {
+            return Err(invalid(format!(
+                "menu.frame.transient {name:?}: 1 to {MAX_KEY} of letters, digits, '_', '.' or '-'"
+            )));
+        }
     }
     Ok(())
 }

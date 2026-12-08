@@ -95,6 +95,25 @@ pub struct InLanguages {
     pub es: String,
 }
 
+/// What a menu entry requires: one action, or any of several (BI's:
+/// whoever may see results, author or administer it).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum MenuRequires {
+    One(String),
+    AnyOf(Vec<String>),
+}
+
+impl MenuRequires {
+    /// Its actions; holding one is enough.
+    pub fn actions(&self) -> &[String] {
+        match self {
+            Self::One(action) => std::slice::from_ref(action),
+            Self::AnyOf(actions) => actions,
+        }
+    }
+}
+
 /// The module's entry in the core's apps menu.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Menu {
@@ -102,10 +121,11 @@ pub struct Menu {
     /// The page it opens, under the route; `route.path` + `/` without it.
     #[serde(default)]
     pub path: Option<InLanguages>,
-    /// The action a person must hold to see it (decision 0009): it hides
-    /// the link only, it is not access control.
+    /// What a person must hold to see it (decision 0009): one action, or a
+    /// list of which any will do. It hides the link only, it is not access
+    /// control.
     #[serde(default)]
-    pub requires: Option<String>,
+    pub requires: Option<MenuRequires>,
     /// Its icon: an SVG file of the package, by its path in it (decision
     /// 0022); the agent checks its content when it reads it.
     #[serde(default)]

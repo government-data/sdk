@@ -10,7 +10,9 @@
 //!   group owning the host's Docker socket (decision 0019, ruled
 //!   2026-11-30), for a service that reads the socket without root; a
 //!   module that does not use it ignores it. When the socket cannot be
-//!   read, the line the `.env` has stays.
+//!   read, the line the `.env` has stays. The same for `QD_JOURNAL_GID`,
+//!   the group owning the host's persistent journal, whose platform units
+//!   the observability module's collector reads (decision 0027).
 //! - **Each module is one Compose project** named after the module (never
 //!   after its directory, so a new version keeps its volumes), run in
 //!   `<module>/current` with its `.env`.
@@ -32,10 +34,12 @@ use crate::command::{Cmd, Runner};
 pub mod dashboards;
 mod health;
 mod hosts;
+mod mail;
 mod master;
 mod one;
 mod record;
 mod run;
+mod timezone;
 
 pub use master::OnMaster;
 pub use record::{Put, Record};
@@ -50,6 +54,8 @@ pub struct DockerCompose {
     pub routes: PathBuf,
     /// Docker's socket, whose group is `QD_DOCKER_GID`.
     pub docker_socket: PathBuf,
+    /// The persistent journal, whose group is `QD_JOURNAL_GID`.
+    pub journal: PathBuf,
     pub runner: Box<dyn Runner>,
     /// How long `up --wait` waits for the healthchecks.
     pub wait_secs: u64,
@@ -94,28 +100,33 @@ fn check_module(module: &str) -> Result<(), String> {
 /// The variable naming the group that owns Docker's socket.
 pub const DOCKER_GID: &str = "QD_DOCKER_GID";
 
-/// The group owning `socket`, if it can be read.
-fn docker_gid(socket: &Path) -> Option<u32> {
+/// The variable naming the group that owns the persistent journal.
+pub const JOURNAL_GID: &str = "QD_JOURNAL_GID";
+
+/// The group owning `path`, if it can be read, as `variable`.
+fn group_of(variable: &'static str, path: &Path) -> Option<(&'static str, u32)> {
     use std::os::unix::fs::MetadataExt;
-    match std::fs::metadata(socket) {
-        Ok(m) => Some(m.gid()),
+    match std::fs::metadata(path) {
+        Ok(m) => Some((variable, m.gid())),
         Err(e) => {
-            tracing::warn!("{}: {e}; {DOCKER_GID} is not written", socket.display());
+            tracing::warn!("{}: {e}; {variable} is not written", path.display());
             None
         }
     }
 }
 
 /// `text` (a `.env`) with every `IMAGE_…` line replaced by `images`, in
-/// their order, after the lines it keeps; with a `gid`, its
-/// `QD_DOCKER_GID` line replaced by it, before the images.
-fn with_images(text: &str, images: &[(String, String)], gid: Option<u32>) -> String {
-    let gid_line = format!("{DOCKER_GID}=");
+/// their order, after the lines it keeps; each of `gids` (a variable and a
+/// group) replacing its line, before the images.
+fn with_images(text: &str, images: &[(String, String)], gids: &[(&str, u32)]) -> String {
     let mut out: Vec<&str> = text
         .lines()
         .filter(|l| {
             let l = l.trim_start();
-            !l.starts_with("IMAGE_") && !(gid.is_some() && l.starts_with(&gid_line))
+            !l.starts_with("IMAGE_")
+                && !gids
+                    .iter()
+                    .any(|(v, _)| l.strip_prefix(v).is_some_and(|r| r.starts_with('=')))
         })
         .collect();
     while out.last().is_some_and(|l| l.trim().is_empty()) {
@@ -125,8 +136,8 @@ fn with_images(text: &str, images: &[(String, String)], gid: Option<u32>) -> Str
     if !text.is_empty() {
         text.push('\n');
     }
-    if let Some(gid) = gid {
-        text.push_str(&format!("{gid_line}{gid}\n"));
+    for (variable, gid) in gids {
+        text.push_str(&format!("{variable}={gid}\n"));
     }
     for (k, v) in images {
         text.push_str(&format!("{k}={v}\n"));
@@ -164,6 +175,7 @@ impl DockerCompose {
             record: paths.installed_record(),
             routes: paths.routes_dir(),
             docker_socket: paths.docker_socket().to_path_buf(),
+            journal: paths.journal().to_path_buf(),
             runner: Box::new(crate::command::System),
             wait_secs: 300,
         }
@@ -217,8 +229,8 @@ impl DockerCompose {
         }
     }
 
-    /// Each module's `.env` with the images of `modules` and
-    /// `QD_DOCKER_GID`, then the record:
+    /// Each module's `.env` with the images of `modules`, `QD_DOCKER_GID`
+    /// and `QD_JOURNAL_GID`, then the record:
     /// `version` starts in `order` (the order its packages were put), or,
     /// when it is the version the record replaced, in that version's order.
     pub fn put_version(
@@ -227,7 +239,13 @@ impl DockerCompose {
         modules: &Modules,
         order: &[String],
     ) -> Result<(), String> {
-        let gid = docker_gid(&self.docker_socket);
+        let gids: Vec<(&str, u32)> = [
+            group_of(DOCKER_GID, &self.docker_socket),
+            group_of(JOURNAL_GID, &self.journal),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         for (module, m) in modules {
             check_module(module)?;
             let mut images = Vec::with_capacity(m.images.len());
@@ -245,7 +263,7 @@ impl DockerCompose {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
                 Err(e) => return Err(format!("{}: {e}", env.display())),
             };
-            write_whole(&env, with_images(&text, &images, gid).as_bytes(), 0o600)?;
+            write_whole(&env, with_images(&text, &images, &gids).as_bytes(), 0o600)?;
         }
         let record = record::next(self.read_record()?, version, modules, order);
         let json = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;

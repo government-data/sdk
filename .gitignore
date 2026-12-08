@@ -13,3 +13,6 @@ crash.log
 docs/decisions/
 # Public keys of test fixtures are not secrets.
 !crates/*/tests/fixtures/**/*.pub.pem
+
+# Local tool settings (MCP), never the project's.
+.mcp.json

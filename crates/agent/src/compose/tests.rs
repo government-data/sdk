@@ -418,3 +418,27 @@ fn a_one_shot_service_s_container_that_exited_with_code_0_is_healthy() {
     );
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn every_module_s_env_gets_the_group_of_the_journal_after_docker_s() {
+    use std::os::unix::fs::MetadataExt;
+    let r = root("journal-gid");
+    let c = compose(&r, Fake::default());
+    let socket = r.join("var/run/docker.sock");
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    std::fs::write(&socket, "").unwrap();
+    let journal = r.join("var/log/journal");
+    std::fs::create_dir_all(&journal).unwrap();
+    let gid = std::fs::metadata(&journal).unwrap().gid();
+    let env = r.join("opt/quality-data/core/.env");
+    std::fs::create_dir_all(env.parent().unwrap()).unwrap();
+    std::fs::write(&env, "QD_JOURNAL_GID=1\nQD_JOURNAL_GIDX=2\n").unwrap();
+    c.put_version("1.4.0", &modules("1.4.0", 'a'), &[]).unwrap();
+    c.put_version("1.4.0", &modules("1.4.0", 'a'), &[]).unwrap();
+    let text = std::fs::read_to_string(&env).unwrap();
+    // Another variable that starts with the same name stays.
+    let want = format!("QD_JOURNAL_GIDX=2\nQD_DOCKER_GID={gid}\nQD_JOURNAL_GID={gid}\nIMAGE_API=");
+    assert!(text.starts_with(&want), "{text}");
+    assert_eq!(text.matches("QD_JOURNAL_GID=").count(), 1, "{text}");
+    std::fs::remove_dir_all(r).unwrap();
+}

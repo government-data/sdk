@@ -30,7 +30,11 @@
 #    Docker's own apt repository (its key checked by fingerprint) at the
 #    versions pinned in docker-apt.sh; a Docker already there is never
 #    changed (decision 0007 point 1).
-# 2. /etc/quality-data, /opt/quality-data, /var/lib/quality-data.
+# 2. /etc/quality-data, /opt/quality-data, /var/lib/quality-data; and a cap
+#    of 200 MB on the systemd journal, /etc/systemd/journald.conf.d/qd.conf
+#    (decision 0027): the agent and the qd-* units log to journald, which is
+#    only a buffer until the observability module's Alloy ships the lines to
+#    the lake's Loki. Written, and journald restarted, only when it differs.
 # 3. The binaries in /usr/local/bin; aws_signing_helper checked by SHA-256;
 #    qd, the short name a person types, a link to quality-data-agent. Any
 #    other qd already there is refused (exit 2) before anything changes.
@@ -305,6 +309,27 @@ chmod 0700 "$ETC" "$ETC/enrolment" "$VAR"
 # uid 70, core#42): /opt/quality-data is only crossed.
 chmod 0711 "$OPT"
 chmod 0755 "$MOD"
+
+# The journal's cap (decision 0027): only a buffer, as the containers'
+# logs are (the `local` driver, 2 files of 10 MB each).
+JOURNALD_CONF="$ROOT/etc/systemd/journald.conf.d/qd.conf"
+journald_text='# Quality Data (sdk decision 0027): the journal is only a buffer until the
+# observability module'"'"'s Alloy ships its lines to the lake'"'"'s Loki.
+[Journal]
+SystemMaxUse=200M'
+if [[ ! -f "$JOURNALD_CONF" || "$(<"$JOURNALD_CONF")" != "$journald_text" ]]; then
+  # 0755 as systemd ships it (the script runs under umask 077).
+  install -d -m 0755 "${JOURNALD_CONF%/*}"
+  printf '%s\n' "$journald_text" >"$JOURNALD_CONF.new"
+  chmod 0644 "$JOURNALD_CONF.new"
+  mv -f "$JOURNALD_CONF.new" "$JOURNALD_CONF"
+  if [[ -n "$ROOT" ]]; then
+    say "under --root: journald not restarted for its new cap"
+  else
+    systemctl restart systemd-journald
+    say "the journal is capped at 200 MB ($JOURNALD_CONF)"
+  fi
+fi
 
 # --- 3. The binaries ---------------------------------------------------------------
 

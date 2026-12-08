@@ -114,6 +114,7 @@ impl Manifest {
         crate::topology::validate(self.topology.as_ref(), &required)?;
         crate::stores::validate(&self.name, &self.requires.capabilities)?;
         crate::internal_hosts::validate(&self.internal_hosts)?;
+        crate::settings::validate(&self.settings)?;
         if let Some(c) = &self.configuration {
             crate::configuration::validate(c, &self.health.oneshot)?;
         }
@@ -122,8 +123,15 @@ impl Manifest {
         crate::secrets::validate_secrets(&self.secrets)?;
         crate::secrets::validate_created(&self.name, &self.data.databases)?;
         let declared = crate::permissions::validate(&self.name, self.permissions.as_ref())?;
-        if let Some(action) = self.menu.as_ref().and_then(|m| m.requires.as_deref()) {
-            declared.check("menu.requires", action)?;
+        if let Some(requires) = self.menu.as_ref().and_then(|m| m.requires.as_ref()) {
+            if requires.actions().is_empty() {
+                return Err(ManifestError::Invalid(
+                    "menu.requires: an empty list (leave it out for everyone)".into(),
+                ));
+            }
+            for action in requires.actions() {
+                declared.check("menu.requires", action)?;
+            }
         }
         let required: Vec<&str> = self
             .requires

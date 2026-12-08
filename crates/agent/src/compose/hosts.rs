@@ -33,6 +33,13 @@ impl DockerCompose {
             return Ok(());
         }
         tracing::info!(%module, "the other machines' names were written");
+        self.up_running(module, &on_master)
+    }
+
+    /// `module`'s running services that `on_master` keeps brought up again
+    /// (Compose recreates only those whose settings changed; nothing
+    /// stopped is started).
+    pub(super) fn up_running(&self, module: &str, on_master: &OnMaster) -> Result<(), String> {
         let running = self.run(module, &["ps", "--services", "--status", "running"])?;
         let running: Vec<&str> = running
             .lines()

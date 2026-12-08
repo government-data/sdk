@@ -22,6 +22,7 @@
 pub mod agents;
 pub mod images;
 pub mod input;
+pub mod logs;
 pub mod shared;
 
 use std::collections::BTreeMap;
@@ -145,6 +146,7 @@ pub fn publish(
         .map(|(name, m)| (name.clone(), m.images.clone()))
         .collect();
     shared::check(&version.to_string(), &shared_images, &manifests)?;
+    logs::check(&release.packages)?;
     images::check(registry, added)?;
 
     let reported = agents::oldest_reported(store, channel)?;

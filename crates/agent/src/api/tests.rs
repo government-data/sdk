@@ -296,6 +296,29 @@ fn a_menu_condition_and_permissions_go_to_a_core_that_has_their_features() {
 }
 
 #[test]
+fn a_menu_requiring_any_of_several_goes_only_to_a_core_that_reads_lists() {
+    let any = BI.replace(
+        "requires: 'bi:Author'",
+        "requires: ['other:View', 'bi:Author']",
+    );
+    let any = module_manifest::Manifest::parse(&any).unwrap();
+    let one_only = Features(["menu-requires"].map(String::from).into());
+    let m = InstalledModule::new("bi", "1.0.0", Some(&any), &one_only);
+    assert!(
+        m.menu.is_none(),
+        "hidden from everyone, never shown to everyone"
+    );
+    let lists = Features(
+        ["menu-requires", "menu-requires-any"]
+            .map(String::from)
+            .into(),
+    );
+    let m = InstalledModule::new("bi", "1.0.0", Some(&any), &lists);
+    let body = serde_json::to_value(&m).unwrap();
+    assert_eq!(body["menu"]["requires"], json!(["other:View", "bi:Author"]));
+}
+
+#[test]
 fn the_features_are_read_and_a_core_without_them_has_none() {
     let (base, _) = server(&[(
         "GET /updater/v1/version",
