@@ -142,3 +142,15 @@ fn a_method_or_body_outside_the_rules_is_malformed() {
     malformed("    lang: { request: { method: PUT, path: a, body: { a: { b: c } } } }\n");
     malformed("    lang: { request: { method: PUT, path: a, body: [a] } }\n");
 }
+
+#[test]
+fn transient_parameters_have_a_shape_and_a_limit() {
+    let m = manifest("    transient: [timezone, var-x.y_z]\n").unwrap();
+    assert!(m.unknown_keys.is_empty(), "{:?}", m.unknown_keys);
+    let frame = m.menu.unwrap().frame.unwrap();
+    assert_eq!(frame.transient, ["timezone", "var-x.y_z"]);
+    refused("    transient: ['a b']\n", "menu.frame.transient");
+    refused("    transient: ['']\n", "menu.frame.transient");
+    refused("    transient: ['a=b']\n", "menu.frame.transient");
+    refused("    transient: [a, b, c, d, e, f, g, h, i]\n", "at most 8");
+}
