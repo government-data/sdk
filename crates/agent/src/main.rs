@@ -414,6 +414,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::sync_machine_files(paths);
         agent::service::sync_gate_routes(paths);
         agent::service::sync_module_hosts(paths);
+        agent::service::sync_mail(paths);
         agent::service::configuration_round(paths);
     };
     agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before);

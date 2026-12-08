@@ -43,6 +43,8 @@ impl Features {
     pub const ROLE_BACKUPS: &'static str = "role-backups";
     /// `GET /updater/v1/machines` (decision 0013, amendment of 2026-11-30).
     pub const MACHINE_HOSTS: &'static str = "machine-hosts";
+    /// `GET /updater/v1/mail` (core decision 0072, amended 2026-12-08).
+    pub const MODULE_MAIL: &'static str = "module-mail";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)

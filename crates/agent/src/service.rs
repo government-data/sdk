@@ -277,6 +277,50 @@ pub fn sync_module_hosts(paths: &Paths) {
     }
 }
 
+/// Settings → Mail of every module that asks for it written again from
+/// the core's Settings → Mail before each round (core decision 0072,
+/// amended 2026-12-08); nothing is asked of a core without `module-mail`,
+/// nor when no installed module asks for it.
+pub fn sync_mail(paths: &Paths) {
+    let compose = DockerCompose::new(paths);
+    let wanted = compose.order().is_ok_and(|modules| {
+        modules.iter().any(|m| {
+            crate::manifests::read(paths.install_dir(), m)
+                .is_ok_and(|m| m.is_some_and(|m| m.wants(module_manifest::MAIL)))
+        })
+    });
+    if !wanted {
+        return;
+    }
+    let mail = Config::load(&paths.config_file()).and_then(|config| {
+        let settings = config
+            .api
+            .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+        let api = UpdaterApi::from_settings(&settings, paths)?;
+        let features = crate::host_ports::Api::features(&api)?;
+        if !features.has(crate::installed_module::Features::MODULE_MAIL) {
+            return Ok(None);
+        }
+        api.module_mail().map(Some)
+    });
+    let mail = match mail {
+        Ok(Some(mail)) => mail,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::debug!("the mail settings were not asked: {err}");
+            return;
+        }
+    };
+    match compose.sync_mail(mail.as_ref()) {
+        Ok(failed) => {
+            for (module, err) in failed {
+                tracing::warn!(%module, "its mail settings are not up to date: {err}");
+            }
+        }
+        Err(err) => tracing::warn!("the modules' mail settings were not looked at: {err}"),
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");

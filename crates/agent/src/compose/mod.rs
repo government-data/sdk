@@ -34,6 +34,7 @@ use crate::command::{Cmd, Runner};
 pub mod dashboards;
 mod health;
 mod hosts;
+mod mail;
 mod master;
 mod one;
 mod record;
