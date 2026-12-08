@@ -76,7 +76,7 @@ pub use secrets::{
     database_prefix, GeneratedSecret, SecretContent, SecretKind, Secrets, DATABASE_PASSWORD,
     ISSUED_SECRETS, MAX_CREATED_DATABASES, OIDC_MACHINE_SECRET, OIDC_PEOPLE_SECRET, SECRET_BYTES,
 };
-pub use settings::{MAIL, SETTINGS};
+pub use settings::{MAIL, SETTINGS, TIMEZONE};
 pub use stores::{
     store_bucket, store_secrets, MAX_STORES, MAX_STORE_NAME, STORES_CAPABILITY,
     STORE_BUCKET_PREFIX, STORE_SECRET_PREFIX,

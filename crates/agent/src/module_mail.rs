@@ -119,14 +119,36 @@ pub fn env_lines(mail: &ModuleMail, password_file: &Path) -> Result<Vec<(String,
 /// `env` with its `QD_MAIL_*` lines set to `lines` (none: removed), the
 /// other lines as they are; whether it changed. Written whole, `0600`.
 pub fn write_env(env: &Path, lines: &[(String, String)]) -> Result<bool, String> {
+    write_env_keys(env, PREFIX, lines)
+}
+
+/// `env` with its lines whose key starts with `prefix` set to `lines`
+/// (none: removed), the other lines as they are; whether it changed.
+/// Written whole, `0600`.
+pub fn write_env_keys(
+    env: &Path,
+    prefix: &str,
+    lines: &[(String, String)],
+) -> Result<bool, String> {
     let old = match std::fs::read_to_string(env) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: read: {e}", env.display())),
     };
+    // Already those lines, wherever they stand: unchanged (another writer
+    // of the same .env appends its own after them, and neither may move
+    // the other's every round).
+    let present: Vec<&str> = old
+        .lines()
+        .filter(|l| l.trim_start().starts_with(prefix))
+        .collect();
+    let wanted: Vec<String> = lines.iter().map(|(k, v)| format!("{k}='{v}'")).collect();
+    if present.len() == wanted.len() && present.iter().zip(&wanted).all(|(a, b)| a.trim() == b) {
+        return Ok(false);
+    }
     let mut kept: Vec<&str> = old
         .lines()
-        .filter(|l| !l.trim_start().starts_with(PREFIX))
+        .filter(|l| !l.trim_start().starts_with(prefix))
         .collect();
     while kept.last().is_some_and(|l| l.trim().is_empty()) {
         kept.pop();

@@ -194,6 +194,24 @@ impl UpdaterApi {
             .map_err(|e| format!("GET {}/mail: its answer does not read: {e}", super::PREFIX))
     }
 
+    /// `GET /updater/v1/platform`: the platform's time zone (Settings →
+    /// Platform), for the modules that show times themselves.
+    pub fn platform_timezone(&self) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            timezone: String,
+        }
+        let answer = self.call("GET", "/platform", None)?;
+        serde_json::from_value::<Answer>(answer)
+            .map(|a| a.timezone)
+            .map_err(|e| {
+                format!(
+                    "GET {}/platform: its answer does not read: {e}",
+                    super::PREFIX
+                )
+            })
+    }
+
     /// `POST /updater/v1/modules/{module}/clients/disable`: no code, no
     /// token, refresh tokens revoked.
     pub fn disable_clients(&self, module: &str) -> Result<(), String> {

@@ -39,6 +39,7 @@ mod master;
 mod one;
 mod record;
 mod run;
+mod timezone;
 
 pub use master::OnMaster;
 pub use record::{Put, Record};
