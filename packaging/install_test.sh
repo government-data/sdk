@@ -296,9 +296,9 @@ check "the unit is installed, not enabled under --root" bash -c \
 check "qd is a link to quality-data-agent beside it" \
   test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
 JOURNALD="$ROOT/etc/systemd/journald.conf.d/qd.conf"
-check "the journal is capped at 200 MB (0644)" bash -c \
+check "the journal is capped at 200 MB (0644, its folder 0755)" bash -c \
   "grep -qx '\[Journal\]' '$JOURNALD' && grep -qx 'SystemMaxUse=200M' '$JOURNALD' &&
-   test \$(stat -c %a '$JOURNALD') = 644"
+   test \$(stat -c %a '$JOURNALD') = 644 && test \$(stat -c %a '${JOURNALD%/*}') = 755"
 
 # --- run again: nothing more ---------------------------------------------------------
 

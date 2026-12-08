@@ -318,7 +318,8 @@ journald_text='# Quality Data (sdk decision 0027): the journal is only a buffer 
 [Journal]
 SystemMaxUse=200M'
 if [[ ! -f "$JOURNALD_CONF" || "$(<"$JOURNALD_CONF")" != "$journald_text" ]]; then
-  mkdir -p "${JOURNALD_CONF%/*}"
+  # 0755 as systemd ships it (the script runs under umask 077).
+  install -d -m 0755 "${JOURNALD_CONF%/*}"
   printf '%s\n' "$journald_text" >"$JOURNALD_CONF.new"
   chmod 0644 "$JOURNALD_CONF.new"
   mv -f "$JOURNALD_CONF.new" "$JOURNALD_CONF"
