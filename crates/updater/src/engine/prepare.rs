@@ -194,6 +194,8 @@ fn prepare(host: &dyn Host, s: &mut State, offer: Offer, now: DateTime<Utc>) -> 
                 path,
             });
         }
+        host.check_packages(&packages)
+            .map_err(|e| format!("{}: {e}", offer.version))?;
         let t = std::time::Instant::now();
         host.pull_images(&offer)?;
         tracing::info!(

@@ -116,6 +116,34 @@ pub fn core_unmet(module: &Manifest, installed: &[Manifest]) -> Option<String> {
     }
 }
 
+/// The modules of one release that require a capability at a version the
+/// release's providers of it carry at other versions only (decision 0011's
+/// Trino lockstep: `query-trino` requires `trino-cluster` at the Trino
+/// release `engine-trino` ships, exactly), one line each naming both
+/// versions. Empty: no such skew. An optional requirement, or one no module
+/// of the release provides at all, is not a skew: the installation's own
+/// checks ([`unmet`]) judge those.
+pub fn skewed(release: &[Manifest]) -> Vec<String> {
+    let mut skews = Vec::new();
+    for m in release {
+        for r in m.requires.capabilities.iter().filter(|r| !r.optional) {
+            let others = || release.iter().filter(|p| p.name != m.name);
+            if !matches!(why_unmet(r, others()), Some(Why::OtherVersions(_))) {
+                continue;
+            }
+            for p in others() {
+                for c in p.provides.capabilities.iter().filter(|c| c.name == r.name) {
+                    skews.push(format!(
+                        "{} {} requires {} {}, and {} {} provides {} {}",
+                        m.name, m.version, r.name, r.version, p.name, p.version, c.name, c.version
+                    ));
+                }
+            }
+        }
+    }
+    skews
+}
+
 /// What the installed modules would lose if `removed` were removed: every
 /// requirement met now that no other installed module would meet. A
 /// required one refuses the removal; an optional one warns.

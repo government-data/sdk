@@ -6,7 +6,10 @@
 //! each module of the version whose manifest provides that capability at
 //! that version, and each image name both modules give in the version, the
 //! digests must be equal; otherwise `publish` refuses before writing
-//! anything.
+//! anything. Nor may a version carry a module that requires a capability
+//! at a version its providers in that version carry at other versions only
+//! ([`module_manifest::skewed`]): an `engine-trino` shipping another Trino
+//! release than the one `query-trino` requires is refused, naming both.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +28,15 @@ pub fn check(
     images: &BTreeMap<String, BTreeMap<String, String>>,
     manifests: &BTreeMap<String, Manifest>,
 ) -> Result<(), String> {
+    let release: Vec<Manifest> = manifests.values().cloned().collect();
+    let skews = module_manifest::skewed(&release);
+    if !skews.is_empty() {
+        return Err(format!(
+            "{version} cannot be published: a required capability's version differs from its \
+             provider's: {}",
+            skews.join("; ")
+        ));
+    }
     let mut wrong = Vec::new();
     for (module, manifest) in manifests {
         for required in &manifest.requires.capabilities {

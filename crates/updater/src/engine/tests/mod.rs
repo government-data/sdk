@@ -163,6 +163,17 @@ impl Host for Fake {
         }
         Ok(format!("/packages/{}-{}.tar.gz", p.module, o.version).into())
     }
+    fn check_packages(&self, packages: &[ModulePackage]) -> Result<(), String> {
+        self.note(format!("check_packages:{}", packages.len()));
+        if self.fails_at("check_packages") {
+            return Err(
+                "query-trino 0.2.2 requires trino-cluster 484, and engine-trino 0.1.4 \
+                        provides trino-cluster 483"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
     fn pull_images(&self, o: &Offer) -> Result<(), String> {
         self.note(format!("pull_images:{}", o.version));
         Ok(())

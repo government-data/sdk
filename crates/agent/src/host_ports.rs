@@ -85,6 +85,10 @@ pub trait Packages {
     fn free_space(&self) -> Result<(), String>;
     fn save(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String>;
     fn manifest(&self, package: &Path) -> Result<Vec<String>, String>;
+    /// The `module.yaml` a downloaded package carries (none: it has none).
+    fn module_manifest(&self, _package: &Path) -> Result<Option<Manifest>, String> {
+        Ok(None)
+    }
     fn put(&self, module: &str, package: &Path, remove: &[String]) -> Result<(), String>;
     fn install_commands(&self) -> Result<(), String>;
 }

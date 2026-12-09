@@ -88,6 +88,25 @@ fn a_damaged_package_of_one_module_prepares_nothing() {
 }
 
 #[test]
+fn packages_that_disagree_on_a_required_version_prepare_nothing() {
+    let f = Fake::new().failing("check_packages");
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+    assert_eq!(s.phase, Phase::Idle);
+    let last = s.last.as_ref().unwrap();
+    assert_eq!(last.kind, OutcomeKind::Failed);
+    assert!(
+        last.detail.contains("could not prepare: 1.3.0: query-trino 0.2.2 requires trino-cluster 484, and engine-trino 0.1.4 provides trino-cluster 483"),
+        "{}",
+        last.detail
+    );
+    assert!(f.did("check_packages:2"));
+    assert!(!f.did("pull_images:1.3.0"));
+    assert!(!f.did("maintenance:on"));
+    assert_eq!(s.installed_version, "1.2.0");
+}
+
+#[test]
 fn if_one_module_does_not_apply_the_whole_version_goes_back() {
     let f = Fake::new().failing("put:/packages/orchestrator-1.3.0.tar.gz");
     let mut s = State::new("1.2.0");

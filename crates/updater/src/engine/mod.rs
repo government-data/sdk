@@ -32,7 +32,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use crate::policy::Orders;
-use crate::state::{Modules, Outcome, OutcomeKind, Phase, State};
+use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State};
 
 mod apply;
 mod drain;
@@ -127,6 +127,14 @@ pub trait Host {
     fn download_package(&self, offer: &Offer, package: &OfferedPackage) -> Result<PathBuf, String>;
     /// Pull the images by digest (with the offer's credential).
     fn pull_images(&self, offer: &Offer) -> Result<(), String>;
+    /// Whether the downloaded `packages` of one version agree with each
+    /// other: the agent refuses a module requiring a capability at a
+    /// version its provider in that version carries at another (decision
+    /// 0011's Trino lockstep: query-trino's Trino release must be
+    /// engine-trino's), naming both. By default they do.
+    fn check_packages(&self, _packages: &[ModulePackage]) -> Result<(), String> {
+        Ok(())
+    }
 
     /// The API's policy and request. Without the API (or an old one),
     /// approval and no request: nothing is done by itself.
