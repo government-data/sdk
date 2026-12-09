@@ -363,6 +363,20 @@ impl Host for AgentHost {
         }
         self.adapters.compose.modules_healthy()
     }
+    /// The joined machines, once the core knows the installed modules (a
+    /// core restarted by the start may not have been told yet: told
+    /// again here); `None` from a core without `role-rollout`.
+    fn machines(&self) -> Result<Option<Vec<updater::engine::Machine>>, String> {
+        let features = self.adapters.api.features()?;
+        if !features.has(Features::ROLE_ROLLOUT) {
+            return Ok(None);
+        }
+        self.tell_modules_if_untold();
+        if self.modules_untold.get() {
+            return Err("the core has not been told the installed modules yet".into());
+        }
+        self.adapters.api.rollout().map(Some)
+    }
     /// Nothing connected while it is restored: every module is stopped
     /// first; the engine starts them after. A restore that fails leaves
     /// every module stopped (decision 0003 point 5): the database's own

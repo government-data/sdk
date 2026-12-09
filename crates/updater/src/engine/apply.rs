@@ -61,6 +61,11 @@ fn core_version(target: &Target) -> &str {
     crate::state::core_version(&target.version, &target.modules)
 }
 
+/// How long the joined machines are waited for, by the policy.
+pub(super) fn machines_timeout(host: &dyn Host) -> std::time::Duration {
+    std::time::Duration::from_secs(host.orders().policy.machines_timeout_secs)
+}
+
 pub(super) fn verify(
     host: &dyn Host,
     s: &mut State,
@@ -68,8 +73,16 @@ pub(super) fn verify(
     previous: Previous,
     backup: PathBuf,
 ) -> Result<bool, String> {
-    match host.healthy(Some(core_version(&target))) {
-        Ok(()) => {
+    let since = s.phase_since.unwrap_or_else(|| host.now());
+    let verified = host
+        .healthy(Some(core_version(&target)))
+        .map_err(|e| format!("the new version did not answer: {e}"))
+        .and_then(|()| {
+            super::machines::wait_machines(host, s, since, machines_timeout(host))
+                .map_err(|e| format!("the joined machines did not follow: {e}"))
+        });
+    match verified {
+        Ok(told) => {
             if let Err(err) = host.install_commands() {
                 tracing::warn!("could not install the commands: {err}");
             }
@@ -78,7 +91,10 @@ pub(super) fn verify(
                 s,
                 OutcomeKind::Updated,
                 &target.version,
-                format!("updated from {} to {}", previous.version, target.version),
+                with_told(
+                    format!("updated from {} to {}", previous.version, target.version),
+                    &told,
+                ),
                 host.now(),
             );
             s.installed_version = target.version.clone();
@@ -95,8 +111,17 @@ pub(super) fn verify(
                 target,
                 previous,
                 backup,
-                reason: format!("the new version did not answer: {reason}"),
+                reason,
             },
         ),
+    }
+}
+
+/// `detail` with what the machines' wait told, if anything.
+pub(super) fn with_told(detail: String, told: &[String]) -> String {
+    if told.is_empty() {
+        detail
+    } else {
+        format!("{}. {}.", detail.trim_end_matches('.'), told.join("; "))
     }
 }

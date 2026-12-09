@@ -19,7 +19,9 @@
 //!    a role's service is dumped on the role's own machines, and the
 //!    backup waits until each of them checked it.
 //! 5. **Apply**: keep the current package, put the new one, bring it up.
-//! 6. **Verify** that the expected version answers.
+//! 6. **Verify** that the expected version answers, every module of the
+//!    master is healthy, and every joined machine runs it healthy
+//!    ([`machines`]).
 //! 7. If not: **go back** to the previous package on the same database (the
 //!    migrations only add); if that fails too, **restore** the backup; if
 //!    that fails too, **critical**, and it warns.
@@ -34,6 +36,7 @@ use crate::state::{Modules, Outcome, OutcomeKind, Phase, State};
 
 mod apply;
 mod drain;
+mod machines;
 mod order;
 mod prepare;
 mod recover;
@@ -42,6 +45,7 @@ mod role_backup;
 
 use apply::{apply, verify};
 use drain::{back_up, drain};
+pub use machines::{Machine, MachineState, MACHINES_GRACE, MACHINES_POLL};
 pub use order::apply_order;
 use prepare::waiting;
 pub use recover::retry_restore;
@@ -163,6 +167,12 @@ pub trait Host {
     /// That it answers; with `version`, that quality-data answers that
     /// version (its own module's, decision 0014).
     fn healthy(&self, version: Option<&str>) -> Result<(), String>;
+    /// Where each joined machine of a role an installed module declares
+    /// stands against the installed version, as the core says it
+    /// ([`machines`]); `None` when the core does not say (an older one).
+    fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
+        Ok(None)
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
     /// The new package's commands, in the system.
     fn install_commands(&self) -> Result<(), String>;

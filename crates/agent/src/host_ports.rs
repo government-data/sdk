@@ -124,6 +124,11 @@ pub trait Api {
     ) -> Result<(), String> {
         Err("this API does not back up a role's volume".into())
     }
+    /// `GET /updater/v1/machines/rollout`: where each joined machine stands
+    /// against the installed version. An API without the call refuses.
+    fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
+        Err("this API does not say what the joined machines run".into())
+    }
     /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
     fn role_backup(
         &self,
