@@ -229,8 +229,11 @@ impl crate::host::Database for Postgres {
     }
 
     /// The database's service brought up alone (the host stopped every
-    /// module), then each database restored in one transaction, then the
-    /// modules' data.
+    /// module); every dump read back whole and naming its database before
+    /// anything is dropped; then each database dropped and created again
+    /// from its dump (owner, encoding, locale and grants as backed up), so
+    /// nothing a newer version made in it survives; then the modules'
+    /// data. A restore cut halfway is done again whole.
     fn restore(&self, backup: &Path) -> Result<(), String> {
         let list = std::fs::read_to_string(backup.join("databases"))
             .map_err(|e| format!("{} is not a whole backup: {e}", backup.display()))?;
@@ -253,14 +256,53 @@ impl crate::host::Database for Postgres {
             &self.service,
         ];
         self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        // Nothing is dropped before every dump was read back.
         for db in &databases {
-            let restore = r#"pg_restore -U "$POSTGRES_USER" -d "$1" --clean --if-exists --single-transaction"#;
+            self.check_restorable(&backup.join(format!("{db}.dump")), db)
+                .map_err(|e| format!("nothing was dropped: {e}"))?;
+        }
+        for db in &databases {
             let file = backup.join(format!("{db}.dump"));
-            self.run(&self.in_database(restore, &[db])?.stdin(&file))
+            self.run(&self.in_database(DROP, &[db])?)
+                .map_err(|e| format!("dropping {db} to restore it: {e}"))?;
+            self.run(&self.in_database(RESTORE, &[])?.stdin(&file))
                 .map_err(|e| format!("restoring {db}: {e}"))?;
         }
-        tracing::warn!(backup = %backup.display(), "database restored");
+        tracing::warn!(backup = %backup.display(), databases = databases.len(), "databases restored");
         self.data.restore(backup)
+    }
+}
+
+/// A database dropped, whoever is connected to it (no module runs while
+/// restoring). `$1` is a name [`check_database`] passed.
+const DROP: &str = r#"psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$1\" WITH (FORCE)""#;
+
+/// A dump restored as it was taken: `--create` makes its database from the
+/// dump's own entry (owner, encoding, locale, its grants and settings),
+/// then fills it; the first error stops it.
+const RESTORE: &str = r#"pg_restore -U "$POSTGRES_USER" -d postgres --create --exit-on-error"#;
+
+impl Postgres {
+    /// The dump at `file` reads back whole, holds something and creates
+    /// the database `db` (its `DATABASE` entry, listed with `--create`).
+    pub(crate) fn check_restorable(&self, file: &Path, db: &str) -> Result<(), String> {
+        let list = self.run(
+            &self
+                .in_database("pg_restore --list --create", &[])?
+                .stdin(file),
+        )?;
+        let creates = list.lines().any(|l| {
+            l.split_once(" DATABASE - ")
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .is_some_and(|name| name == db)
+        });
+        if !creates {
+            return Err(format!(
+                "{} does not create the database {db}",
+                file.display()
+            ));
+        }
+        self.check_dump(file)
     }
 }
 

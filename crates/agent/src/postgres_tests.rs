@@ -141,8 +141,14 @@ fn only_the_newest_backups_are_kept() {
     std::fs::remove_dir_all(r).unwrap();
 }
 
+/// Both databases' dumps, listed with `--create`.
+const CREATES: &str = ";\n; Archive created\n;\n\
+    3761; 1262 17234 DATABASE - orchestrator orchestrator\n\
+    4029; 1262 19534 DATABASE - quality quality\n\
+    215; 1259 16390 TABLE public items qd\n";
+
 #[test]
-fn a_restore_brings_up_the_database_alone_and_restores_each_in_one_transaction() {
+fn a_restore_checks_every_dump_then_drops_and_creates_each_database_from_it() {
     let r = root("restore");
     let backup = r.join("var/lib/quality-data/backups/20261121T120000000Z");
     std::fs::create_dir_all(&backup).unwrap();
@@ -160,29 +166,81 @@ fn a_restore_brings_up_the_database_alone_and_restores_each_in_one_transaction()
         .contains("quality.dump is missing"));
     std::fs::write(backup.join("quality.dump"), "d").unwrap();
 
-    let (p, fake) = postgres(&r, Fake::default());
+    let (p, fake) = postgres(&r, server(CREATES));
     p.restore(&backup).unwrap();
-    let restore = r#"exec -T postgres sh -c pg_restore -U "$POSTGRES_USER" -d "$1" --clean --if-exists --single-transaction sh"#;
+    let list = "exec -T postgres sh -c pg_restore --list --create sh";
+    let read = "exec -T postgres sh -c pg_restore --list sh";
+    let whole = "exec -T postgres sh -c pg_restore --file=/dev/null sh";
+    let drop_db = r#"exec -T postgres sh -c psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$1\" WITH (FORCE)" sh"#;
+    let restore = r#"exec -T postgres sh -c pg_restore -U "$POSTGRES_USER" -d postgres --create --exit-on-error sh"#;
     assert_eq!(
         ran(&fake),
         [
             "up --detach --no-build --wait --wait-timeout 300 postgres".to_string(),
-            format!("{restore} orchestrator"),
-            format!("{restore} quality"),
+            list.into(),
+            read.into(),
+            whole.into(),
+            list.into(),
+            read.into(),
+            whole.into(),
+            format!("{drop_db} orchestrator"),
+            restore.into(),
+            format!("{drop_db} quality"),
+            restore.into(),
         ]
     );
+    let cmds = fake.ran.borrow();
     assert_eq!(
-        fake.ran.borrow()[2].stdin.as_deref(),
+        cmds[4].stdin.as_deref(),
         Some(backup.join("quality.dump").as_path())
     );
+    assert_eq!(
+        cmds[10].stdin.as_deref(),
+        Some(backup.join("quality.dump").as_path())
+    );
+    drop(cmds);
 
+    // A failure stops it where it is: a retry does it again whole.
     let (p, _) = postgres(
         &r,
-        Fake::default().answer("-d \"$1\" --clean", Err("lock timeout")),
+        server(CREATES).answer("--exit-on-error", Err("relation already exists")),
     );
     assert!(p
         .restore(&backup)
         .unwrap_err()
-        .contains("restoring orchestrator: lock timeout"));
+        .contains("restoring orchestrator: relation already exists"));
+    std::fs::remove_dir_all(r).unwrap();
+}
+
+#[test]
+fn nothing_is_dropped_unless_every_dump_reads_back_and_creates_its_database() {
+    let r = root("restore-checked");
+    let backup = r.join("var/lib/quality-data/backups/20261121T120000000Z");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(backup.join("databases"), "orchestrator\nquality\n").unwrap();
+    std::fs::write(backup.join("orchestrator.dump"), "d").unwrap();
+    std::fs::write(backup.join("quality.dump"), "d").unwrap();
+    let dropped = |fake: &Fake| fake.lines().iter().any(|l| l.contains("DROP DATABASE"));
+
+    // A dump cut short.
+    let cut = server(CREATES).answer("--file=/dev/null", Err("unexpected end of file"));
+    let (p, fake) = postgres(&r, cut);
+    let err = p.restore(&backup).unwrap_err();
+    assert!(
+        err.contains("nothing was dropped") && err.contains("end of file"),
+        "{err}"
+    );
+    assert!(!dropped(&fake));
+
+    // A dump that does not create its database (only orchestrator's entry).
+    let one =
+        ";\n3761; 1262 17234 DATABASE - orchestrator orchestrator\n215; 1259 1 TABLE public t q\n";
+    let (p, fake) = postgres(&r, server(one));
+    let err = p.restore(&backup).unwrap_err();
+    assert!(
+        err.contains("does not create the database quality"),
+        "{err}"
+    );
+    assert!(!dropped(&fake));
     std::fs::remove_dir_all(r).unwrap();
 }

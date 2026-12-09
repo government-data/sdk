@@ -12,12 +12,16 @@
 #      and `pg_restore --file=/dev/null` (every byte of it).
 #   4. A dump cut short: whether `--list` notices, and whether a full read
 #      does.
-#   5. The data is changed (rows deleted, a table dropped, a table added),
-#      then restored from standard input with `--clean --if-exists
-#      --single-transaction`: the data is the dump's again, and the table
-#      the dump did not have is still there.
-#   6. A restore of a damaged dump fails and, being one transaction, leaves
-#      the database as it was.
+#   5. The data is changed (rows deleted, a table dropped, a table added,
+#      the database's grant changed), then, as the adapter restores: every
+#      dump read back and checked to create its database (`--list
+#      --create`), each database dropped (`WITH (FORCE)`, a session left
+#      open) and made again from its dump (`pg_restore -d postgres --create
+#      --exit-on-error`, from standard input): the data is the dump's
+#      again, the table the dump did not have is gone, and the database's
+#      owner, grants and extension are the dump's.
+#   6. A damaged dump fails the read-back the adapter does before it drops
+#      anything.
 #
 # The container (and its anonymous volume) is removed on exit, also on
 # failure. Run alone: no build at the same time (AGENTS.md).
@@ -99,7 +103,13 @@ SERVER="$(sql quality "show server_version")"
 DUMP_VERSION="$(in_pg pg_dump --version)"
 
 sql quality "create role qs_reader login password 'qs-verify'" >/dev/null
-sql quality "create database orchestrator owner qd" >/dev/null
+# As the agent provisions a module's database: its own role owns it, and
+# only that role connects.
+sql quality "create role orchestrator login password 'qs-verify'" >/dev/null
+sql quality "create database orchestrator owner orchestrator" >/dev/null
+sql quality "revoke connect, temporary on database orchestrator from public;
+  grant connect on database orchestrator to orchestrator" >/dev/null
+sql orchestrator "create extension pgcrypto" >/dev/null
 for db in quality orchestrator; do
   sql "$db" "create table items (id serial primary key, name text not null, amount numeric);
     create index items_name on items (name);
@@ -157,25 +167,58 @@ else
     "--list $LIST_CUT; full read: $(tail -1 "$WORK/cut.err")"
 fi
 
-# --- 5. Change, then restore ---------------------------------------------------
+# --- 5. Change, then restore as the adapter does ------------------------------
 
+# What a database's own entry carries: owner, grants, extensions.
+database_facts() {
+  sql quality "select format('%s|%s', pg_get_userbyid(datdba), datacl) from pg_database
+    where datname = '$1'"
+  sql "$1" "select string_agg(extname, ',' order by extname) from pg_extension"
+}
+FACTS_ORCH="$(database_facts orchestrator)"
 sql quality "delete from items where id % 2 = 0; drop view big_items;
   create table added_later (id int); insert into added_later values (1);
   select setval('items_id_seq', 99999);" >/dev/null
-sql orchestrator "drop table items cascade" >/dev/null
+sql orchestrator "drop table items cascade; create table added_later (id int)" >/dev/null
+sql quality "grant connect on database orchestrator to public" >/dev/null
+# A session left open on a database to drop.
+docker exec -d "$NAME" psql -U qd -d orchestrator -c "select pg_sleep(600)"
+sleep 1
+creates=0
 for db in quality orchestrator; do
-  in_pg pg_restore -U qd -d "$db" --clean --if-exists --single-transaction <"$WORK/$db.dump" \
-    2>"$WORK/restore-$db.err" || record FAIL "restore $db" "$(tail -1 "$WORK/restore-$db.err")"
+  if in_pg pg_restore --list --create <"$WORK/$db.dump" | grep -q " DATABASE - $db "; then
+    creates=$((creates + 1))
+  fi
+done
+if ((creates == 2)); then
+  record PASS "each dump creates its database (--list --create names it)"
+else
+  record FAIL "each dump creates its database"
+fi
+for db in quality orchestrator; do
+  {
+    in_pg psql -U qd -d postgres -v ON_ERROR_STOP=1 \
+      -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" >/dev/null &&
+      in_pg pg_restore -U qd -d postgres --create --exit-on-error <"$WORK/$db.dump"
+  } 2>"$WORK/restore-$db.err" || record FAIL "restore $db" "$(tail -1 "$WORK/restore-$db.err")"
 done
 if [[ "$(fingerprint quality)" == "$BEFORE_QUALITY" && "$(fingerprint orchestrator)" == "$BEFORE_ORCH" ]]; then
-  record PASS "restored from stdin with --clean --if-exists --single-transaction: rows, view and sequence are the dump's"
+  record PASS "dropped and created again from the dump: rows, view and sequence are the dump's"
 else
   record FAIL "restored data is the dump's"
 fi
-if [[ "$(sql quality "select count(*) from added_later")" == 1 ]]; then
-  record PASS "a table the dump does not have is kept by --clean"
+if [[ "$(sql quality "select count(*) from pg_class where relname = 'added_later'")" == 0 &&
+  "$(sql orchestrator "select count(*) from pg_class where relname = 'added_later'")" == 0 ]]; then
+  record PASS "a table the dump does not have is gone"
 else
-  record FAIL "a table the dump does not have is kept by --clean"
+  record FAIL "a table the dump does not have is gone"
+fi
+if [[ "$(database_facts orchestrator)" == "$FACTS_ORCH" ]]; then
+  record PASS "the database's owner, grants and extensions are the dump's" \
+    "$(echo "$FACTS_ORCH" | tr '\n' ' ')"
+else
+  record FAIL "the database's owner, grants and extensions are the dump's" \
+    "$(database_facts orchestrator | tr '\n' ' ') vs $(echo "$FACTS_ORCH" | tr '\n' ' ')"
 fi
 if [[ "$(sql quality "select has_table_privilege('qs_reader', 'items', 'select')")" == t ]]; then
   record PASS "grants come back with the restore"
@@ -183,17 +226,12 @@ else
   record FAIL "grants come back with the restore"
 fi
 
-# --- 6. A damaged restore changes nothing --------------------------------------
+# --- 6. A damaged dump is caught before anything is dropped --------------------
 
-sql quality "delete from items where id > 4000" >/dev/null
-AFTER_DELETE="$(fingerprint quality)"
-if in_pg pg_restore -U qd -d quality --clean --if-exists --single-transaction \
-  <"$WORK/cut.dump" >/dev/null 2>"$WORK/restore-cut.err"; then
-  record FAIL "restoring a cut dump fails" "it was restored"
-elif [[ "$(fingerprint quality)" == "$AFTER_DELETE" ]]; then
-  record PASS "restoring a cut dump fails and leaves the database as it was"
+if in_pg pg_restore --file=/dev/null <"$WORK/cut.dump" >/dev/null 2>&1; then
+  record FAIL "a cut dump fails the read-back before the drop" "it was read"
 else
-  record FAIL "restoring a cut dump leaves the database as it was"
+  record PASS "a cut dump fails the read-back the adapter does before it drops anything"
 fi
 
 # --- Summary --------------------------------------------------------------
