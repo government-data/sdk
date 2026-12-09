@@ -44,6 +44,7 @@ use apply::{apply, verify};
 use drain::{back_up, drain};
 pub use order::apply_order;
 use prepare::waiting;
+pub use recover::retry_restore;
 use recover::{restore, roll_back};
 pub use replica::{Replica, ReplicaState};
 pub use role_backup::{RoleBackup, ROLE_BACKUP_POLL};

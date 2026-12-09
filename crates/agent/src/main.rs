@@ -87,7 +87,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             other
                 if matches!(
                     a.command.as_deref(),
-                    Some("module" | "code" | "credentials" | "admin-link")
+                    Some("module" | "code" | "credentials" | "admin-link" | "restore")
                 ) =>
             {
                 a.rest.push(other.to_string())
@@ -121,6 +121,7 @@ fn main() -> ExitCode {
         Some("install") => install(paths, a.version.as_deref()),
         Some("run") => run(paths, a.every, a.once),
         Some("update") => update(paths, a.wait),
+        Some("restore") => restore(paths, &a.rest),
         Some("renew") => renew(paths, a.force),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
@@ -458,6 +459,42 @@ fn update(paths: &Paths, wait: bool) -> ExitCode {
             } else {
                 ExitCode::FAILURE
             }
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `qd restore [BACKUP]`: out of critical, under the agent's lock (the
+/// service stopped): the previous version put back and the backup
+/// restored; exit status 1 unless it ended restored.
+fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
+    let arg = match rest {
+        [] => None,
+        [backup] => Some(backup.as_str()),
+        _ => return usage("restore takes at most one backup"),
+    };
+    logs();
+    let done = agent::service::lock(paths)
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .and_then(|lock| {
+            let backup = agent::restore::backup(paths, arg)?;
+            let host = agent::service::assemble(paths)?;
+            let ended = agent::restore::retry(&host, &paths.state_file(), backup);
+            drop(lock);
+            ended
+        });
+    match done {
+        Ok(o) if o.kind == updater::state::OutcomeKind::Restored => {
+            println!("restored: {}", o.detail);
+            println!("start the service again: systemctl start quality-data-agent");
+            ExitCode::SUCCESS
+        }
+        Ok(o) => {
+            eprintln!("{:?}: {}", o.kind, o.detail);
+            ExitCode::FAILURE
         }
         Err(err) => {
             eprintln!("error: {err}");

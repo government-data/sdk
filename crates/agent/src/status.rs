@@ -51,7 +51,11 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                     last.from,
                     last.at.to_rfc3339()
                 ));
+                if matches!(s.phase, updater::state::Phase::Critical { .. }) {
+                    out.push_str(&format!("why:      {}\n", last.detail));
+                }
             }
+            out.push_str(&crate::restore::status_lines(s));
         }
         None => out.push_str("phase:    no state file yet (the service has not run)\n"),
     }

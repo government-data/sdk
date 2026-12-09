@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::{difference, enter, finish, leave_maintenance, outcome, Host, MAINTENANCE};
-use crate::state::{OutcomeKind, Phase, Previous, State, Target, CORE_MODULE};
+use crate::state::{OutcomeKind, Phase, Previous, State, Target};
 
 pub(super) fn apply(
     host: &dyn Host,
@@ -56,15 +56,9 @@ pub(super) fn apply(
     }
 }
 
-/// The version quality-data answers once `target` is up: its own
-/// module's, which a platform version that changes only other modules
-/// leaves as it was (decision 0014). The platform version if the target
-/// carries no such module.
+/// The version quality-data answers once `target` is up.
 fn core_version(target: &Target) -> &str {
-    target
-        .modules
-        .get(CORE_MODULE)
-        .map_or(target.version.as_str(), |m| m.version.as_str())
+    crate::state::core_version(&target.version, &target.modules)
 }
 
 pub(super) fn verify(

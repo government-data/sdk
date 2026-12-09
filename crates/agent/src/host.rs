@@ -165,20 +165,28 @@ impl AgentHost {
             detail,
         };
         let mut out = Vec::new();
-        let installed = self.adapters.compose.installed().ok().map(|i| i.version);
+        // The core answers its own module's version, which a platform
+        // version that changes only other modules leaves as it was: the
+        // same expectation as the engine's after applying.
+        let installed = self.adapters.compose.installed().ok().map(|i| {
+            let core = updater::state::core_version(&i.version, &i.modules).to_string();
+            (core, i.version)
+        });
         match (self.adapters.api.version(), installed) {
-            (Ok(v), Some(i)) if v == i => {
-                out.push(one(
-                    "core",
-                    Outcome::Pass,
-                    format!("answers {v}, the installed version"),
-                ));
+            (Ok(v), Some((core, platform))) if v == core => {
+                let detail = if core == platform {
+                    format!("answers {v}, the installed version")
+                } else {
+                    format!("answers {v}, its module's version in the installed {platform}")
+                };
+                out.push(one("core", Outcome::Pass, detail));
             }
-            (Ok(v), Some(i)) => out.push(one(
+            (Ok(v), Some((core, platform))) => out.push(one(
                 "core",
                 Outcome::Fail,
                 format!(
-                    "answers {v}, not the installed {i}: qd update, or install.sh again to resume"
+                    "answers {v}, not {core} (its module's version in the installed {platform}): \
+                     qd update, or install.sh again to resume"
                 ),
             )),
             (Ok(v), None) => out.push(one(

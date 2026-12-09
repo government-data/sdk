@@ -33,6 +33,17 @@ pub struct Module {
 /// it passes them to the host.
 pub type Modules = BTreeMap<String, Module>;
 
+/// The version quality-data answers at platform `version` with `modules`:
+/// its own module's, which a platform version that changes only other
+/// modules leaves as it was (decision 0014); the platform version when
+/// `modules` carries no such module. What the engine waits for after
+/// applying and what `qd doctor` expects are this one.
+pub fn core_version<'a>(version: &'a str, modules: &'a Modules) -> &'a str {
+    modules
+        .get(CORE_MODULE)
+        .map_or(version, |m| m.version.as_str())
+}
+
 /// A module's package of a target: downloaded and checked against its
 /// SHA-256 (decision 0003: one package per module).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

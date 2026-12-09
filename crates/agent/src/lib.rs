@@ -42,6 +42,7 @@ pub mod paths;
 pub mod postgres;
 pub mod registry;
 pub mod replicas;
+pub mod restore;
 pub mod role_backups;
 pub mod role_files;
 pub mod role_secrets;

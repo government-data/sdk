@@ -65,3 +65,29 @@ fn an_install_in_progress_and_no_state_file_are_said() {
     assert!(out.contains("no state file yet"), "{out}");
     assert!(!out.contains("modules:"), "{out}");
 }
+
+#[test]
+fn a_critical_update_says_why_and_how_out() {
+    let dir = root("critical");
+    let paths = Paths::under(&dir);
+    write(paths.installed_record(), RECORD);
+    write(
+        paths.state_file(),
+        r#"{"phase": "critical",
+            "target": {"version": "1.4.0", "modules": {}, "packages": []},
+            "previous": {"version": "1.3.0", "modules": {}, "packages": []},
+            "backup": "/var/lib/quality-data/backups/20261209T032257456Z",
+            "reason": "x",
+            "installed_version": "1.3.0",
+            "last": {"kind": "critical", "version": "1.4.0", "from": "1.3.0",
+                     "detail": "restoring the backup did not work either",
+                     "at": "2026-12-09T03:30:00Z"}}"#,
+    );
+    let out = report(&paths).unwrap();
+    assert!(out.contains("phase:    critical (to 1.4.0)\n"), "{out}");
+    assert!(
+        out.contains("why:      restoring the backup did not work either\n"),
+        "{out}"
+    );
+    assert!(out.contains("qd restore"), "{out}");
+}
