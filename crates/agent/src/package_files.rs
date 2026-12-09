@@ -154,6 +154,13 @@ impl Packages for PackageFiles {
         listing(package)
     }
 
+    /// Read in a scratch folder beside the releases' (`updater/module-check`,
+    /// as a module's add reads it), emptied before and after.
+    fn module_manifest(&self, package: &Path) -> Result<Option<module_manifest::Manifest>, String> {
+        let scratch = self.releases.with_file_name("module-check");
+        crate::modules::adapters::package_manifest(package, &scratch)
+    }
+
     /// `package` becomes `module`'s files. `remove` needs no work: a
     /// version's files are a directory of their own, so what the previous
     /// package had and this one has not is not there.

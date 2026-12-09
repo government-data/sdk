@@ -58,10 +58,22 @@ fn a_different_digest_of_the_shared_image_is_refused() {
 }
 
 #[test]
-fn modules_not_bound_by_a_requirement_at_that_version_may_differ() {
-    // Another version of the capability is not this provider's: the agent
-    // refuses that mismatch; the images are not compared.
-    check("1.5.0", &images('a', 'b'), &manifests(485)).unwrap();
+fn a_worker_requiring_another_trino_than_its_coordinator_ships_is_refused() {
+    for engine in ['a', 'b'] {
+        let err = check("1.5.0", &images(engine, 'a'), &manifests(483)).unwrap_err();
+        assert!(err.starts_with("1.5.0 cannot be published"), "{err}");
+        assert!(
+            err.contains(
+                "query-trino 0.1.0 requires trino-cluster 483, and engine-trino 0.1.0 provides \
+                 trino-cluster 484"
+            ),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn modules_not_bound_by_a_requirement_may_differ() {
     // An image only one of them names is not shared.
     let mut only = images('a', 'a');
     only.get_mut("query-trino")

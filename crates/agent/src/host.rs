@@ -28,7 +28,7 @@ use updater::engine::{
     CloudError, Drain, Host, Installed, Offer, OfferedPackage, Replica, RoleBackup,
 };
 use updater::policy::Orders;
-use updater::state::{Modules, Outcome, State};
+use updater::state::{ModulePackage, Modules, Outcome, State};
 
 pub use crate::installed_module::{Features, InLanguages, InstalledModule, ModuleMenu};
 
@@ -313,6 +313,23 @@ impl Host for AgentHost {
     }
     fn pull_images(&self, offer: &Offer) -> Result<(), String> {
         self.adapters.cloud.pull_images(offer)
+    }
+    fn check_packages(&self, packages: &[ModulePackage]) -> Result<(), String> {
+        let mut release = Vec::new();
+        for p in packages {
+            if let Some(m) = self.adapters.packages.module_manifest(&p.path)? {
+                release.push(m);
+            }
+        }
+        let skews = module_manifest::skewed(&release);
+        if skews.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "a required capability's version differs from its provider's: {}",
+                skews.join("; ")
+            ))
+        }
     }
     fn orders(&self) -> Orders {
         self.adapters.api.orders()

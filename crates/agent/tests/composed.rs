@@ -14,10 +14,10 @@ use agent::paths::Paths;
 use chrono::{DateTime, TimeZone, Utc};
 use module_manifest::Manifest;
 use updater::engine::{
-    advance, CloudError, Drain, Installed, Offer, OfferedPackage, Replica, ReplicaState, Who,
+    advance, CloudError, Drain, Host, Installed, Offer, OfferedPackage, Replica, ReplicaState, Who,
 };
 use updater::policy::Orders;
-use updater::state::{Module, Modules, Outcome, OutcomeKind, Phase, State};
+use updater::state::{Module, ModulePackage, Modules, Outcome, OutcomeKind, Phase, State};
 
 /// What every fake shares: what was called, and what runs.
 #[derive(Default)]
@@ -36,6 +36,8 @@ struct World {
     /// quality-data lists `role-secrets`, and its manifest declares a role
     /// with a secret.
     role_secrets: Cell<bool>,
+    /// Each downloaded package's `module.yaml`, by its path.
+    package_manifests: RefCell<BTreeMap<PathBuf, String>>,
 }
 
 impl World {
@@ -181,6 +183,11 @@ impl Packages for FakePackages {
     }
     fn manifest(&self, _p: &Path) -> Result<Vec<String>, String> {
         Ok(vec!["compose.yml".into()])
+    }
+    fn module_manifest(&self, p: &Path) -> Result<Option<Manifest>, String> {
+        let text = self.0.package_manifests.borrow().get(p).cloned();
+        text.map(|t| Manifest::parse(&t).map_err(|e| e.to_string()))
+            .transpose()
     }
     fn put(&self, module: &str, p: &Path, _remove: &[String]) -> Result<(), String> {
         self.0
@@ -452,4 +459,50 @@ fn a_role_s_secrets_follow_the_modules_list_only_for_a_core_that_takes_them() {
     assert!(calls[0].starts_with("api:modules:"), "{calls:?}");
     assert_eq!(calls[1], "api:role-secrets:core:worker=invented-value");
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn packages_whose_trino_releases_differ_are_refused_naming_both() {
+    let (world, host, root) = host("trino-skew");
+    let engine = |trino: u32| {
+        format!(
+            "name: engine-trino\nversion: 0.1.4\nprovides:\n  capabilities:\n    \
+             - {{ name: trino-cluster, version: {trino}, protocols: [trino-internal] }}\n"
+        )
+    };
+    let query = "name: query-trino\nversion: 0.2.2\nrequires:\n  capabilities:\n    \
+                 - { name: trino-cluster, version: 484, protocols: [trino-internal] }\n";
+    let packages = [
+        ModulePackage {
+            module: "engine-trino".into(),
+            path: "/packages/engine-trino.tar.gz".into(),
+        },
+        ModulePackage {
+            module: "query-trino".into(),
+            path: "/packages/query-trino.tar.gz".into(),
+        },
+        // A package without a manifest is not checked.
+        ModulePackage {
+            module: "docs".into(),
+            path: "/packages/docs.tar.gz".into(),
+        },
+    ];
+    let put = |trino: u32| {
+        *world.package_manifests.borrow_mut() = BTreeMap::from([
+            (packages[0].path.clone(), engine(trino)),
+            (packages[1].path.clone(), query.to_string()),
+        ]);
+    };
+    put(484);
+    host.check_packages(&packages).unwrap();
+    put(483);
+    let err = host.check_packages(&packages).unwrap_err();
+    assert!(
+        err.contains(
+            "query-trino 0.2.2 requires trino-cluster 484, and engine-trino 0.1.4 provides \
+             trino-cluster 483"
+        ),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(root);
 }
