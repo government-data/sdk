@@ -165,8 +165,17 @@ impl ModuleData {
                 }
             }
             for v in &data.volumes {
+                let t = std::time::Instant::now();
                 pieces.push(self.back_up_volume(dir, &m.name, v)?);
+                tracing::info!(
+                    phase = "backing_up",
+                    module = %m.name,
+                    volume = %v.name,
+                    duration_ms = crate::log_tail::millis(t),
+                    "volume copied and checked"
+                );
             }
+            let keys = data.keys.len() + m.secrets.generate.iter().filter(|g| g.critical).count();
             for k in &data.keys {
                 pieces.push(self.back_up_key(dir, &m.name, &k.path)?);
             }
@@ -174,6 +183,14 @@ impl ModuleData {
             for g in m.secrets.generate.iter().filter(|g| g.critical) {
                 let key = format!("secrets/{}", g.name);
                 pieces.push(self.back_up_key(dir, &m.name, &key)?);
+            }
+            if keys > 0 {
+                tracing::info!(
+                    phase = "backing_up",
+                    module = %m.name,
+                    keys,
+                    "keys copied and checked"
+                );
             }
         }
         let json = serde_json::to_vec_pretty(&pieces).map_err(|e| e.to_string())?;

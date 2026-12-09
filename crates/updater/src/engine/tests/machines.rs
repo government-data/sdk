@@ -11,6 +11,7 @@ fn machine(name: &str, state: MachineState, required: bool) -> Machine {
         role: "lake".into(),
         required,
         state,
+        logs: None,
     }
 }
 

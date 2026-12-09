@@ -51,8 +51,19 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                     last.from,
                     last.at.to_rfc3339()
                 ));
-                if matches!(s.phase, updater::state::Phase::Critical { .. }) {
-                    out.push_str(&format!("why:      {}\n", last.detail));
+                // Why it did not update: the cause and the failing
+                // containers' last lines, indented under it.
+                let failed = !matches!(last.kind, updater::state::OutcomeKind::Updated);
+                if failed || matches!(s.phase, updater::state::Phase::Critical { .. }) {
+                    let mut lines = last.detail.lines();
+                    out.push_str(&format!("why:      {}\n", lines.next().unwrap_or_default()));
+                    for line in lines {
+                        if line.is_empty() {
+                            out.push('\n');
+                        } else {
+                            out.push_str(&format!("          {line}\n"));
+                        }
+                    }
                 }
             }
             out.push_str(&crate::restore::status_lines(s));

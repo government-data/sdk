@@ -34,6 +34,7 @@ use crate::command::{Cmd, Runner};
 pub mod dashboards;
 mod health;
 mod hosts;
+mod logs;
 mod mail;
 mod master;
 mod one;
@@ -63,6 +64,9 @@ pub struct DockerCompose {
     /// How long a recreated module is watched after its `up` for a
     /// container that crashes and restarts ([`started`]).
     pub settle: std::time::Duration,
+    /// The failing containers' last lines kept since last taken
+    /// ([`logs`]).
+    pub(crate) failure_logs: std::cell::RefCell<Vec<String>>,
 }
 
 impl std::fmt::Debug for DockerCompose {
@@ -187,6 +191,7 @@ impl DockerCompose {
             } else {
                 std::time::Duration::from_secs(5)
             },
+            failure_logs: std::cell::RefCell::default(),
         }
     }
 

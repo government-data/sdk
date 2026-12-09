@@ -57,6 +57,10 @@ pub trait Compose {
     fn menu_icon(&self, _module: &str, _manifest: &Manifest) -> Option<String> {
         None
     }
+    /// The failing containers' last lines kept since last taken.
+    fn take_failure_logs(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The database: back up, check the backup, restore.

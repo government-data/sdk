@@ -35,6 +35,37 @@ impl Cmd {
         self
     }
 
+    /// How an error names it: for `docker compose`, the project and what
+    /// follows its options (`docker compose -p core up --detach …`), not
+    /// the files' paths; at most 120 characters.
+    pub fn short(&self) -> String {
+        let mut args = self.args.iter().map(String::as_str);
+        let named = if self.program.ends_with("docker")
+            && self.args.first().map(String::as_str) == Some("compose")
+        {
+            args.next();
+            let mut out = vec!["docker compose".to_string()];
+            let mut rest: Vec<&str> = Vec::new();
+            while let Some(a) = args.next() {
+                match a {
+                    "--project-name" => out.push(format!("-p {}", args.next().unwrap_or_default())),
+                    "--project-directory" | "--file" | "--env-file" => {
+                        args.next();
+                    }
+                    other => {
+                        rest.push(other);
+                        rest.extend(args.by_ref());
+                    }
+                }
+            }
+            out.extend(rest.into_iter().map(str::to_string));
+            out.join(" ")
+        } else {
+            self.line()
+        };
+        named.chars().take(120).collect()
+    }
+
     /// The program and its arguments, as errors and fakes name it.
     pub fn line(&self) -> String {
         std::iter::once(self.program.as_str())
@@ -57,7 +88,7 @@ pub struct System;
 impl Runner for System {
     fn run(&self, cmd: &Cmd) -> Result<String, String> {
         use std::os::unix::fs::OpenOptionsExt;
-        let what = || cmd.line().chars().take(120).collect::<String>();
+        let what = || cmd.short();
         let mut c = Command::new(&cmd.program);
         c.args(&cmd.args).stderr(Stdio::piped());
         c.stdin(match &cmd.stdin {
@@ -83,13 +114,15 @@ impl Runner for System {
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
         }
-        let said = String::from_utf8_lossy(&out.stderr);
-        let said = said.trim();
-        let tail: String = said
-            .chars()
-            .skip(said.chars().count().saturating_sub(600))
-            .collect();
-        Err(format!("{} failed ({}): {tail}", what(), out.status))
+        // Compose's progress lines left out: its error lines, the last
+        // that fit, from the end (gap 8 of the update tests).
+        let said = crate::log_tail::said(&String::from_utf8_lossy(&out.stderr), 800);
+        Err(format!(
+            "{} failed ({}): {}",
+            what(),
+            out.status,
+            crate::log_tail::redact(&said)
+        ))
     }
 }
 

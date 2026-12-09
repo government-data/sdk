@@ -91,3 +91,24 @@ fn a_critical_update_says_why_and_how_out() {
     );
     assert!(out.contains("qd restore"), "{out}");
 }
+
+#[test]
+fn a_failed_outcome_says_why_with_its_lines_indented() {
+    let dir = root("why");
+    let paths = Paths::under(&dir);
+    write(paths.installed_record(), RECORD);
+    write(
+        paths.state_file(),
+        r#"{"phase": "idle", "installed_version": "1.3.0", "last": {"kind": "rolled_back",
+        "version": "1.4.0", "from": "1.3.0", "at": "2026-12-09T10:00:00Z",
+        "detail": "could not apply: core: postgres exited.\n\nLast lines of core-postgres-1 (restarting):\nFATAL: incompatible"}}"#,
+    );
+    let out = report(&paths).unwrap();
+    assert!(
+        out.contains(
+            "why:      could not apply: core: postgres exited.\n\n          \
+             Last lines of core-postgres-1 (restarting):\n          FATAL: incompatible\n"
+        ),
+        "{out}"
+    );
+}

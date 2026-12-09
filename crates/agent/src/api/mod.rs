@@ -300,6 +300,8 @@ impl Api for UpdaterApi {
             state: String,
             #[serde(default)]
             detail: Option<String>,
+            #[serde(default)]
+            logs: Option<String>,
         }
         #[derive(serde::Deserialize)]
         struct Answer {
@@ -316,6 +318,7 @@ impl Api for UpdaterApi {
                 name: m.name,
                 role: m.role,
                 required: m.required,
+                logs: m.logs.filter(|l| !l.trim().is_empty()),
             })
             .collect())
     }

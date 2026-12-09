@@ -69,6 +69,10 @@ pub struct Machine {
     /// Approved: it must follow. Draining: it only tells.
     pub required: bool,
     pub state: MachineState,
+    /// When it failed: its failing containers' last lines, as the machine
+    /// reported them (bounded and masked there); the host keeps them for
+    /// the outcome ([`Host::failure_logs`]).
+    pub logs: Option<String>,
 }
 
 /// Wait until every required machine runs the installed version, from
@@ -81,6 +85,14 @@ pub(super) fn wait_machines(
     since: DateTime<Utc>,
     timeout: Duration,
 ) -> Result<Vec<String>, String> {
+    let started = std::time::Instant::now();
+    let mut followed: Vec<String> = Vec::new();
+    let mut warned: Option<std::time::Instant> = None;
+    let version = s
+        .phase
+        .target()
+        .map(|t| t.version.clone())
+        .unwrap_or_default();
     loop {
         let waited = (host.now() - since).to_std().unwrap_or_default();
         let graced = waited >= MACHINES_GRACE;
@@ -93,7 +105,11 @@ pub(super) fn wait_machines(
             }
             Ok(Some(machines)) => machines,
             Err(err) => {
-                tracing::warn!("could not ask what the joined machines run: {err}");
+                // At most every 30 s: the core restarts with the update.
+                if warned.is_none_or(|t| t.elapsed() >= super::QUIET) {
+                    warned = Some(std::time::Instant::now());
+                    tracing::warn!("could not ask what the joined machines run: {err}");
+                }
                 if waited >= timeout {
                     return Err(format!(
                         "could not tell whether the joined machines run it: {err}"
@@ -108,9 +124,15 @@ pub(super) fn wait_machines(
         for m in &machines {
             let who = format!("{} ({})", m.name, m.role);
             match (&m.state, m.required) {
-                (MachineState::Current, _) => {}
+                (MachineState::Current, _) => {
+                    if !followed.contains(&m.name) {
+                        followed.push(m.name.clone());
+                        say(s, &version, m, started, None);
+                    }
+                }
                 (MachineState::Failed(why), true) => {
-                    return Err(format!("machine {who} does not run it healthy: {why}"))
+                    say(s, &version, m, started, Some(why));
+                    return Err(format!("machine {who} does not run it healthy: {why}"));
                 }
                 (MachineState::Failed(why), false) => {
                     told.push(format!("{who}, draining, is not healthy: {why}"))
@@ -152,5 +174,21 @@ pub(super) fn wait_machines(
             host.save(s)?;
         }
         host.wait(MACHINES_POLL);
+    }
+}
+
+/// A machine's line: it runs the version healthy (INFO), or why not
+/// (WARN), with how long after the wait began.
+fn say(s: &State, version: &str, m: &Machine, started: std::time::Instant, why: Option<&String>) {
+    let (phase, ms) = (s.phase.name(), super::millis(started));
+    match why {
+        None => tracing::info!(
+            version, phase, machine = %m.name, role = %m.role, duration_ms = ms,
+            "machine runs it healthy"
+        ),
+        Some(why) => tracing::warn!(
+            version, phase, machine = %m.name, role = %m.role, duration_ms = ms, cause = %why,
+            "machine does not run it healthy"
+        ),
     }
 }

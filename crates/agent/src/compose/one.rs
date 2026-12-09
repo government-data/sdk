@@ -42,25 +42,38 @@ impl DockerCompose {
     /// something of it is down, started again without being recreated.
     /// Whether it was recreated.
     pub fn start_one(&self, module: &str) -> Result<bool, String> {
+        let t = std::time::Instant::now();
+        let ms = || u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
         let kept = self.started().get(module).cloned();
         let unchanged =
             matches!((self.fingerprint(module), kept), (Ok(now), Some(kept)) if now == kept);
         if !unchanged {
             let recreated = self.up_recreated(module)?;
             if recreated {
-                tracing::info!(%module, "recreated: its package, images, settings or secrets changed");
+                tracing::info!(
+                    %module,
+                    step = "recreated",
+                    duration_ms = ms(),
+                    "recreated: its package, images, settings or secrets changed"
+                );
             }
             return Ok(recreated);
         }
         let sick = self.sick(module)?;
         if sick.is_empty() {
-            tracing::info!(%module, "unchanged: left running");
+            tracing::info!(%module, step = "kept", duration_ms = ms(), "unchanged: left running");
             return Ok(false);
         }
-        tracing::info!(%module, "unchanged, started again ({})", sick.join("; "));
         if self.up_args(module, false)? {
             self.settled(module)?;
         }
+        tracing::info!(
+            %module,
+            step = "started",
+            duration_ms = ms(),
+            "unchanged, started again ({})",
+            sick.join("; ")
+        );
         Ok(false)
     }
 

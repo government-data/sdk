@@ -606,7 +606,7 @@ fn the_joined_machines_are_read_with_their_state() {
         "GET /updater/v1/machines/rollout",
         200,
         r#"{"machines":[
-            {"name":"lake-1","role":"lake","required":true,"state":"failed","detail":"x","revision":"r"},
+            {"name":"lake-1","role":"lake","required":true,"state":"failed","detail":"x","logs":"Last lines of lake-rustfs-gate-1:\nboom","revision":"r"},
             {"name":"w","role":"trino-worker","required":false,"state":"resting","revision":"r"}]}"#,
     )]);
     assert_eq!(
@@ -617,12 +617,14 @@ fn the_joined_machines_are_read_with_their_state() {
                 role: "lake".into(),
                 required: true,
                 state: MachineState::Failed("x".into()),
+                logs: Some("Last lines of lake-rustfs-gate-1:\nboom".into()),
             },
             Machine {
                 name: "w".into(),
                 role: "trino-worker".into(),
                 required: false,
                 state: MachineState::Other("resting".into()),
+                logs: None,
             },
         ]
     );

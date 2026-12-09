@@ -48,6 +48,33 @@ fn if_the_new_one_does_not_even_start_it_goes_back_too() {
     run(&f, &mut s, Who::Person);
     assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::RolledBack);
     assert_eq!(*f.up.borrow(), "1.2.0");
+    // The cause first, then the failing container's last lines.
+    let detail = &s.last.as_ref().unwrap().detail;
+    assert!(
+        detail.starts_with("could not apply: compose up failed. It went back to 1.2.0"),
+        "{detail}"
+    );
+    assert!(
+        detail.ends_with("\n\nLast lines of core-postgres-1 (restarting):\nFATAL: 1.3.0 refused"),
+        "{detail}"
+    );
+    assert!(f.logs.borrow().is_empty(), "taken");
+}
+
+#[test]
+fn an_outcome_s_detail_is_bounded_keeping_the_cause_and_the_last_lines() {
+    use crate::engine::{with_logs, DETAIL_MAX};
+    let lines: Vec<String> = (0..400).map(|i| format!("line {i}")).collect();
+    let block = format!("Last lines of a-1 (exited):\n{}", lines.join("\n"));
+    let detail = with_logs("why", &[block.clone(), block]);
+    assert!(detail.chars().count() <= DETAIL_MAX, "{}", detail.len());
+    assert!(detail.starts_with("why\n\nLast lines of a-1 (exited):\n…\n"));
+    assert!(detail.ends_with("line 399"), "the last lines kept");
+    assert_eq!(detail.matches("Last lines of a-1").count(), 2);
+    let long = "x".repeat(5000);
+    let cut = with_logs(&long, &[]);
+    assert_eq!(cut.chars().count(), 1500);
+    assert_eq!(with_logs("why", &[]), "why");
 }
 
 #[test]
