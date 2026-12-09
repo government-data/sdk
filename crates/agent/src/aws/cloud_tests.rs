@@ -33,6 +33,7 @@ fn cloud(aws: &FakeAws, name: &str) -> (AwsCloud, Recorder) {
         installation: "inst-0001".into(),
         bucket: Bucket::new(account.clone(), "releases"),
         ecr: Ecr::new(account),
+        agents_dir: index.seen.parent().unwrap().join("agents"),
         index,
         packages_dir,
         puller: Box::new(recorder.clone()),

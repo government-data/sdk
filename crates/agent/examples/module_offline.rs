@@ -92,6 +92,7 @@ impl ModuleHost for Offline {
             }],
             notes: String::new(),
             registry: None,
+            agent: None,
         })
     }
     fn download(&self, _o: &Offer, _p: &OfferedPackage) -> Result<PathBuf, String> {

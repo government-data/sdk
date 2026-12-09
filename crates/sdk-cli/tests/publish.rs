@@ -561,3 +561,52 @@ fn a_requirer_mirroring_another_digest_of_its_provider_s_image_is_refused() {
     .unwrap();
     assert_eq!(done.sequence, 1);
 }
+
+#[test]
+fn the_agent_a_version_ships_is_uploaded_under_its_sha256_and_named_in_the_index() {
+    let d = dir("publish-agent");
+    std::fs::write(d.join("qd.tar.gz"), b"p").unwrap();
+    std::fs::write(d.join("agent"), b"agent binary").unwrap();
+    let text = format!(
+        r#"
+version = "1.4.0"
+upgrade_from = ">=1.3.0, <1.4.0"
+[rollout]
+percent = 100
+[modules.core]
+version = "1.4.0"
+package = "qd.tar.gz"
+[modules.core.images]
+api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
+[agent]
+version = "0.26.0"
+[agent.binaries]
+x86_64 = "agent"
+"#
+    );
+    let r = parse(&text, &d).unwrap();
+    std::fs::remove_dir_all(d).unwrap();
+    let m = Memory::default();
+    let done = publish(
+        &m,
+        &signer(1),
+        &Ecr::default(),
+        &key(1),
+        Channel::Stable,
+        r,
+        at(0),
+    )
+    .unwrap();
+    let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"agent binary"));
+    let key_of = format!("agents/x86_64/{sha}");
+    assert_eq!(
+        done.uploaded,
+        ["packages/core/1.4.0.tar.gz", key_of.as_str()]
+    );
+    assert_eq!(m.objects.borrow()[&key_of], b"agent binary");
+    let index = stored_index(&m);
+    let agent = index.versions[0].agent.as_ref().unwrap();
+    assert_eq!(agent.version.to_string(), "0.26.0");
+    assert_eq!(agent.binaries["x86_64"].key, key_of);
+    assert_eq!(agent.binaries["x86_64"].sha256, sha);
+}

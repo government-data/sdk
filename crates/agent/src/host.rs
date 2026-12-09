@@ -74,6 +74,11 @@ pub struct AgentHost {
     /// The joined machines' failing containers' lines, as their reports
     /// said them, until the engine takes them.
     machine_logs: RefCell<Vec<String>>,
+    /// The running agent, which replaces itself with the release's (the
+    /// service only, gap 6); none: it keeps itself.
+    self_update: Option<crate::self_update::SelfUpdate>,
+    /// It put the release's agent in its place: the service stops.
+    restart: Cell<bool>,
 }
 
 /// The registry's token: when it is due, where it comes from and goes.
@@ -98,7 +103,15 @@ impl AgentHost {
             told_anew: Cell::new(false),
             registry: None,
             machine_logs: RefCell::default(),
+            self_update: None,
+            restart: Cell::new(false),
         }
+    }
+
+    /// The service's host: it replaces itself with the release's agent.
+    pub fn with_self_update(mut self, me: crate::self_update::SelfUpdate) -> Self {
+        self.self_update = Some(me);
+        self
     }
 
     /// The service's host: it keeps the registry's token handed.
@@ -330,6 +343,23 @@ impl Host for AgentHost {
                 skews.join("; ")
             ))
         }
+    }
+    fn download_agent(&self, agent: &updater::engine::OfferedAgent) -> Result<PathBuf, String> {
+        self.adapters.cloud.download_agent(agent)
+    }
+    fn agent_step(&self, agent: &updater::state::TargetAgent) -> updater::engine::AgentStep {
+        use updater::engine::AgentStep;
+        let Some(me) = &self.self_update else {
+            return AgentStep::Current;
+        };
+        let step = me.step(agent);
+        if step == AgentStep::Restart {
+            self.restart.set(true);
+        }
+        step
+    }
+    fn restart_requested(&self) -> bool {
+        self.restart.get()
     }
     fn orders(&self) -> Orders {
         self.adapters.api.orders()

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use index_model::{Channel, Index, IndexError, IndexKey, PlatformVersion};
 use semver::Version;
-use updater::engine::{CloudError, Offer, OfferedPackage};
+use updater::engine::{CloudError, Offer, OfferedAgent, OfferedPackage};
 use updater::state::{Module, Modules};
 
 use super::client::{AwsError, Bucket};
@@ -87,6 +87,7 @@ pub fn offer(index: &Index, installed: &str, installation: &str) -> Result<Offer
             packages: Vec::new(),
             notes: String::new(),
             registry: None,
+            agent: None,
         },
     })
 }
@@ -145,12 +146,23 @@ fn to_offer(v: &PlatformVersion) -> Offer {
             requires: m.requires.clone(),
         })
         .collect();
+    // The agent it ships for this machine's architecture (gap 6).
+    let agent = v.agent.as_ref().and_then(|a| {
+        a.binaries
+            .get(std::env::consts::ARCH)
+            .map(|b| OfferedAgent {
+                version: a.version.to_string(),
+                key: b.key.clone(),
+                sha256: b.sha256.clone(),
+            })
+    });
     Offer {
         version: v.version.to_string(),
         modules,
         packages,
         notes: v.notes.clone(),
         registry: None,
+        agent,
     }
 }
 

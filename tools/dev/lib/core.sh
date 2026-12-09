@@ -17,6 +17,8 @@
 # Also: the core's labelled metrics ports (core_metrics) and `core-update`,
 # which puts a running platform's core on a checkout's images.
 
+# QD_DEV_CORE_BUILD=TAG names the build of qd-node (`qd-node version`,
+# what a joined machine reports), so two builds of one version are told apart.
 core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
   local dir=$1 v ctx="$DEV/build/core" tag
   v="$(tr -d '[:space:]' <"$dir/version.txt")"
@@ -26,7 +28,7 @@ core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
   local cpus="${QD_DEV_BUILD_CPUS:-2}"
   say "building the core's server and node-agent from $dir in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g})"
   nice -n 19 ionice -c3 docker run --rm --name qd-dev-build-core --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
-    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -e "APP_VERSION=$v" -v "$dir:/src:ro" -v qd-dev-cargo:/cargo \
+    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -e "APP_VERSION=$v" -e "QD_BUILD=${QD_DEV_CORE_BUILD:-}" -v "$dir:/src:ro" -v qd-dev-cargo:/cargo \
     -v qd-dev-target-core:/target -w /src "$RUST_BUILDER" \
     cargo build --release --locked -p server -p node-agent --target-dir /target >&2 ||
     die "the core's server did not build"

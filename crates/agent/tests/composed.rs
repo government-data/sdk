@@ -77,6 +77,7 @@ impl Cloud for FakeCloud {
             }],
             notes: String::new(),
             registry: None,
+            agent: None,
         })
     }
     fn report(&self, o: &Outcome) {

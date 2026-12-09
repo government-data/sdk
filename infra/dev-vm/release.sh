@@ -10,6 +10,8 @@
 #
 #   infra/dev-vm/release.sh publish [VERSION]   # make and publish a version in Floci
 #   infra/dev-vm/release.sh agent               # sync the sdk to the master, build the agent there
+#                                               # (QD_DEV_AGENT_BUILD=TAG names the build); the next
+#                                               # publish ships it, the agents update themselves
 #   infra/dev-vm/release.sh master [VERSION]    # install.sh on the master (the enrolment signed here)
 #   infra/dev-vm/release.sh status
 set -euo pipefail
@@ -45,10 +47,21 @@ cmd_publish() {
 
 cmd_agent() {
   on "$MASTER" mkdir -p src
-  rsync -az --delete -e "${SSH[*]}" --exclude /target/ --exclude node_modules/ --exclude .terraform/ \
+  # By content, without the files' times: a changed file gets a new time
+  # there, so cargo builds it again (with the times kept, an older checkout
+  # would look built).
+  rsync -rlpz --checksum --delete -e "${SSH[*]}" --exclude /target/ --exclude node_modules/ --exclude .terraform/ \
     --exclude '*.tfstate*' --exclude /infra/dev-vm/.ssh/ --exclude .claude/ "$SDK/" "$MASTER:src/sdk/"
-  on "$MASTER" '. ~/.cargo/env && cd src/sdk && nice cargo build -q -j "$(nproc)" -p agent --bin quality-data-agent'
-  say "agent built on $MASTER"
+  # QD_BUILD names the build in its version line (`qd version`), so two
+  # builds of one version are told apart.
+  on "$MASTER" ". ~/.cargo/env && cd src/sdk && \
+QD_BUILD='${QD_DEV_AGENT_BUILD:-}' nice cargo build -q -j \"\$(nproc)\" -p agent --bin quality-data-agent && \
+mkdir -p target/qd-agent && strip -o target/qd-agent/quality-data-agent target/debug/quality-data-agent && \
+target/qd-agent/quality-data-agent version"
+  # The agent a published version ships (floci_release.sh's [agent]).
+  mkdir -p "$FD/agent/x86_64"
+  scp -q -F "$HERE/.ssh/config" "$MASTER:src/sdk/target/qd-agent/quality-data-agent" "$FD/agent/x86_64/quality-data-agent"
+  say "agent built on $MASTER: $FD/agent/x86_64/quality-data-agent ships with the next publish"
 }
 
 cmd_master() {
@@ -80,7 +93,7 @@ EOF
 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
 QD_SIGNING_HELPER_SHA256=\$(sha256sum qd-install/aws_signing_helper | cut -d' ' -f1) \
 src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem --machine-name $MASTER \
---agent src/sdk/target/debug/quality-data-agent --signing-helper qd-install/aws_signing_helper \
+--agent src/sdk/target/qd-agent/quality-data-agent --signing-helper qd-install/aws_signing_helper \
 --version $version --address 10.80.0.10"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"

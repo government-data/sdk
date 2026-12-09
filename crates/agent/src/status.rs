@@ -26,6 +26,7 @@ pub fn report(paths: &Paths) -> Result<String, String> {
     if let Some(r) = &record {
         out.push_str(&format!("version:  {}\n", r.now.version));
     }
+    out.push_str(&agent_lines(paths));
     if let Some(p) = &installing {
         out.push_str(&format!(
             "install:  {} in progress, next step {}\n",
@@ -98,3 +99,33 @@ fn read_record(paths: &Paths) -> Result<Option<Record>, String> {
 #[cfg(test)]
 #[path = "status_tests.rs"]
 mod tests;
+
+/// The agent's own line (gap 6): its version, its last replacement, and a
+/// release's agent that did not take over.
+fn agent_lines(paths: &Paths) -> String {
+    use crate::self_update::{reason, version, Record};
+    let home = paths.agent_home();
+    let mut out = format!("agent:    {}", version());
+    if let Some(r) = Record::read(&home.join("replaced")) {
+        out.push_str(&format!(
+            " (replaced itself at {}, from {})",
+            r.get("at").unwrap_or("?"),
+            r.get("from_version").unwrap_or("?")
+        ));
+    }
+    out.push('\n');
+    if home.join("pending").exists() {
+        out.push_str("          a release's agent is on trial (pending)\n");
+    }
+    for name in ["rolled-back.new", "rolled-back"] {
+        if let Some(r) = Record::read(&home.join(name)) {
+            out.push_str(&format!(
+                "          the release's agent {} did not take over: {}\n",
+                r.get("to_version").unwrap_or("?"),
+                reason(&r)
+            ));
+            break;
+        }
+    }
+    out
+}

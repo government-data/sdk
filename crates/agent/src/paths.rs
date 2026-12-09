@@ -145,6 +145,18 @@ impl Paths {
         self.data.join("updater/packages")
     }
 
+    /// The release agents downloaded, each named by its SHA-256 (gap 6).
+    pub fn agents_dir(&self) -> PathBuf {
+        self.data.join("updater/agents")
+    }
+
+    /// Where the agent's service runs it from, so that it can replace
+    /// itself (gap 6): `/var/lib/quality-data/agent`, with the binary, the
+    /// previous one and the records of a replacement (`self_update`).
+    pub fn agent_home(&self) -> PathBuf {
+        self.data.join("agent")
+    }
+
     /// The copy of the previous package, to go back to it.
     pub fn releases_dir(&self) -> PathBuf {
         self.data.join("updater/releases")

@@ -64,6 +64,34 @@ pub struct Offer {
     pub notes: String,
     /// The registry's temporary credential (host, user, token).
     pub registry: Option<(String, String, String)>,
+    /// The update agent the version ships for this machine's architecture
+    /// (gap 6); none when it ships none (or none for this architecture).
+    pub agent: Option<OfferedAgent>,
+}
+
+/// The release's agent binary for this machine, as the cloud offers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedAgent {
+    pub version: String,
+    /// The release bucket's key.
+    pub key: String,
+    /// Its SHA-256, which the host checks before keeping it.
+    pub sha256: String,
+}
+
+/// What the agent does with the release's agent when the moment of an
+/// update comes (gap 6 of the update tests).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentStep {
+    /// It runs that agent already (or keeps itself: an older one, or a
+    /// layout that cannot replace itself): the update goes on.
+    Current,
+    /// It put the release's agent in its place and stops, so that its
+    /// service starts the new binary, which goes on from the state file.
+    Restart,
+    /// That agent did not start here (it went back to itself): the update
+    /// fails, nothing changed.
+    Refused(String),
 }
 
 /// A module's package, as the cloud offers it.
@@ -134,6 +162,23 @@ pub trait Host {
     /// engine-trino's), naming both. By default they do.
     fn check_packages(&self, _packages: &[ModulePackage]) -> Result<(), String> {
         Ok(())
+    }
+    /// Download the release's agent binary and check its SHA-256; returns
+    /// where it was left.
+    fn download_agent(&self, agent: &OfferedAgent) -> Result<PathBuf, String> {
+        Err(format!(
+            "this host does not take the release's agent {}",
+            agent.version
+        ))
+    }
+    /// Take the release's agent, before the update starts.
+    fn agent_step(&self, _agent: &crate::state::TargetAgent) -> AgentStep {
+        AgentStep::Current
+    }
+    /// Whether the agent stops now for its service to start the new
+    /// binary ([`AgentStep::Restart`]).
+    fn restart_requested(&self) -> bool {
+        false
     }
 
     /// The API's policy and request. Without the API (or an old one),

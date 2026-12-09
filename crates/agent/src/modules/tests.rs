@@ -120,6 +120,7 @@ impl ModuleHost for Fake {
                 .collect(),
             notes: String::new(),
             registry: None,
+            agent: None,
         })
     }
     fn download(&self, offer: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {
