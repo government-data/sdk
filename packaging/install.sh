@@ -15,7 +15,14 @@
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
 #     [--install-docker] [--admin-email ADDRESS] [--timezone ZONE] [--root DIR] \
-#     [--address IP]
+#     [--address IP] [--helper-image REPO@sha256:DIGEST]
+#
+# --helper-image REPO@sha256:DIGEST names, in agent.toml, the image the agent
+# runs to empty a module's volume before a restore (and that prepare pulls),
+# when the installation's registry does not hold it at the default
+# <account>.dkr.ecr.<region>.amazonaws.com/quality-data/tools/busybox (a
+# release path of another project prefix, such as a disposable test one).
+# Without it, a helper_image already in agent.toml is kept.
 #
 # --code CODE, the installation code `qsdk new-installation` printed
 # (decision 0018), gives --installation, --region, --bucket, the three ARNs,
@@ -134,11 +141,13 @@ for k in "${!A[@]}"; do
   case "$k" in
   code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
-    version | updater-name | address | \
+    version | updater-name | address | helper-image | \
     install-docker | admin-email | timezone | root) ;;
   *) die "unknown option --$k" ;;
   esac
 done
+[[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
+  die "--helper-image must be REPO@sha256:<64 hex>"
 # The installation code: the agent decodes it (one parser, in Rust), and
 # its key=value lines fill the options it carries.
 declare -A CODE=()
@@ -394,6 +403,15 @@ role_arn = "${A[role-arn]}"
 url = "https://${A[machine-name]}/api"
 connect = "127.0.0.1:443"
 EOF
+# The helper image: --helper-image, else the one an earlier run wrote. A TOML
+# root key, so it goes before the first table.
+helper_image="${A[helper-image]:-}"
+if [[ -z "$helper_image" && -f "$ETC/agent.toml" ]]; then
+  helper_image="$(sed -n 's/^helper_image = "\(.*\)"$/\1/p' "$ETC/agent.toml" | head -1)"
+fi
+if [[ -n "$helper_image" ]]; then
+  sed -i "/^channel = /a helper_image = \"$helper_image\"" "$ETC/agent.toml.new"
+fi
 chmod 0644 "$ETC/agent.toml.new" && mv -f "$ETC/agent.toml.new" "$ETC/agent.toml"
 
 # --- 6. The core's files beside its versions --------------------------------------
