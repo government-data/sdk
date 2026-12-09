@@ -16,19 +16,24 @@ impl DockerCompose {
     /// role. Its fingerprint ([`super::started`]) is forgotten before and
     /// kept once it is up and has not crashed right after.
     pub fn up_one(&self, module: &str) -> Result<(), String> {
+        self.up_recreated(module).map(|_| ())
+    }
+
+    /// [`Self::up_one`], saying whether anything of `module` runs here.
+    fn up_recreated(&self, module: &str) -> Result<bool, String> {
         let fingerprint = self.fingerprint(module);
         self.set_started(module, None)?;
         if !self.up_args(module, true)? {
-            return Ok(());
+            return Ok(false);
         }
         self.settled(module)?;
         match fingerprint {
-            Ok(f) => self.set_started(module, Some(&f)),
+            Ok(f) => self.set_started(module, Some(&f))?,
             Err(e) => {
                 tracing::warn!(%module, "its fingerprint: {e}; recreated at the next start");
-                Ok(())
             }
         }
+        Ok(true)
     }
 
     /// `module` brought up as a start does (gap 7 of the update tests): its
@@ -41,9 +46,11 @@ impl DockerCompose {
         let unchanged =
             matches!((self.fingerprint(module), kept), (Ok(now), Some(kept)) if now == kept);
         if !unchanged {
-            tracing::info!(%module, "recreated: its package, images, settings or secrets changed");
-            self.up_one(module)?;
-            return Ok(true);
+            let recreated = self.up_recreated(module)?;
+            if recreated {
+                tracing::info!(%module, "recreated: its package, images, settings or secrets changed");
+            }
+            return Ok(recreated);
         }
         let sick = self.sick(module)?;
         if sick.is_empty() {
