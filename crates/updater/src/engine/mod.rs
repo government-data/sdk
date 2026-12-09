@@ -176,6 +176,13 @@ pub trait Host {
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
     /// The new package's commands, in the system.
     fn install_commands(&self) -> Result<(), String>;
+    /// The failing containers' last lines gathered since it was last
+    /// asked (on the master when a start or a health check failed, from a
+    /// joined machine's report), one block each, already bounded and
+    /// masked; asking empties them. A failed outcome ends with them.
+    fn failure_logs(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Who asks for the step.
@@ -193,6 +200,64 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 const MAINTENANCE: Duration = Duration::from_secs(2 * 3600);
 /// How often to look whether what runs finished.
 const DRAIN_POLL: Duration = Duration::from_secs(10);
+/// A waiting line is logged at most this often.
+const QUIET: Duration = Duration::from_secs(30);
+/// The longest outcome detail: the core keeps this much of it in its
+/// history, and its mail quotes it.
+pub const DETAIL_MAX: usize = 4000;
+/// The most of it the summary (before the containers' lines) takes.
+const SUMMARY_MAX: usize = 1500;
+
+/// Milliseconds since `t`, for a log line's `duration_ms`.
+pub(crate) fn millis(t: std::time::Instant) -> u64 {
+    u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `summary` then each block of `logs` after a blank line, within
+/// [`DETAIL_MAX`] characters: the summary first (cut at its end when
+/// longer than [`SUMMARY_MAX`]), then the blocks sharing what is left,
+/// each keeping its first line (which container) and its last lines.
+pub fn with_logs(summary: &str, logs: &[String]) -> String {
+    let mut out: String = if summary.chars().count() > SUMMARY_MAX {
+        let mut s: String = summary.chars().take(SUMMARY_MAX - 1).collect();
+        s.push('…');
+        s
+    } else {
+        summary.to_string()
+    };
+    let logs: Vec<&String> = logs.iter().filter(|l| !l.trim().is_empty()).collect();
+    if logs.is_empty() {
+        return out;
+    }
+    let left = DETAIL_MAX.saturating_sub(out.chars().count());
+    let each = (left / logs.len()).saturating_sub(2);
+    for block in logs {
+        out.push_str("\n\n");
+        out.push_str(&fit_block(block, each));
+    }
+    out
+}
+
+/// A block within `max` characters: its first line, then its last lines.
+fn fit_block(block: &str, max: usize) -> String {
+    if block.chars().count() <= max {
+        return block.to_string();
+    }
+    let (head, body) = block.split_once('\n').unwrap_or((block, ""));
+    let room = max.saturating_sub(head.chars().count() + 2);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for line in body.lines().rev() {
+        let n = line.chars().count() + 1;
+        if size + n > room {
+            break;
+        }
+        size += n;
+        kept.push(line);
+    }
+    kept.reverse();
+    format!("{head}\n…\n{}", kept.join("\n"))
+}
 
 /// `X.Y.Z` as numbers (`None` if it is not a version).
 fn semver(v: &str) -> Option<(u64, u64, u64)> {
@@ -256,14 +321,41 @@ pub fn step(host: &dyn Host, s: &mut State, who: Who) -> Result<bool, String> {
 }
 
 fn enter(host: &dyn Host, s: &mut State, phase: Phase) -> Result<bool, String> {
+    let now = host.now();
+    let ended = s.phase.name();
+    let lasted = s
+        .phase_since
+        .map_or(0, |t| (now - t).num_milliseconds().max(0));
+    let version = phase
+        .target()
+        .map(|t| t.version.clone())
+        .unwrap_or_default();
+    let next = phase.name();
+    if matches!(phase, Phase::RollingBack { .. } | Phase::Restoring { .. }) {
+        tracing::warn!(
+            version = %version,
+            phase = next,
+            ended,
+            duration_ms = lasted,
+            "update phase {next} begins ({ended} took {lasted} ms)"
+        );
+    } else {
+        tracing::info!(
+            version = %version,
+            phase = next,
+            ended,
+            duration_ms = lasted,
+            "update phase {next} begins ({ended} took {lasted} ms)"
+        );
+    }
     s.phase = phase;
-    s.phase_since = Some(host.now());
+    s.phase_since = Some(now);
     s.progress = None;
     host.save(s)?;
     Ok(true)
 }
 
-fn finish(host: &dyn Host, s: &mut State, outcome: Outcome) -> Result<(), String> {
+fn finish(host: &dyn Host, s: &mut State, mut outcome: Outcome) -> Result<(), String> {
     let terminal = matches!(
         outcome.kind,
         OutcomeKind::Updated
@@ -271,11 +363,27 @@ fn finish(host: &dyn Host, s: &mut State, outcome: Outcome) -> Result<(), String
             | OutcomeKind::Restored
             | OutcomeKind::Critical
     );
+    // The failing containers' last lines end a failed outcome; asked
+    // anyway so none is left for the next attempt.
+    let logs = host.failure_logs();
+    if !matches!(outcome.kind, OutcomeKind::Updated | OutcomeKind::Postponed) {
+        outcome.detail = with_logs(&outcome.detail, &logs);
+    }
+    let lasted = s
+        .phase_since
+        .map_or(0, |t| (host.now() - t).num_milliseconds().max(0));
     let (version, kind, detail) = (&outcome.version, outcome.kind, &outcome.detail);
+    let from = &outcome.from;
     match log_level(kind) {
-        tracing::Level::ERROR => tracing::error!(version = %version, kind = ?kind, "{detail}"),
-        tracing::Level::WARN => tracing::warn!(version = %version, kind = ?kind, "{detail}"),
-        _ => tracing::info!(version = %version, kind = ?kind, "{detail}"),
+        tracing::Level::ERROR => {
+            tracing::error!(version = %version, from = %from, phase = "done", kind = ?kind, duration_ms = lasted, "{detail}")
+        }
+        tracing::Level::WARN => {
+            tracing::warn!(version = %version, from = %from, phase = "done", kind = ?kind, duration_ms = lasted, "{detail}")
+        }
+        _ => {
+            tracing::info!(version = %version, from = %from, phase = "done", kind = ?kind, duration_ms = lasted, "{detail}")
+        }
     }
     s.last = Some(outcome.clone());
     s.phase_since = Some(host.now());

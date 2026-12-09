@@ -54,6 +54,8 @@ struct Fake {
     /// What `machines` answers, one each time it is asked; when one is
     /// left it is answered again; none: the core does not say.
     machines: RefCell<VecDeque<Result<Option<Vec<Machine>>, String>>>,
+    /// The failing containers' lines a failed start leaves.
+    logs: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -296,6 +298,9 @@ impl Host for Fake {
         let v = self.up.borrow().clone();
         self.note(format!("start:{v}"));
         if self.fails_at(&format!("start:{v}")) {
+            self.logs.borrow_mut().push(format!(
+                "Last lines of core-postgres-1 (restarting):\nFATAL: {v} refused"
+            ));
             return Err("compose up failed".into());
         }
         Ok(())
@@ -331,6 +336,9 @@ impl Host for Fake {
     fn install_commands(&self) -> Result<(), String> {
         self.note("install_commands");
         Ok(())
+    }
+    fn failure_logs(&self) -> Vec<String> {
+        std::mem::take(&mut *self.logs.borrow_mut())
     }
 }
 

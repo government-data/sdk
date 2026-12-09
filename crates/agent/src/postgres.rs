@@ -181,10 +181,18 @@ impl Postgres {
                 .stdout(&dir.join("globals.sql")),
         )?;
         for db in &databases {
+            let t = std::time::Instant::now();
             let file = dir.join(format!("{db}.dump"));
             let dump = r#"pg_dump -U "$POSTGRES_USER" -d "$1" --format=custom"#;
             self.run(&self.in_database(dump, &[db])?.stdout(&file))?;
             self.check_dump(&file)?;
+            tracing::info!(
+                phase = "backing_up",
+                database = %db,
+                bytes = std::fs::metadata(&file).map_or(0, |m| m.len()),
+                duration_ms = crate::log_tail::millis(t),
+                "database dumped and read back"
+            );
         }
         let pieces = self.data.back_up_into(dir, &databases, dump)?;
         tracing::info!(pieces, "module data backed up");
@@ -262,11 +270,18 @@ impl crate::host::Database for Postgres {
                 .map_err(|e| format!("nothing was dropped: {e}"))?;
         }
         for db in &databases {
+            let t = std::time::Instant::now();
             let file = backup.join(format!("{db}.dump"));
             self.run(&self.in_database(DROP, &[db])?)
                 .map_err(|e| format!("dropping {db} to restore it: {e}"))?;
             self.run(&self.in_database(RESTORE, &[])?.stdin(&file))
                 .map_err(|e| format!("restoring {db}: {e}"))?;
+            tracing::info!(
+                phase = "restoring",
+                database = %db,
+                duration_ms = crate::log_tail::millis(t),
+                "database restored from its dump"
+            );
         }
         tracing::warn!(backup = %backup.display(), databases = databases.len(), "databases restored");
         self.data.restore(backup)

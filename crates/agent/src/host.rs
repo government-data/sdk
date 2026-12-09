@@ -71,6 +71,9 @@ pub struct AgentHost {
     /// only): kept here so that waiting for the joined machines hands it
     /// to a core the start restarted, not only the next round.
     registry: Option<KeptRegistry>,
+    /// The joined machines' failing containers' lines, as their reports
+    /// said them, until the engine takes them.
+    machine_logs: RefCell<Vec<String>>,
 }
 
 /// The registry's token: when it is due, where it comes from and goes.
@@ -94,6 +97,7 @@ impl AgentHost {
             modules_untold: Cell::new(true),
             told_anew: Cell::new(false),
             registry: None,
+            machine_logs: RefCell::default(),
         }
     }
 
@@ -339,6 +343,16 @@ impl Host for AgentHost {
             crate::role_backups::ask(a.compose.as_ref(), a.api.as_ref(), id, dump)?;
         if state == RoleBackup::Checked {
             a.database.list_role_pieces(id, &pieces)?;
+            for p in &pieces {
+                tracing::info!(
+                    phase = "backing_up",
+                    module = %p.module,
+                    machine = %p.machine,
+                    volume = %p.volume,
+                    bytes = p.bytes,
+                    "a role's volume dumped and checked on its machine"
+                );
+            }
         }
         Ok(state)
     }
@@ -422,7 +436,24 @@ impl Host for AgentHost {
         if self.modules_untold.get() {
             return Err("the core has not been told the installed modules yet".into());
         }
-        self.adapters.api.rollout().map(Some)
+        let machines = self.adapters.api.rollout()?;
+        let mut kept = self.machine_logs.borrow_mut();
+        for m in &machines {
+            let (updater::engine::MachineState::Failed(_), Some(logs)) = (&m.state, &m.logs) else {
+                continue;
+            };
+            let block = on_machine(logs, &m.name);
+            if !kept.contains(&block) {
+                tracing::warn!(
+                    machine = %m.name,
+                    role = %m.role,
+                    lines = %logs,
+                    "a joined machine's failing container's last lines"
+                );
+                kept.push(block);
+            }
+        }
+        Ok(Some(machines))
     }
     /// Nothing connected while it is restored: every module is stopped
     /// first; the engine starts them after. A restore that fails leaves
@@ -445,5 +476,22 @@ impl Host for AgentHost {
     }
     fn install_commands(&self) -> Result<(), String> {
         self.adapters.packages.install_commands()
+    }
+    /// The master's failing containers' lines, then the joined machines'.
+    fn failure_logs(&self) -> Vec<String> {
+        let mut all = self.adapters.compose.take_failure_logs();
+        all.append(&mut self.machine_logs.borrow_mut());
+        all
+    }
+}
+
+/// A machine's block, its heading naming the machine: `Last lines of X
+/// (state):` → `Last lines of X (state) on lake-1:`.
+fn on_machine(logs: &str, machine: &str) -> String {
+    match logs.split_once(":\n") {
+        Some((head, rest)) if head.starts_with("Last lines of ") => {
+            format!("{head} on {machine}:\n{rest}")
+        }
+        _ => format!("Last lines on {machine}:\n{logs}"),
     }
 }

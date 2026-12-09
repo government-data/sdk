@@ -24,6 +24,7 @@ pub mod host;
 pub mod host_ports;
 pub mod install;
 pub mod installed_module;
+pub mod log_tail;
 pub mod machine_copies;
 pub mod manifests;
 pub mod menu_icon;

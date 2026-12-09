@@ -21,27 +21,30 @@ use crate::command::Cmd;
 
 /// One container as `docker compose ps --all --format json` says it.
 #[derive(Debug, Deserialize)]
-struct Container {
+pub(super) struct Container {
+    /// The container's name (`core-postgres-1`).
+    #[serde(rename = "Name", default)]
+    pub(super) name: String,
     #[serde(rename = "Service", default)]
-    service: String,
+    pub(super) service: String,
     #[serde(rename = "State", default)]
-    state: String,
+    pub(super) state: String,
     #[serde(rename = "Health", default)]
-    health: String,
+    pub(super) health: String,
     #[serde(rename = "ExitCode", default)]
-    exit_code: i64,
+    pub(super) exit_code: i64,
 }
 
 impl Container {
     /// A one-shot service's container that ended well (decision 0002).
-    fn done(&self, oneshot: &[String]) -> bool {
+    pub(super) fn done(&self, oneshot: &[String]) -> bool {
         self.state == "exited" && self.exit_code == 0 && oneshot.contains(&self.service)
     }
 }
 
 /// The containers of `ps --format json`: one object per line (as Compose
 /// 2.21 and later print them), or one array (as earlier ones did).
-fn containers(output: &str) -> Result<Vec<Container>, String> {
+pub(super) fn containers(output: &str) -> Result<Vec<Container>, String> {
     let output = output.trim();
     if output.starts_with('[') {
         return serde_json::from_str(output).map_err(|e| format!("docker compose ps: {e}"));

@@ -51,8 +51,10 @@ impl crate::host::Compose for DockerCompose {
         }
         let mut recreated = Vec::new();
         for module in &r.now.order {
-            if self.start_one(module)? {
-                recreated.push(module.as_str());
+            match self.start_one(module) {
+                Ok(true) => recreated.push(module.as_str()),
+                Ok(false) => {}
+                Err(e) => return Err(self.failed(module, e)),
             }
         }
         tracing::info!(
@@ -80,6 +82,10 @@ impl crate::host::Compose for DockerCompose {
 
     fn installed(&self) -> Result<Installed, String> {
         DockerCompose::installed(self)
+    }
+
+    fn take_failure_logs(&self) -> Vec<String> {
+        DockerCompose::take_failure_logs(self)
     }
 
     /// The module's `module.yaml`, where its package was put.
@@ -130,18 +136,48 @@ impl crate::host::Compose for DockerCompose {
         let mut waited = std::time::Duration::ZERO;
         loop {
             let mut sick = Vec::new();
+            let mut whose = Vec::new();
             for module in &r.now.order {
-                sick.extend(self.sick(module)?);
+                let of = self.sick(module)?;
+                if !of.is_empty() {
+                    whose.push(module);
+                }
+                sick.extend(of);
             }
             if sick.is_empty() {
                 return Ok(());
             }
             let starting = sick.iter().all(|s| s.ends_with(", starting"));
             if !starting || waited >= STARTING_WITHIN {
+                for module in whose {
+                    self.keep_failure_logs(module);
+                }
                 return Err(sick.join("; "));
             }
             std::thread::sleep(STARTING_EVERY);
             waited += STARTING_EVERY;
+        }
+    }
+}
+
+impl DockerCompose {
+    /// `module` did not start: its failing containers' last lines kept,
+    /// and the error naming them when it does not.
+    fn failed(&self, module: &str, e: String) -> String {
+        let sick = self.keep_failure_logs(module);
+        let unnamed: Vec<&String> = sick
+            .iter()
+            .filter(|s| {
+                let name = s.split(' ').next().unwrap_or_default();
+                !e.contains(name)
+            })
+            .collect();
+        tracing::warn!(%module, cause = %e, "the module did not start");
+        if unnamed.is_empty() {
+            e
+        } else {
+            let names: Vec<&str> = unnamed.iter().map(|s| s.as_str()).collect();
+            format!("{e} ({})", names.join("; "))
         }
     }
 }

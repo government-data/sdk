@@ -25,7 +25,14 @@ fn put_previous(host: &dyn Host, target: &Target, previous: &Previous) -> Result
             .and_then(|p| host.manifest(&p.path).ok())
             .unwrap_or_default();
         let remove = difference(&new, &saved.manifest);
+        let t = std::time::Instant::now();
         host.put_package(&saved.module, &saved.path, &remove)?;
+        tracing::info!(
+            version = %previous.version,
+            module = %saved.module,
+            duration_ms = super::millis(t),
+            "previous package put back"
+        );
     }
     host.put_version(&previous.version, &previous.modules)
 }
@@ -44,8 +51,23 @@ pub(super) fn roll_back(
     // not among the previous version's modules, so it is not put.
     let go_back = || -> Result<(), String> {
         put_previous(host, &target, &previous)?;
+        let t = std::time::Instant::now();
         host.start()?;
-        host.healthy(None)
+        tracing::info!(
+            version = %previous.version,
+            phase = "rolling_back",
+            duration_ms = super::millis(t),
+            "previous version's modules started"
+        );
+        let t = std::time::Instant::now();
+        host.healthy(None)?;
+        tracing::info!(
+            version = %previous.version,
+            phase = "rolling_back",
+            duration_ms = super::millis(t),
+            "previous version's modules healthy"
+        );
+        Ok(())
     };
     match go_back() {
         Ok(()) => {
@@ -99,9 +121,25 @@ pub(super) fn restore(
 ) -> Result<bool, String> {
     tracing::warn!("{reason}: restoring backup {}", backup.display());
     let restore = || -> Result<(), String> {
+        let t = std::time::Instant::now();
         host.restore_database(&backup)?;
+        tracing::info!(
+            version = %previous.version,
+            phase = "restoring",
+            backup = %backup.display(),
+            duration_ms = super::millis(t),
+            "backup restored"
+        );
+        let t = std::time::Instant::now();
         host.start()?;
-        host.healthy(None)
+        host.healthy(None)?;
+        tracing::info!(
+            version = %previous.version,
+            phase = "restoring",
+            duration_ms = super::millis(t),
+            "previous version's modules started and healthy"
+        );
+        Ok(())
     };
     match restore() {
         Ok(()) => {

@@ -180,12 +180,28 @@ fn prepare(host: &dyn Host, s: &mut State, offer: Offer, now: DateTime<Utc>) -> 
         host.free_space()?;
         let mut packages = Vec::with_capacity(order.len());
         for package in &order {
+            let t = std::time::Instant::now();
+            let path = host.download_package(&offer, package)?;
+            tracing::info!(
+                version = %offer.version,
+                phase = "preparing",
+                module = %package.module,
+                duration_ms = super::millis(t),
+                "package downloaded and checked"
+            );
             packages.push(ModulePackage {
                 module: package.module.clone(),
-                path: host.download_package(&offer, package)?,
+                path,
             });
         }
+        let t = std::time::Instant::now();
         host.pull_images(&offer)?;
+        tracing::info!(
+            version = %offer.version,
+            phase = "preparing",
+            duration_ms = super::millis(t),
+            "images pulled"
+        );
         Ok(packages)
     };
     match prepare() {

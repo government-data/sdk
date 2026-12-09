@@ -114,6 +114,7 @@ impl ImagePuller for Docker {
             return Err(format!("docker login {}: {}", auth.host, said(&out.stderr)));
         }
         for image in images {
+            let t = std::time::Instant::now();
             let out = Command::new(&self.docker)
                 .arg("--config")
                 .arg(&dir.0)
@@ -123,9 +124,24 @@ impl ImagePuller for Docker {
             if !out.status.success() {
                 return Err(format!("docker pull {image}: {}", said(&out.stderr)));
             }
+            tracing::info!(
+                phase = "preparing",
+                image = %short_image(image),
+                duration_ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "image pulled"
+            );
         }
         Ok(())
     }
+}
+
+/// `host/repo@sha256:0123456789ab`: the repository without the
+/// registry's host, the digest's first 12 digits.
+fn short_image(image: &str) -> String {
+    let (name, digest) = image.split_once("@sha256:").unwrap_or((image, ""));
+    let name = name.split_once('/').map_or(name, |(_, rest)| rest);
+    let digest: String = digest.chars().take(12).collect();
+    format!("{name}@{digest}")
 }
 
 fn said(stderr: &[u8]) -> String {

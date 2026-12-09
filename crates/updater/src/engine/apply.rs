@@ -17,21 +17,50 @@ pub(super) fn apply(
         Some(&format!("updating to {}", target.version)),
         MAINTENANCE,
     );
+    // Lines of an earlier attempt are not this one's.
+    let _ = host.failure_logs();
+    let version = target.version.as_str();
     // Every module in one step, in its order; any failure goes back on all.
     let apply = || -> Result<(), String> {
         for package in &target.packages {
+            let t = std::time::Instant::now();
             let new = host.manifest(&package.path)?;
             let remove = difference(previous.manifest_of(&package.module), &new);
             host.put_package(&package.module, &package.path, &remove)?;
+            tracing::info!(
+                version,
+                phase = "applying",
+                module = %package.module,
+                removed = remove.len(),
+                duration_ms = super::millis(t),
+                "package put"
+            );
         }
-        host.put_version(&target.version, &target.modules)?;
+        host.put_version(version, &target.modules)?;
         // Each new package's needs before anything starts: a failure goes
         // back as a failed start does.
         for package in &target.packages {
+            let t = std::time::Instant::now();
             host.provision(&package.module)
                 .map_err(|e| format!("{}: {e}", package.module))?;
+            tracing::info!(
+                version,
+                phase = "applying",
+                module = %package.module,
+                duration_ms = super::millis(t),
+                "provisioned"
+            );
         }
-        host.start()
+        let t = std::time::Instant::now();
+        let started = host.start();
+        tracing::info!(
+            version,
+            phase = "applying",
+            duration_ms = super::millis(t),
+            ok = started.is_ok(),
+            "modules started"
+        );
+        started
     };
     match apply() {
         Ok(()) => enter(
@@ -74,9 +103,18 @@ pub(super) fn verify(
     backup: PathBuf,
 ) -> Result<bool, String> {
     let since = s.phase_since.unwrap_or_else(|| host.now());
+    let t = std::time::Instant::now();
     let verified = host
         .healthy(Some(core_version(&target)))
         .map_err(|e| format!("the new version did not answer: {e}"))
+        .inspect(|()| {
+            tracing::info!(
+                version = %target.version,
+                phase = "verifying",
+                duration_ms = super::millis(t),
+                "the master's modules are healthy"
+            );
+        })
         .and_then(|()| {
             super::machines::wait_machines(host, s, since, machines_timeout(host))
                 .map_err(|e| format!("the joined machines did not follow: {e}"))
