@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # prepare-hosts.sh: after `terraform apply` in terraform/install. Writes ssh/config and
-# public_ips.json from the outputs, waits for cloud-init, puts lake-1's data disks in a RAID 0
-# under /var/lib/docker (the lake does not use them otherwise, finding #8 of 2026-12-09) and
-# installs Docker on every machine with sdk's packaging/docker-apt.sh.
+# public_ips.json from the outputs, waits for cloud-init, makes sure the lake machines can format
+# their data disks at the join (xfsprogs; the disks are left blank) and installs Docker on every
+# machine with sdk's packaging/docker-apt.sh.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 (cd $S/tf/install && terraform output -json public_ips) > $S/public_ips.json
@@ -11,15 +11,11 @@ set -euo pipefail
   jq -r 'to_entries[]|"Host \(.key)\n  HostName \(.value)"' $S/public_ips.json; } > $S/ssh/config
 hosts=$(jq -r 'keys[]' $S/public_ips.json)
 for h in $hosts; do s -o ConnectTimeout=20 $h 'cloud-init status --wait >/dev/null; echo "$(hostname) $(nproc) vCPU"'; done
+# The lake machines' data disks stay blank: join.sh formats them (XFS, qd-drive-<n>, one RustFS
+# drive each; core decision 0108) and refuses any disk that holds something. Only xfsprogs here.
 for h in $hosts; do
-  case $h in lake-*) s $h 'set -e; [ -e /dev/md0 ] && exit 0; sudo apt-get -qq update >/dev/null
-    sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y mdadm >/dev/null
-    d=$(lsblk -dn -o NAME,TYPE,MOUNTPOINT | awk '"'"'$2=="disk" && $3=="" {print "/dev/"$1}'"'"' | grep -v "$(findmnt -no SOURCE / | sed "s/p[0-9]*$//")")
-    sudo mdadm --create /dev/md0 --level=0 --raid-devices=$(echo $d | wc -w) $d --run >/dev/null 2>&1
-    sudo mkfs.ext4 -q -L lakedata /dev/md0; sudo mkdir -p /var/lib/docker
-    echo "LABEL=lakedata /var/lib/docker ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab >/dev/null
-    sudo mdadm --detail --scan | sudo tee -a /etc/mdadm/mdadm.conf >/dev/null; sudo update-initramfs -u >/dev/null 2>&1
-    sudo mount /var/lib/docker; df -h /var/lib/docker | tail -1' ;; esac
+  case $h in lake-*) s $h 'set -e; command -v mkfs.xfs >/dev/null && exit 0; sudo apt-get -qq update >/dev/null
+    sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y xfsprogs >/dev/null' ;; esac
 done
 for h in $hosts; do scpq "$G/sdk/packaging/docker-apt.sh" $h:/tmp/docker-apt.sh; done
 for h in $hosts; do s $h 'sudo bash -c ". /tmp/docker-apt.sh; read -r id version codename < <(docker_apt_distro /etc/os-release); docker_apt_repository \$id \$codename; read -ra p < <(docker_apt_packages \$id \$version \$codename); docker_apt_install \${p[@]}; systemctl enable --now docker; usermod -aG docker ubuntu" >/tmp/docker-install.log 2>&1; echo "$(hostname) $(docker --version 2>/dev/null)"' & done; wait

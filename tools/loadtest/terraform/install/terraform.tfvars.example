@@ -11,3 +11,6 @@ machines = {
   lake-1       = { role = "lake", instance_type = "m6i.large", root_gb = 40, data_disks = 4, data_disk_gb = 50 }
   trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40, data_disks = 0, data_disk_gb = 0 }
 }
+# Horizontal lake step (off by default): a second lake machine at .13 with a pool of its own
+# (2 data disks unless set). Then `join.sh lake-2:lake:pool-2` (README, "A second lake pool").
+# lake_pool = { name = "lake-2", pool = "pool-2", instance_type = "m6i.large", data_disks = 2, data_disk_gb = 50 }

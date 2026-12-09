@@ -53,10 +53,15 @@ build-agent.sh                   # quality-data-agent for Ubuntu (Rust container
 ```bash
 cp $T/terraform/install/terraform.tfvars.example $S/tf/install/terraform.tfvars   # fill it in
 tf.sh install apply      # master (EIP), lake-1 (4 data disks), trino-worker, sqlserver, VPC, the A record
-prepare-hosts.sh         # ssh/config, lake RAID 0 at /var/lib/docker, Docker everywhere, Mailpit on the master
+prepare-hosts.sh         # ssh/config, xfsprogs on the lake machines, Docker everywhere, Mailpit on the master
 publish.sh               # images into ECR, index signed with the KMS key, published to the bucket
 sqlserver.sh all         # SQL Server 2022, Confiar's seed (~5.2 M transactions), loaded (qd_reader)
 ```
+
+The lake machines' data disks are left blank: the join formats them (core decision 0108: XFS,
+labelled `qd-drive-<n>`, mounted under `/var/lib/qd-lake/drives`, one RustFS drive each) and never
+touches a disk that holds anything. Do not partition, RAID or mount them by hand. `join.sh` prints
+each machine's `drives`; lake-1 should say `drives=4`.
 
 `app_domain` points at the master's Elastic IP. Let's Encrypt issues once port 443 is open
 (`web_open_to_internet = true`) and the record resolves.
@@ -98,6 +103,29 @@ V1 vertical (master m6i.4xlarge, lake m6i.xlarge).
 - **Trino containers:** recreate each Trino container together with its lake proxy. The proxy
   shares its network namespace.
 - **Other people on the installation:** warn them before any restart.
+
+#### A second lake pool (horizontal lake)
+
+Off by default. The lake grows by pools (core decision 0108): a second lake machine holds a pool
+of its own beside lake-1's (`main`, which needs at least two drives).
+
+```bash
+# tfvars: lake_pool = {}   (lake-2 at .13, m6i.large, 2 × 50 GB; name, pool, size and disks settable)
+tf.sh install apply                  # lake-2 and its disks; lake-1 and lake-2 resolve each other,
+                                     # RustFS's peer port (ports.lake_peer, 9000, mTLS) open between them
+prepare-hosts.sh                     # ssh/config with lake-2, xfsprogs, Docker
+join.sh lake-2:lake:pool-2           # pool token {role: lake, pool, nodes: [lake-2], node: lake-2}
+stable.sh
+```
+
+lake-1's `/etc/hosts` is written at its first boot: when lake-2 is added to a running test, add
+its line there by hand (`10.80.0.13 lake-2`; cloud-init does not run again). The pool forms when
+lake-2 is approved with its drives; `join.sh` then lists `lake pool pool-2: lake-2 formed, 2
+drives each`. Within a minute or two every lake machine takes its role again and restarts RustFS
+with both pools (a short lake outage: cuts and BI wait or fail meanwhile). Old objects stay in
+`main`; new writes land on either pool. Check it with RustFS's `/rustfs/admin/v3/pools/list` and
+the Infraestructura dashboard, then rerun the scenarios. A formed pool is for good: no
+decommission (see the decision), so take lake-2 out only with `tf.sh install destroy`.
 
 ### 6. Sign-ins
 

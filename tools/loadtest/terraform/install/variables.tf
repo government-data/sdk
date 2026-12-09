@@ -26,8 +26,9 @@ variable "ssh_public_key" {
 }
 
 # Every machine of the installation, by name, with its role: one `master`,
-# one or more `lake` (the first is lake_name at .11), one or more
-# `trino-worker`. The machine's key is its host name.
+# one `lake` (lake_name at .11; join.sh formats its blank data disks, one
+# RustFS drive each), one or more `trino-worker`. The machine's key is its
+# host name. A second lake machine, a pool of its own, is `lake_pool`.
 variable "machines" {
   type = map(object({
     role          = string
@@ -42,8 +43,38 @@ variable "machines" {
     trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40, data_disks = 0, data_disk_gb = 0 }
   }
   validation {
-    condition     = length([for m in values(var.machines) : m if m.role == "master"]) == 1 && alltrue([for m in values(var.machines) : contains(["master", "lake", "trino-worker"], m.role)])
-    error_message = "Exactly one master; roles are master, lake, trino-worker."
+    condition     = length([for m in values(var.machines) : m if m.role == "master"]) == 1 && length([for m in values(var.machines) : m if m.role == "lake"]) == 1 && alltrue([for m in values(var.machines) : contains(["master", "lake", "trino-worker"], m.role)])
+    error_message = "Exactly one master and one lake (a second lake machine is lake_pool); roles are master, lake, trino-worker."
+  }
+  validation {
+    condition     = alltrue([for m in values(var.machines) : m.data_disks >= 0 && m.data_disks <= 8 && (m.data_disks == 0 || m.data_disk_gb >= 1)])
+    error_message = "Each machine has 0 to 8 data disks, each of at least 1 GB."
+  }
+}
+
+# The horizontal step of the lake (core decision 0108): a second lake machine
+# at .13 holding a pool of its own, joined with a pool token
+# (`join.sh NAME:lake:POOL`). Null (the default): no such machine. Its data
+# disks are attached as /dev/sdf on, formatted by join.sh; RustFS needs at
+# least two drives in a one-node pool. Both lake machines resolve each
+# other's name and reach each other on ports.lake_peer.
+variable "lake_pool" {
+  type = object({
+    name          = optional(string, "lake-2")
+    pool          = optional(string, "pool-2")
+    instance_type = optional(string, "m6i.large")
+    root_gb       = optional(number, 40)
+    data_disks    = optional(number, 2)
+    data_disk_gb  = optional(number, 50)
+  })
+  default = null
+  validation {
+    condition     = var.lake_pool == null || try(var.lake_pool.data_disks >= 2 && var.lake_pool.data_disks <= 8 && var.lake_pool.data_disk_gb >= 1, false)
+    error_message = "lake_pool holds a pool of its own: 2 to 8 data disks (RustFS needs two drives in a one-node pool), each of at least 1 GB."
+  }
+  validation {
+    condition     = var.lake_pool == null || try(can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.lake_pool.name)) && can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.lake_pool.pool)) && var.lake_pool.pool != "main", false)
+    error_message = "lake_pool's name and pool are host names (lowercase letters, digits, hyphens, 1 to 63); the pool is not `main` (the first lake's)."
   }
 }
 
@@ -67,12 +98,14 @@ variable "ports" {
     coordinator = number
     worker      = number
     lake        = number
+    lake_peer   = optional(number, 9000)
   })
   default = {
     web         = 443
     coordinator = 8490
     worker      = 443
     lake        = 443
+    lake_peer   = 9000
   }
 }
 
