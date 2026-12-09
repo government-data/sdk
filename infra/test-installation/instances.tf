@@ -31,19 +31,29 @@ locals {
   # before they exist.
   master_ip = cidrhost(aws_subnet.public.cidr_block, 10)
   lake_ip   = cidrhost(aws_subnet.public.cidr_block, 11)
+  lake2_ip  = cidrhost(aws_subnet.public.cidr_block, 13)
+  has_lake2 = contains(keys(var.machines), "lake-2")
   # The master's names are its private address, so the join, renewal and
   # the lake's check stay inside the VPC; the lake's name (its S3 and
   # catalog) and admin.<its name> (its admin adapter, decision 0091 ruling
-  # 72) are the lake's, on its one port.
+  # 72) are the lake's, on its one port. The two lake machines, with lake-2,
+  # resolve each other's name (RustFS's peers, port 9000).
   hosts = {
-    master       = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}"
-    lake         = "${local.master_ip} ${local.master_names}"
+    master = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}"
+    lake = join("\n", compact([
+      "${local.master_ip} ${local.master_names}",
+      local.has_lake2 ? "${local.lake2_ip} ${var.lake_pool_name}" : "",
+    ]))
     trino-worker = <<-EOT
       ${local.master_ip} ${local.master_names}
       ${local.lake_ip} ${var.lake_name} admin.${var.lake_name}
     EOT
+    lake-2       = <<-EOT
+      ${local.master_ip} ${local.master_names}
+      ${local.lake_ip} ${var.lake_name}
+    EOT
   }
-  private_ip = { master = local.master_ip, lake = local.lake_ip }
+  private_ip = { master = local.master_ip, lake = local.lake_ip, lake-2 = local.lake2_ip }
 }
 
 resource "aws_instance" "machine" {
@@ -86,7 +96,8 @@ resource "aws_instance" "machine" {
 }
 
 locals {
-  # One entry per data disk: "lake-1" to "lake-4", attached as /dev/sdf on.
+  # One entry per data disk: "lake-1" to "lake-4" (and "lake-2-1" on),
+  # attached as /dev/sdf on.
   data_disks = merge([
     for name, m in var.machines : {
       for i in range(m.data_disks) : "${name}-${i + 1}" => {
