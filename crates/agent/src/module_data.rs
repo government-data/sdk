@@ -11,15 +11,18 @@
 //!
 //! `modules.json` lists what was backed up, so a restore puts it back: a
 //! key written whole; a volume **emptied first** (decision 0003 point 5),
-//! then its archive copied into the stopped service's container, so it
-//! holds the backup's files only. The volume is emptied by a throwaway
-//! container of the agent's helper image (busybox, pinned by digest and
-//! pulled with every version, so a module whose own image has no `find`
-//! is restored too) with the stopped container's mounts (`docker run --rm
+//! then its archive extracted into it, so it holds the backup's files
+//! only. Both by a throwaway container of the agent's helper image
+//! (busybox, pinned by digest and pulled with every version, so a module
+//! whose own image has no `find` or `tar` is restored too) with the
+//! stopped container's mounts, as root, no network: `docker run --rm
 //! --volumes-from <container> --entrypoint find <helper> <path> -mindepth
-//! 1 -delete`, as root, no network): it reaches the very volume the
-//! container has, named or anonymous. A piece that is not critical is not
-//! backed up, nor is a volume whose backup is a replica in sync (`backup:
+//! 1 -delete`, then `--entrypoint tar <helper> -x -f - -C <parent>` with
+//! the archive on its stdin. It reaches the very volume the container
+//! has, named or anonymous, and works when the container's root
+//! filesystem is read-only (`docker cp` into such a container is
+//! refused). A piece that is not critical is not backed up, nor is a
+//! volume whose backup is a replica in sync (`backup:
 //! replica`): the engine goes ahead only if the core says it is in sync,
 //! and a restore leaves that volume as it is. With no replica configured
 //! (decision 0012) the engine names the volume and it is copied, checked
@@ -343,10 +346,40 @@ impl ModuleData {
         self.runner
             .run(&empty)
             .map_err(|e| format!("emptying it: {e}"))?;
+        // Extracted by the helper too, through the same mounts: `docker cp`
+        // into the container is refused when its root filesystem is
+        // read-only (`read_only: true`, as the core's api), even though the
+        // volume itself is writable. The archive is `cp SERVICE:PATH -`'s:
+        // its entries start with the volume's own folder name, so it is
+        // extracted into the volume's parent.
         let parent = Path::new(path).parent().unwrap_or(Path::new("/"));
-        let target = format!("{service}:{}", parent.display());
-        let cp = compose::command(&self.install, module, &["cp", "-", &target])?.stdin(archive);
-        self.runner.run(&cp)?;
+        let parent = parent.display().to_string();
+        let extract = Cmd::new(
+            "docker",
+            [
+                "run",
+                "--rm",
+                "--interactive",
+                "--network",
+                "none",
+                "--user",
+                "0:0",
+                "--volumes-from",
+                container,
+                "--entrypoint",
+                "tar",
+                &self.helper,
+                "-x",
+                "-f",
+                "-",
+                "-C",
+                &parent,
+            ],
+        )
+        .stdin(archive);
+        self.runner
+            .run(&extract)
+            .map_err(|e| format!("extracting it: {e}"))?;
         Ok(())
     }
 }

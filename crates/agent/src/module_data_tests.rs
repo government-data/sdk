@@ -234,7 +234,7 @@ fn a_piece_that_cannot_be_backed_up_whole_is_no_backup() {
 }
 
 #[test]
-fn a_restore_puts_back_each_key_and_copies_each_volume_s_archive_in() {
+fn a_restore_puts_back_each_key_and_extracts_each_volume_s_archive_in() {
     let r = root("restore");
     let dir = backup_dir(&r);
     let (data, cp) = installed(&r, archive());
@@ -246,10 +246,14 @@ fn a_restore_puts_back_each_key_and_copies_each_volume_s_archive_in() {
     let ran = cp.ran.borrow();
     let copy = ran
         .iter()
-        .position(|c| c.line().contains(" cp - "))
+        .position(|c| c.line().contains(" --entrypoint tar "))
         .unwrap();
     let line = ran[copy].line();
-    assert!(line.ends_with(".env cp - api:/var/lib"), "{line}");
+    assert_eq!(
+        line,
+        "docker run --rm --interactive --network none --user 0:0 --volumes-from c0ffee \
+         --entrypoint tar r/quality-data/tools/busybox@sha256:b0b -x -f - -C /var/lib"
+    );
     assert_eq!(
         ran[copy].stdin.as_deref(),
         Some(dir.join("modules/core/volumes/catalog.tar").as_path())
@@ -278,7 +282,12 @@ fn a_volume_is_emptied_by_the_helper_image_through_its_container_s_mounts_first(
         "docker run --rm --network none --user 0:0 --volumes-from c0ffee \
          --entrypoint find r/quality-data/tools/busybox@sha256:b0b /var/lib/dolt -mindepth 1 -delete"
     );
-    assert!(lines[3].ends_with(".env cp - api:/var/lib"), "{}", lines[3]);
+    assert!(
+        lines[3].contains(" --volumes-from c0ffee --entrypoint tar ")
+            && lines[3].ends_with(" -x -f - -C /var/lib"),
+        "{}",
+        lines[3]
+    );
     std::fs::remove_dir_all(r).unwrap();
 }
 
