@@ -15,7 +15,14 @@
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
 #     [--install-docker] [--admin-email ADDRESS] [--timezone ZONE] [--root DIR] \
-#     [--address IP]
+#     [--address IP] [--helper-image REPO@sha256:DIGEST]
+#
+# --helper-image REPO@sha256:DIGEST names, in agent.toml, the image the agent
+# runs to empty a module's volume before a restore (and that prepare pulls),
+# when the installation's registry does not hold it at the default
+# <account>.dkr.ecr.<region>.amazonaws.com/quality-data/tools/busybox (a
+# release path of another project prefix, such as a disposable test one).
+# Without it, a helper_image already in agent.toml is kept.
 #
 # --code CODE, the installation code `qsdk new-installation` printed
 # (decision 0018), gives --installation, --region, --bucket, the three ARNs,
@@ -59,7 +66,9 @@
 #    (self-signed before), which the joining machines and the modules'
 #    OIDC clients trust through that CA; `acme` is Let's Encrypt by
 #    HTTP-01 (public DNS for --domain, port 80 open), and needs
-#    --acme-email, its contact. A run with other values changes only those
+#    --acme-email, its contact. Its default certificate (certs/local.crt) then
+#    names no domain of the installation (default.invalid): Traefik asks
+#    Let's Encrypt only for a domain none of its certificates names. A run with other values changes only those
 #    lines of an existing .env. QD_CORE_ADDRESS is this server's address
 #    on the network the joined machines reach it by (--address, IPv4 or
 #    IPv6); without --address an existing .env's is kept, and with none
@@ -134,11 +143,13 @@ for k in "${!A[@]}"; do
   case "$k" in
   code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
-    version | updater-name | address | \
+    version | updater-name | address | helper-image | \
     install-docker | admin-email | timezone | root) ;;
   *) die "unknown option --$k" ;;
   esac
 done
+[[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
+  die "--helper-image must be REPO@sha256:<64 hex>"
 # The installation code: the agent decodes it (one parser, in Rust), and
 # its key=value lines fill the options it carries.
 declare -A CODE=()
@@ -394,6 +405,15 @@ role_arn = "${A[role-arn]}"
 url = "https://${A[machine-name]}/api"
 connect = "127.0.0.1:443"
 EOF
+# The helper image: --helper-image, else the one an earlier run wrote. A TOML
+# root key, so it goes before the first table.
+helper_image="${A[helper-image]:-}"
+if [[ -z "$helper_image" && -f "$ETC/agent.toml" ]]; then
+  helper_image="$(sed -n 's/^helper_image = "\(.*\)"$/\1/p' "$ETC/agent.toml" | head -1)"
+fi
+if [[ -n "$helper_image" ]]; then
+  sed -i "/^channel = /a helper_image = \"$helper_image\"" "$ETC/agent.toml.new"
+fi
 chmod 0644 "$ETC/agent.toml.new" && mv -f "$ETC/agent.toml.new" "$ETC/agent.toml"
 
 # --- 6. The core's files beside its versions --------------------------------------
@@ -504,6 +524,24 @@ if [[ -n "${A[tls-cert]:-}" ]]; then
     mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
     mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
     CERT_CHANGED=yes
+  fi
+elif [[ "$TLS_MODE" == acme ]]; then
+  # Let's Encrypt: Traefik's resolver asks for a domain's certificate only
+  # when no certificate Traefik holds names it, its default certificate
+  # included ("No ACME certificate generation required"). So in this mode the
+  # default certificate (what a request without SNI gets) names no domain of
+  # the installation: one naming the app domain, from an earlier file mode or
+  # the first run, is replaced.
+  if [[ ! -f "$MOD/certs/local.crt" ]] ||
+    openssl x509 -in "$MOD/certs/local.crt" -noout -ext subjectAltName 2>/dev/null | grep -qF "DNS:${A[domain]}"; then
+    [[ ! -f "$MOD/certs/local.crt" ]] || CERT_CHANGED=yes
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+      -subj "/CN=default.invalid" -addext "subjectAltName=DNS:default.invalid" \
+      -keyout "$MOD/certs/.local.key.new" -out "$MOD/certs/.local.crt.new" 2>/dev/null
+    chmod 0644 "$MOD/certs/.local.crt.new"
+    chmod 0600 "$MOD/certs/.local.key.new"
+    mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
+    mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
   fi
 elif [[ ! -f "$MOD/certs/local.crt" ]]; then
   # Traefik's default certificate, self-signed, until the customer's.

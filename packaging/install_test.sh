@@ -367,6 +367,13 @@ check "--tls-mode acme: the .env's two lines, the rest kept, the core's services
   "test $rc = 0 && grep -qx 'QD_TLS_MODE=acme' '$MOD/.env' && grep -qx 'ACME_EMAIL=ops@quality.example' '$MOD/.env' &&
    grep -Ev '^(QD_TLS_MODE|ACME_EMAIL)=' '$MOD/.env' | cmp -s - <(grep -Ev '^(QD_TLS_MODE|ACME_EMAIL)=' '$WORK/env.before') &&
    grep -q 'up --detach --no-build --no-deps traefik api web' '$WORK/log' && grep -q 'systemctl restart' '$WORK/out'"
+check "--tls-mode acme: Traefik's default certificate names no domain (Let's Encrypt is asked), Traefik recreated" bash -c \
+  "openssl x509 -in '$MOD/certs/local.crt' -noout -ext subjectAltName | grep -q 'DNS:default.invalid' &&
+   grep -q 'force-recreate traefik' '$WORK/log'"
+: >"$WORK/log"
+run "${ARGS[@]}" --tls-mode acme --acme-email ops@quality.example
+check "--tls-mode acme again: the default certificate kept, Traefik not recreated" bash -c \
+  "test $rc = 0 && ! grep -q 'force-recreate' '$WORK/log'"
 
 # --- the server's address: derived, kept, changed ----------------------------------
 
@@ -504,6 +511,15 @@ check "--code: agent.toml has the code's installation, channel and AWS side" bas
    grep -qx 'region = \"eu-west-1\"' '$toml' && grep -qx 'bucket = \"code-releases\"' '$toml' &&
    grep -qx 'role_arn = \"arn:aws:iam::1:role/c\"' '$toml'"
 check "--code: the .env has the code's domain" grep -qx 'APP_DOMAIN=code.example' "$MOD/.env"
+HELPER_IMAGE="1.dkr.ecr.eu-west-1.amazonaws.com/qd-test/tools/busybox@sha256:$(printf 'a%.0s' $(seq 64))"
+run "${CARGS[@]}" --helper-image "$HELPER_IMAGE"
+check "--helper-image: agent.toml names it, before the first table" bash -c \
+  "test $rc = 0 && grep -qx 'helper_image = \"$HELPER_IMAGE\"' '$toml' &&
+   test \$(grep -n '^helper_image' '$toml' | cut -d: -f1) -lt \$(grep -n '^\[aws\]' '$toml' | cut -d: -f1)"
+run "${CARGS[@]}"
+check "run again without --helper-image: the one written is kept" grep -qx "helper_image = \"$HELPER_IMAGE\"" "$toml"
+run "${CARGS[@]}" --helper-image busybox:latest
+check "--helper-image not pinned by digest: refused (2)" bash -c "test $rc = 2 && grep -q 'helper-image must be' '$WORK/out'"
 run "${CARGS[@]}"
 check "--code: run again with the same code, nothing to do (0)" test "$rc" = 0
 new_root code-equal && code_args
