@@ -333,7 +333,17 @@ check "--admin-email asks the core's server admin-access, once installed" grep -
   "$WORK/log"
 check "the link is printed to the terminal and written to no file" bash -c \
   "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out' && ! grep -rq 'TOKEN' '$ROOT'"
-QD_TEST_FAIL="admin-access" run "${ARGS[@]}" --admin-email admin@example.com
+: >"$WORK/log"
+run "${ARGS[@]}" --admin-email admin@example.com
+check "run again with --admin-email it prints no new link and says how to ask one" bash -c \
+  "test $rc = 0 && ! grep -q 'admin-access' '$WORK/log' && ! grep -q 'activate#TOKEN' '$WORK/out' &&
+   grep -q 'qd admin-link admin@example.com' '$WORK/out'"
+check "what says it was printed holds no link" bash -c \
+  "test -f '$ROOT/var/lib/quality-data/updater/admin-link-printed' &&
+   ! test -s '$ROOT/var/lib/quality-data/updater/admin-link-printed'"
+run "${ARGS[@]}" --admin-email admin@example.com --admin-link
+check "--admin-link asks for a new link" bash -c "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out'"
+QD_TEST_FAIL="admin-access" run "${ARGS[@]}" --admin-email admin@example.com --admin-link
 check "a failing server admin-access fails the run (1)" test "$rc" = 1
 
 # --- the platform's time zone ----------------------------------------------------------
