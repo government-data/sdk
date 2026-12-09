@@ -66,7 +66,9 @@
 #    (self-signed before), which the joining machines and the modules'
 #    OIDC clients trust through that CA; `acme` is Let's Encrypt by
 #    HTTP-01 (public DNS for --domain, port 80 open), and needs
-#    --acme-email, its contact. A run with other values changes only those
+#    --acme-email, its contact. Its default certificate (certs/local.crt) then
+#    names no domain of the installation (default.invalid): Traefik asks
+#    Let's Encrypt only for a domain none of its certificates names. A run with other values changes only those
 #    lines of an existing .env. QD_CORE_ADDRESS is this server's address
 #    on the network the joined machines reach it by (--address, IPv4 or
 #    IPv6); without --address an existing .env's is kept, and with none
@@ -522,6 +524,24 @@ if [[ -n "${A[tls-cert]:-}" ]]; then
     mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
     mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
     CERT_CHANGED=yes
+  fi
+elif [[ "$TLS_MODE" == acme ]]; then
+  # Let's Encrypt: Traefik's resolver asks for a domain's certificate only
+  # when no certificate Traefik holds names it, its default certificate
+  # included ("No ACME certificate generation required"). So in this mode the
+  # default certificate (what a request without SNI gets) names no domain of
+  # the installation: one naming the app domain, from an earlier file mode or
+  # the first run, is replaced.
+  if [[ ! -f "$MOD/certs/local.crt" ]] ||
+    openssl x509 -in "$MOD/certs/local.crt" -noout -ext subjectAltName 2>/dev/null | grep -qF "DNS:${A[domain]}"; then
+    [[ ! -f "$MOD/certs/local.crt" ]] || CERT_CHANGED=yes
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+      -subj "/CN=default.invalid" -addext "subjectAltName=DNS:default.invalid" \
+      -keyout "$MOD/certs/.local.key.new" -out "$MOD/certs/.local.crt.new" 2>/dev/null
+    chmod 0644 "$MOD/certs/.local.crt.new"
+    chmod 0600 "$MOD/certs/.local.key.new"
+    mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
+    mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
   fi
 elif [[ ! -f "$MOD/certs/local.crt" ]]; then
   # Traefik's default certificate, self-signed, until the customer's.

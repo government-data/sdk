@@ -367,6 +367,13 @@ check "--tls-mode acme: the .env's two lines, the rest kept, the core's services
   "test $rc = 0 && grep -qx 'QD_TLS_MODE=acme' '$MOD/.env' && grep -qx 'ACME_EMAIL=ops@quality.example' '$MOD/.env' &&
    grep -Ev '^(QD_TLS_MODE|ACME_EMAIL)=' '$MOD/.env' | cmp -s - <(grep -Ev '^(QD_TLS_MODE|ACME_EMAIL)=' '$WORK/env.before') &&
    grep -q 'up --detach --no-build --no-deps traefik api web' '$WORK/log' && grep -q 'systemctl restart' '$WORK/out'"
+check "--tls-mode acme: Traefik's default certificate names no domain (Let's Encrypt is asked), Traefik recreated" bash -c \
+  "openssl x509 -in '$MOD/certs/local.crt' -noout -ext subjectAltName | grep -q 'DNS:default.invalid' &&
+   grep -q 'force-recreate traefik' '$WORK/log'"
+: >"$WORK/log"
+run "${ARGS[@]}" --tls-mode acme --acme-email ops@quality.example
+check "--tls-mode acme again: the default certificate kept, Traefik not recreated" bash -c \
+  "test $rc = 0 && ! grep -q 'force-recreate' '$WORK/log'"
 
 # --- the server's address: derived, kept, changed ----------------------------------
 
