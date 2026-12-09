@@ -13,12 +13,14 @@
 //! - the `.env` (its images, `IMAGE_*` pinned by digest, and every value
 //!   the agent writes), as its sorted lines, so a line moved changes
 //!   nothing;
-//! - `hosts.yml` (the other machines' names), `ca.crt` (the database's
-//!   CA), `secrets/` and `certs/` (the files its services read as Compose
-//!   secrets or mounts).
+//! - `ca.crt` (the database's CA), `secrets/` and `certs/` (the files its
+//!   services read as Compose secrets or mounts).
 //!
 //! Left out on purpose: `machine/` (the machine's certificate, renewed in
-//! place and watched by the services that read it), and the core's
+//! place and watched by the services that read it), `hosts.yml` (the other
+//! machines' names, written into the running containers in place by
+//! [`super::DockerCompose::sync_hosts`]: a machine joining or retired
+//! recreates nothing, load test 2026-12-09 finding 7), and the core's
 //! `internal/` and `ca/` (written while it runs, read live by Traefik and
 //! the API). What a module provides to another (an endpoint, a client's
 //! secret) is written into the other's own `.env` or `secrets/`, so a
@@ -39,7 +41,7 @@ use super::DockerCompose;
 
 /// The files and folders of a module's directory that make its
 /// fingerprint, besides `current/`.
-const FILES: &[&str] = &[".env", "hosts.yml", "ca.crt"];
+const FILES: &[&str] = &[".env", "ca.crt"];
 const FOLDERS: &[&str] = &["secrets", "certs"];
 
 /// `started.json`: each module's fingerprint at its last successful `up`.
@@ -211,6 +213,9 @@ mod tests {
         std::fs::create_dir_all(d.join("machine")).unwrap();
         std::fs::write(d.join("machine/machine.pem"), "x").unwrap();
         assert_eq!(fingerprint(&d).unwrap(), first, "machine/ left out");
+        // Another machine's name: the same (written in place).
+        std::fs::write(d.join("hosts.yml"), "services: {}\n").unwrap();
+        assert_eq!(fingerprint(&d).unwrap(), first, "hosts.yml left out");
         // Another image.
         std::fs::write(d.join(".env"), "A=1\nIMAGE_X=r@sha256:2\n").unwrap();
         let image = fingerprint(&d).unwrap();

@@ -87,9 +87,14 @@ impl DockerCompose {
         }
         let wait = self.wait_secs.to_string();
         let mut args = vec!["up", "--detach", "--no-build", "--remove-orphans"];
-        if recreate {
-            args.push("--force-recreate");
-        }
+        // An unchanged module's containers are only started, never
+        // recreated: what Compose would still compare and find changed
+        // (the other machines' names, `hosts.yml`) reaches them in place.
+        args.push(if recreate {
+            "--force-recreate"
+        } else {
+            "--no-recreate"
+        });
         args.extend(["--wait", "--wait-timeout", &wait]);
         if let super::OnMaster::Only(services) = &on_master {
             args.extend(services.iter().map(String::as_str));

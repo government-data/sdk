@@ -4,8 +4,9 @@
 //! installation = "inst-0001"   # the enrolment certificate's CN
 //! channel = "stable"           # or "patch"
 //! # optional: the image that empties a module's volume before a restore;
-//! # default: busybox mirrored in the installation's registry,
-//! # <account>.dkr.ecr.<region>.amazonaws.com/quality-data/tools/busybox@sha256:...
+//! # default: busybox mirrored in the installation's registry under the
+//! # release's project (the role's name without `-installation`),
+//! # <account>.dkr.ecr.<region>.amazonaws.com/<project>/tools/busybox@sha256:...
 //! helper_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/tools/busybox@sha256:..."
 //!
 //! [aws]
@@ -34,9 +35,13 @@ use serde::Deserialize;
 /// Where `aws_signing_helper` is looked for when the file does not say.
 pub const SIGNING_HELPER: &str = "/usr/local/bin/aws_signing_helper";
 
-/// The helper image's repository in the installation's registry, when the
-/// file does not name one (Terraform's `tool_images`).
-pub const HELPER_REPOSITORY: &str = "quality-data/tools/busybox";
+/// The helper image's repository under the release's project, when the
+/// file does not name one (Terraform's `tool_images`:
+/// `<project>/tools/busybox`).
+pub const HELPER_REPOSITORY: &str = "tools/busybox";
+/// The release's project when the role's name does not say it
+/// (Terraform's `project` default).
+pub const DEFAULT_PROJECT: &str = "quality-data";
 /// The helper image's digest: busybox 1.37.0's index, mirrored as it is
 /// (`tools/mirror-image.sh`).
 pub const HELPER_DIGEST: &str =
@@ -158,8 +163,9 @@ impl Config {
 impl Config {
     /// The helper image: the file's, or busybox mirrored in the
     /// installation's registry (the account of `aws.role_arn`, in
-    /// `aws.region`), pinned by [`HELPER_DIGEST`]. In the development mode
-    /// (decision 0023) that registry is the emulator's.
+    /// `aws.region`) under the release's project ([`Config::project`]),
+    /// pinned by [`HELPER_DIGEST`]. In the development mode (decision 0023)
+    /// that registry is the emulator's.
     pub fn helper_image(&self) -> String {
         self.helper_image_in(
             aws_client::dev::DevEndpoint::from_env()
@@ -179,7 +185,31 @@ impl Config {
             Some(dev) => dev.registry_host(account, &self.aws.region),
             None => format!("{account}.dkr.ecr.{}.amazonaws.com", self.aws.region),
         };
-        format!("{host}/{HELPER_REPOSITORY}@{HELPER_DIGEST}")
+        format!(
+            "{host}/{}/{HELPER_REPOSITORY}@{HELPER_DIGEST}",
+            self.project()
+        )
+    }
+
+    /// The release's project, Terraform's `project`: the prefix of its
+    /// bucket, its ECR repositories and its roles. The installation's role
+    /// is `<project>-installation` (`infra/aws/installations.tf`), so a
+    /// release of another prefix (the load test's `qd-loadtest`) pulls its
+    /// own `qd-loadtest/tools/busybox`; [`DEFAULT_PROJECT`] when the role
+    /// is named otherwise.
+    pub fn project(&self) -> &str {
+        self.aws
+            .role_arn
+            .rsplit_once(":role/")
+            .map(|(_, name)| name.rsplit('/').next().unwrap_or(name))
+            .and_then(|name| name.strip_suffix("-installation"))
+            .filter(|p| {
+                !p.is_empty()
+                    && p.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+                    })
+            })
+            .unwrap_or(DEFAULT_PROJECT)
     }
 }
 
@@ -329,6 +359,27 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
                 "123456789012.dkr.ecr.us-east-1.localhost:4566/quality-data/tools/busybox@{HELPER_DIGEST}"
             )
         );
+        // Another release's project: its own repository (load test
+        // 2026-12-09, finding 12).
+        let other = EXAMPLE.replace(
+            "role/quality-data-installation",
+            "role/qd-loadtest-installation",
+        );
+        assert_eq!(
+            Config::parse(&other).unwrap().helper_image_in(None),
+            format!(
+                "123456789012.dkr.ecr.us-east-1.amazonaws.com/qd-loadtest/tools/busybox@{HELPER_DIGEST}"
+            )
+        );
+        for (role, project) in [
+            ("role/path/qd-x-installation", "qd-x"),
+            ("role/someone-else", "quality-data"),
+            ("role/-installation", "quality-data"),
+            ("role/Bad Name-installation", "quality-data"),
+        ] {
+            let text = EXAMPLE.replace("role/quality-data-installation", role);
+            assert_eq!(Config::parse(&text).unwrap().project(), project, "{role}");
+        }
         let own = format!("r.example:5000/tools/bb@sha256:{}", "b".repeat(64));
         let text = EXAMPLE.replace("[aws]", &format!("helper_image = \"{own}\"\n[aws]"));
         assert_eq!(Config::parse(&text).unwrap().helper_image(), own);

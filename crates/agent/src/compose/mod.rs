@@ -67,6 +67,10 @@ pub struct DockerCompose {
     /// The failing containers' last lines kept since last taken
     /// ([`logs`]).
     pub(crate) failure_logs: std::cell::RefCell<Vec<String>>,
+    /// The agent's helper image (`agent.toml`'s `helper_image`), with
+    /// which the other machines' names are written into running
+    /// containers ([`hosts`]); without it they are recreated.
+    pub helper: Option<String>,
 }
 
 impl std::fmt::Debug for DockerCompose {
@@ -192,6 +196,7 @@ impl DockerCompose {
                 std::time::Duration::from_secs(5)
             },
             failure_logs: std::cell::RefCell::default(),
+            helper: None,
         }
     }
 

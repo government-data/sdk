@@ -105,7 +105,12 @@ API_URL="$(toml api url)"
 CONNECT="$(toml api connect)"
 HELPER_IMAGE="$(toml "" helper_image)"
 if [[ -z "$HELPER_IMAGE" ]]; then
-  HELPER_IMAGE="$(cut -d: -f5 <<<"$ROLE").dkr.ecr.$REGION.amazonaws.com/quality-data/tools/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+  # As the agent's default: the release's project is the role's name
+  # without -installation (infra/aws/installations.tf), else quality-data.
+  PROJECT="${ROLE##*/}"
+  PROJECT="${PROJECT%-installation}"
+  [[ "$PROJECT" =~ ^[a-z0-9._-]+$ && "$PROJECT" != "${ROLE##*/}" ]] || PROJECT=quality-data
+  HELPER_IMAGE="$(cut -d: -f5 <<<"$ROLE").dkr.ecr.$REGION.amazonaws.com/$PROJECT/tools/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 fi
 [[ -n "$API_URL" ]] || die "$CONFIG has no [api] url"
 # `[api] connect` as curl's --connect-to: the URL's host and port to that address.
