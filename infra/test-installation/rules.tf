@@ -16,6 +16,8 @@
 # - the lake's one port (443: its gate, S3 and the Iceberg REST catalog,
 #   and its admin adapter, routed inside by host name or path) from the
 #   master and the worker;
+# - with lake-2: the master's 443 from it (join, renewal, the lake check),
+#   and RustFS's peer port (9000, mTLS) between the two lake machines;
 # - no PostgreSQL port: no cluster claims from the queue (the job runners
 #   are on the master);
 # - out: HTTPS and HTTP to the internet (ECR, S3, packages), and each port
@@ -33,14 +35,18 @@ resource "aws_security_group" "machine" {
 
 locals {
   # Between the machines: from the group of `from` to `port` on `to`.
-  flows = {
+  flows = merge({
     "lake-web"           = { from = "lake", to = "master", port = var.ports.web }
     "trino-worker-web"   = { from = "trino-worker", to = "master", port = var.ports.web }
     "worker-coordinator" = { from = "trino-worker", to = "master", port = var.ports.coordinator }
     "master-worker"      = { from = "master", to = "trino-worker", port = var.ports.worker }
     "master-lake"        = { from = "master", to = "lake", port = var.ports.lake }
     "worker-lake"        = { from = "trino-worker", to = "lake", port = var.ports.lake }
-  }
+    }, contains(keys(var.machines), "lake-2") ? {
+    "lake-2-web"       = { from = "lake-2", to = "master", port = var.ports.web }
+    "lake-lake-2-peer" = { from = "lake", to = "lake-2", port = var.ports.lake_peer }
+    "lake-2-lake-peer" = { from = "lake-2", to = "lake", port = var.ports.lake_peer }
+  } : {})
   # From the person's address; the master's web from anywhere when open.
   person = merge(
     { for name in keys(var.machines) : "${name}-ssh" => { to = name, port = 22, open = false } },

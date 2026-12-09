@@ -9,6 +9,25 @@ IMDSv2 with hop limit 1, encrypted `gp3` volumes:
 | `master`: the core, the Trino coordinator, two job runners, the agent | `m6i.2xlarge` | 100 GB root |
 | `lake`: one RustFS node | `m6i.large` | 40 GB root, four 50 GB data disks (attached as `/dev/sdf` to `/dev/sdi`, seen as NVMe disks on these types), one drive each |
 | `trino-worker`: one Trino worker | `r6i.xlarge` | 40 GB root |
+| `lake-2` (optional): a second lake machine, a pool of its own | as set | 40 GB root, at least two data disks |
+
+join.sh formats a lake machine's blank data disks (XFS, labelled
+`qd-drive-<n>`, in `/etc/fstab` by UUID) and RustFS keeps one drive on
+each; a disk that holds anything is never formatted.
+
+### A second pool (`lake-2`)
+
+Add `lake-2` to `machines` (with its disks, at least two) to try growing
+the lake by a pool: it gets the private address `.13`, resolves the
+master's names and the lake's, the lake resolves its name
+(`lake_pool_name`, `lake-2` unless set), and the two lake machines reach
+each other on RustFS's peer port (`ports.lake_peer`, 9000, mTLS); `lake-2`
+reaches the master's 443. In the core, make a pool token for it
+(`POST /api/machines/join-tokens` with `role: lake`, `pool`, `nodes:
+["lake-2"]`, `node: "lake-2"`) and run its join command there. The pool
+forms when the machine is approved: every lake machine then restarts
+RustFS with both pools. The master's `machines` default stays three
+machines.
 
 Sizes, disks and ports are variables (`machines`, `ports`). No instance
 profile: the master's only AWS credentials come from its Roles Anywhere
