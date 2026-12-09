@@ -83,6 +83,16 @@ commands:
             the module's secrets.uid, and give its secret files to that
             uid (0400) again. The service copies a renewed certificate by
             itself before each round; it may run meanwhile
+  restore [BACKUP]
+            the way out of a critical update (every module stopped after
+            the new version, the previous one and the backup's restore all
+            failed), once its cause is fixed: the previous version's
+            packages put again and the backup recorded (or BACKUP, a
+            backup's name under /var/lib/quality-data/backups/) restored,
+            each database dropped and made again from its dump; then the
+            modules started and checked. Refused unless critical, and
+            while the service runs (stop it first, start it after). Exit
+            status 1 unless it ended restored
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,

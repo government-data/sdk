@@ -4,13 +4,30 @@
 
 use std::path::PathBuf;
 
-use super::{difference, enter, finish, leave_maintenance, outcome, Host};
+use super::{advance, difference, enter, finish, leave_maintenance, outcome, Host, Who};
 use crate::state::{OutcomeKind, Phase, Previous, State, Target};
 
 fn mark_failed(s: &mut State, version: &str) {
     if !s.failed.iter().any(|v| v == version) {
         s.failed.push(version.into());
     }
+}
+
+/// Every module back to its previous package and the previous version
+/// put, without starting anything.
+fn put_previous(host: &dyn Host, target: &Target, previous: &Previous) -> Result<(), String> {
+    for saved in &previous.packages {
+        // What the new one brought and the previous one did not have.
+        let new = target
+            .packages
+            .iter()
+            .find(|p| p.module == saved.module)
+            .and_then(|p| host.manifest(&p.path).ok())
+            .unwrap_or_default();
+        let remove = difference(&new, &saved.manifest);
+        host.put_package(&saved.module, &saved.path, &remove)?;
+    }
+    host.put_version(&previous.version, &previous.modules)
 }
 
 pub(super) fn roll_back(
@@ -26,18 +43,7 @@ pub(super) fn roll_back(
     // version has keeps its files (a removed module keeps its data); it is
     // not among the previous version's modules, so it is not put.
     let go_back = || -> Result<(), String> {
-        for saved in &previous.packages {
-            // What the new one brought and the previous one did not have.
-            let new = target
-                .packages
-                .iter()
-                .find(|p| p.module == saved.module)
-                .and_then(|p| host.manifest(&p.path).ok())
-                .unwrap_or_default();
-            let remove = difference(&new, &saved.manifest);
-            host.put_package(&saved.module, &saved.path, &remove)?;
-        }
-        host.put_version(&previous.version, &previous.modules)?;
+        put_previous(host, &target, &previous)?;
         host.start()?;
         host.healthy(None)
     };
@@ -127,4 +133,47 @@ pub(super) fn restore(
             Ok(false)
         }
     }
+}
+
+/// A person's way out of critical (`qd restore`), once the cause is
+/// fixed: the previous version's packages put again (as going back does),
+/// then the backup restored as the engine restores it, the recorded one or
+/// `backup`. It ends restored, or critical again with why. Refused in any
+/// other phase: nothing is touched.
+pub fn retry_restore(
+    host: &dyn Host,
+    s: &mut State,
+    backup: Option<PathBuf>,
+) -> Result<(), String> {
+    let Phase::Critical {
+        target,
+        previous,
+        backup: recorded,
+        ..
+    } = s.phase.clone()
+    else {
+        return Err(format!(
+            "nothing to restore: the update engine is {}, not critical",
+            s.phase.name()
+        ));
+    };
+    let backup = backup.unwrap_or(recorded);
+    tracing::warn!(
+        backup = %backup.display(),
+        version = %previous.version,
+        "a person retries the restore"
+    );
+    put_previous(host, &target, &previous)
+        .map_err(|e| format!("could not put {} back: {e}", previous.version))?;
+    enter(
+        host,
+        s,
+        Phase::Restoring {
+            target,
+            previous,
+            backup,
+            reason: "a person retried the restore after it went critical".into(),
+        },
+    )?;
+    advance(host, s, Who::Person)
 }
