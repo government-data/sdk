@@ -267,8 +267,16 @@ impl ModuleData {
                     let bytes = read_file(&backup.join(file))?;
                     let target = self.install.join(module).join(path);
                     make_dirs(&target)?;
+                    // The file in place says who reads it (install.sh gives
+                    // the core's `database_url` to the API's user, its
+                    // superuser password to PostgreSQL's): kept, or a
+                    // service could not read its own secret once restored.
+                    let kept = std::fs::metadata(&target).ok();
                     write_private(&target, &bytes)?;
-                    self.give_secret(module, path, &target)?;
+                    match kept {
+                        Some(meta) => keep_owner_and_mode(&target, &meta)?,
+                        None => self.give_secret(module, path, &target)?,
+                    }
                 }
             }
         }
@@ -278,9 +286,10 @@ impl ModuleData {
 }
 
 impl ModuleData {
-    /// A restored file the module's `secrets.generate` names, as the agent
-    /// makes it: mode `0400`, owned by `secrets.uid` when the agent runs as
-    /// root. Any other key keeps `0600`.
+    /// A restored file the module's `secrets.generate` names and that was
+    /// gone, as the agent makes it: mode `0400`, owned by `secrets.uid`
+    /// when the agent runs as root. Any other key that was gone keeps
+    /// `0600`; one in place keeps its owner and mode.
     fn give_secret(&self, module: &str, key: &str, file: &Path) -> Result<(), String> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let Some(m) = crate::manifests::read(&self.install, module)? else {
@@ -411,6 +420,19 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// `bytes` to `path` (`0600`), whole: a temporary file, synced, renamed.
+/// `file` given the owner, group and mode `was` had (a restored key over
+/// the one it replaces).
+fn keep_owner_and_mode(file: &Path, was: &std::fs::Metadata) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let what = |e: std::io::Error| format!("{}: {e}", file.display());
+    let now = std::fs::metadata(file).map_err(what)?;
+    if (now.uid(), now.gid()) != (was.uid(), was.gid()) {
+        std::os::unix::fs::chown(file, Some(was.uid()), Some(was.gid())).map_err(what)?;
+    }
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(was.mode() & 0o7777))
+        .map_err(what)
+}
+
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;

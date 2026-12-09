@@ -348,13 +348,33 @@ fn a_critical_generated_secret_is_a_key_restored_with_mode_0400() {
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "qs-test-not-real");
     assert!(!dir.join("modules/core/keys/secrets/scratch-key").exists());
     std::fs::remove_file(module.join("secrets/secret-key")).unwrap();
+    std::fs::remove_file(module.join("secrets/a.key")).unwrap();
     data.restore(&dir).unwrap();
     let back = module.join("secrets/secret-key");
     assert_eq!(std::fs::read_to_string(&back).unwrap(), "qs-test-not-real");
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&back), 0o400);
-    // A key the module does not generate keeps 0600.
+    // A key the module does not generate, gone, comes back with 0600.
     assert_eq!(mode(&module.join("secrets/a.key")), 0o600);
+    std::fs::remove_dir_all(r).unwrap();
+}
+
+#[test]
+fn a_restored_key_in_place_keeps_its_mode() {
+    // install.sh gives the core's database_url 0400 to the API's user: a
+    // restore that left it 0600 root's stopped the API (update test of
+    // 2026-12-09, "could not be read: Permission denied").
+    let r = root("kept-mode");
+    let dir = backup_dir(&r);
+    let (data, _) = installed(&r, archive());
+    let key = r.join("opt/quality-data/core/secrets/a.key");
+    data.back_up_into(&dir, &["quality".into()], &[]).unwrap();
+    std::fs::write(&key, "changed").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o440)).unwrap();
+    data.restore(&dir).unwrap();
+    assert_eq!(std::fs::read_to_string(&key).unwrap(), "key bytes");
+    let mode = std::fs::metadata(&key).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o440);
     std::fs::remove_dir_all(r).unwrap();
 }
 
