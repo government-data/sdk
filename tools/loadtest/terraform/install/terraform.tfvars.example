@@ -1,0 +1,13 @@
+# Copy to $QD_LOADTEST_STATE/tf/install/terraform.tfvars and fill in. Never commit the filled file.
+project              = "qd-loadtest"
+ssh_cidr             = "203.0.113.7/32"         # this computer's public address only
+ssh_public_key       = "ssh-ed25519 AAAA... qd-loadtest"  # $QD_LOADTEST_STATE/ssh/id_ed25519.pub
+app_domain           = "pilot.example.org"      # = QD_LOADTEST_DOMAIN; the only record touched
+zone_name            = "example.org"            # an existing Route 53 hosted zone
+web_open_to_internet = true                     # 443 open (Let's Encrypt and the browsers)
+# Starting size of 2026-12-09. Horizontal: add trino-worker-2 = {...}; vertical: change the types.
+machines = {
+  qd-master    = { role = "master", instance_type = "m6i.2xlarge", root_gb = 100, data_disks = 0, data_disk_gb = 0 }
+  lake-1       = { role = "lake", instance_type = "m6i.large", root_gb = 40, data_disks = 4, data_disk_gb = 50 }
+  trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40, data_disks = 0, data_disk_gb = 0 }
+}

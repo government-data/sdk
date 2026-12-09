@@ -1,0 +1,2 @@
+#!/bin/sh
+exec scp -q -F "${QD_LOADTEST_STATE:-$HOME/.local/state/qd-loadtest}/ssh/config" "$@"
