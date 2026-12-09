@@ -523,7 +523,8 @@ fn a_start_recreates_only_the_modules_whose_inputs_changed() {
     let ups = ups(&fake);
     assert_eq!(ups.len(), 2, "{ups:?}");
     assert!(
-        ups.iter().all(|l| !l.contains("--force-recreate")),
+        ups.iter()
+            .all(|l| !l.contains("--force-recreate") && l.contains(" --no-recreate ")),
         "{ups:?}"
     );
     std::fs::remove_dir_all(r).unwrap();

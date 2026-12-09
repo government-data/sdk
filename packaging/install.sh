@@ -14,14 +14,16 @@
 #     [--certificate signed.pem] [--channel stable] [--region us-east-1] \
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
-#     [--install-docker] [--admin-email ADDRESS] [--timezone ZONE] [--root DIR] \
+#     [--install-docker] [--admin-email ADDRESS [--admin-link]] [--timezone ZONE] [--root DIR] \
 #     [--address IP] [--helper-image REPO@sha256:DIGEST]
 #
 # --helper-image REPO@sha256:DIGEST names, in agent.toml, the image the agent
-# runs to empty a module's volume before a restore (and that prepare pulls),
-# when the installation's registry does not hold it at the default
-# <account>.dkr.ecr.<region>.amazonaws.com/quality-data/tools/busybox (a
-# release path of another project prefix, such as a disposable test one).
+# runs to empty a module's volume before a restore and to write the other
+# machines' names into running containers (and that prepare pulls), when the
+# installation's registry does not hold it at the default
+# <account>.dkr.ecr.<region>.amazonaws.com/<project>/tools/busybox, <project>
+# the installation role's name without -installation (quality-data when it
+# is named otherwise: a release path of another project prefix follows it).
 # Without it, a helper_image already in agent.toml is kept.
 #
 # --code CODE, the installation code `qsdk new-installation` printed
@@ -93,9 +95,12 @@
 # 9. With --admin-email, once installed (this run or an earlier one): the
 #    core's `server admin-access` (core decision 0086) creates that first
 #    administrator, pending, and its one-time link to choose the password
-#    is printed here, to this terminal only: no password exists, nothing
-#    is written to a file. Run again while the account is still pending, it
-#    prints a new link (decision 0007 point 2).
+#    is printed here, to this terminal only: no password exists, the link
+#    is written to no file. Only once: a run after the link was printed
+#    (`$VAR/updater/admin-link-printed`, which holds no link) prints none,
+#    so running this again (another option changed) does not replace the
+#    link already handed out (load test 2026-12-09, finding 12); `qd
+#    admin-link ADDRESS` asks for a new one, as --admin-link here does.
 # 10. With --timezone, once installed: the platform's time zone (an IANA
 #    name, America/Bogota or UTC) set with the core's `server timezone set`
 #    (core decision 0079); the core checks the name. Without it the platform
@@ -133,6 +138,7 @@ while (($#)); do
   case "$1" in
   -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
   --install-docker) A[install-docker]=yes; shift ;;
+  --admin-link) A[admin-link]=yes; shift ;;
   --*) [[ $# -ge 2 ]] || die "$1 needs a value"; A[${1#--}]="$2"; GIVEN[${1#--}]=yes; shift 2 ;;
   *) die "unexpected argument $1" ;;
   esac
@@ -144,7 +150,7 @@ for k in "${!A[@]}"; do
   code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
     version | updater-name | address | helper-image | \
-    install-docker | admin-email | timezone | root) ;;
+    install-docker | admin-email | admin-link | timezone | root) ;;
   *) die "unknown option --$k" ;;
   esac
 done
@@ -692,10 +698,14 @@ fi
 
 # --- 9. The first administrator ------------------------------------------------------
 
-if [[ -n "${A[admin-email]:-}" ]]; then
+ADMIN_PRINTED="$VAR/updater/admin-link-printed"
+if [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
+  say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"
+elif [[ -n "${A[admin-email]:-}" ]]; then
   say "the administrator's link to choose the password (core's server admin-access):"
   pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}" ||
     fail "server admin-access failed: this core version may not have it"
+  : >"$ADMIN_PRINTED"
 else
   say "no --admin-email: run this again with --admin-email ADDRESS for the first administrator's link"
 fi

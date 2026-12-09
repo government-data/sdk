@@ -245,10 +245,12 @@ pub fn sync_gate_routes(paths: &Paths) {
 }
 
 /// Each master module's `hosts.yml` written again from the core's machines
-/// before each round (decision 0013, amendment of 2026-11-30); nothing is
-/// asked of a core without `machine-hosts`.
+/// before each round (decision 0013, amendment of 2026-11-30), and the
+/// names written into the running containers in place with the helper
+/// image; nothing is asked of a core without `machine-hosts`.
 pub fn sync_module_hosts(paths: &Paths) {
     let hosts = Config::load(&paths.config_file()).and_then(|config| {
+        let helper = config.helper_image();
         let settings = config
             .api
             .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
@@ -257,17 +259,19 @@ pub fn sync_module_hosts(paths: &Paths) {
         if !features.has(crate::installed_module::Features::MACHINE_HOSTS) {
             return Ok(None);
         }
-        api.machines().map(Some)
+        api.machines().map(|m| Some((m, helper)))
     });
-    let hosts = match hosts {
-        Ok(Some(hosts)) => hosts,
+    let (hosts, helper) = match hosts {
+        Ok(Some(found)) => found,
         Ok(None) => return,
         Err(err) => {
             tracing::debug!("the other machines' names were not asked: {err}");
             return;
         }
     };
-    match DockerCompose::new(paths).sync_hosts(&hosts) {
+    let mut compose = DockerCompose::new(paths);
+    compose.helper = Some(helper);
+    match compose.sync_hosts(&hosts) {
         Ok(failed) => {
             for (module, err) in failed {
                 tracing::warn!(%module, "its hosts.yml is not up to date: {err}");
