@@ -1,0 +1,151 @@
+# Load and scaling test on AWS
+
+The tooling of the load test of 2026-12-09 (report: `_handoff/load-test-2026-12-09/report.html`
+in the workspace, not in this repo). It runs a disposable installation on AWS through the
+real release path, loads it with Confiar's synthetic data at production size, and measures
+cuts, BI and sign-ins at several sizes.
+
+Nothing of a run lives here. State, secrets, the throwaway CA, the SSH key, terraform state
+and results go in `$QD_LOADTEST_STATE` (default `~/.local/state/qd-loadtest`, 0700).
+
+## Before you start
+
+- Bash, `jq`, `terraform` ≥ 1.6, the AWS CLI v2, Docker, `k6` on PATH (or `K6=/path/k6`), `uv`,
+  and Node 22 with a headless Chrome for `bi/capture.mjs`.
+- An AWS account and a profile with credentials (`QD_LOADTEST_AWS_PROFILE`, default `default`).
+  `awsenv` exports them for terraform and never prints them. Prefer a scoped IAM role to root.
+- An existing Route 53 hosted zone. Only one A record of it is managed (`app_domain`).
+- The workspace checkouts side by side (`QD_LOADTEST_SOURCES`, default the folder above `sdk/`):
+  `sdk/`, `quality/`, `government-data-config-confiar/`, `core-local-dev/` (its `version.txt` is
+  the version made), each on `local-dev`. `cargo build --bin qsdk` in `sdk/`.
+
+```bash
+export QD_LOADTEST_DOMAIN=pilot.example.org      # the installation's public name
+export QD_LOADTEST_STATE=~/.local/state/qd-loadtest
+export QD_LOADTEST_RAW=/path/to/report/raw         # results (default $QD_LOADTEST_STATE/raw)
+. tools/loadtest/bin/env.sh                       # $T tools, $S state, $R results, awsenv, s, scpq
+```
+
+Never bump a version for a test. The release is made from the checkouts at the core's
+`version.txt`. Never print a password or a token. Every secret stays in a 0600 file in `$S/secrets`.
+
+## The cycle, in order
+
+### 1. State, CA, keys
+
+```bash
+ca.sh            # $S tree, throwaway installations CA (60 d), SSH key, admin and SQL Server passwords
+```
+
+### 2. Release path (disposable, prefix `qd-loadtest`)
+
+```bash
+tf.sh release apply              # S3 bucket, KMS index key, 24 ECR repos, Roles Anywhere anchor (the CA) + profile, role
+sdk/infra/dev-vm/release.sh publish   # makes $VERSION from local-dev (module images built); Floci may stop after
+stage-release.sh                 # copies the made release, terraform outputs, index key; `qsdk new-installation` → code
+build-agent.sh                   # quality-data-agent for Ubuntu (Rust container)
+```
+
+`publish.sh` needs the master (step 3): skopeo runs there to copy third-party images into ECR.
+
+### 3. Machines, DNS, data
+
+```bash
+cp $T/terraform/install/terraform.tfvars.example $S/tf/install/terraform.tfvars   # fill it in
+tf.sh install apply      # master (EIP), lake-1 (4 data disks), trino-worker, sqlserver, VPC, the A record
+prepare-hosts.sh         # ssh/config, lake RAID 0 at /var/lib/docker, Docker everywhere, Mailpit on the master
+publish.sh               # images into ECR, index signed with the KMS key, published to the bucket
+sqlserver.sh all         # SQL Server 2022, Confiar's seed (~5.2 M transactions), loaded (qd_reader)
+```
+
+`app_domain` points at the master's Elastic IP. Let's Encrypt issues once port 443 is open
+(`web_open_to_internet = true`) and the record resolves.
+
+### 4. Install, join, configure
+
+```bash
+stage-master.sh                  # ~/qd-install on the master: signing helper, packaging/, agent, key, code
+install-master.sh                # first pass: stops at the enrolment request
+enrol.sh && install-master.sh --certificate
+join.sh                          # admin password (qd admin-link), lake-1 and trino-worker joined and approved
+after.sh mail                    # mail to the master's Mailpit
+(cd $G/government-data-config-confiar && qsdk config pack ...)   # pack into $S/cfg-out (tagged clone, see sdk AGENTS)
+after.sh config                  # qd config apply
+after.sh source                  # source `sqlserver` written over quality's API
+users.sh 300                     # lt-NNN@pilot.test, group `loadtest`, passwords in secrets/users.json
+login                            # (session.sh) admin jar for the API helpers
+node $T/bi/capture.mjs JAR $S/bi/capture-s1 [DASHBOARD_IDS…]   # BI queries a browser makes (BASE set)
+```
+
+### 5. Scenarios
+
+Each scenario: change the size (tfvars and `tf.sh install apply`, then `join.sh` for new
+workers), wait for `stable.sh`, then:
+
+```bash
+cuts-run.sh s1-cuts              # the 4 cuts (rerun=replace) with docker stats + Mimir metrics → $R
+bi-run.sh s1-bi                  # k6 bi.js: 5 / 10 / 25 / 50 VUs, 2 min each, force=true
+compare.py $R s1-cuts s2-cuts    # span, per-host CPU/RAM, Trino peak
+python3 steps.py $R/bi/s1-bi-points.csv.gz chart_data    # per-step req/s, p50/p95, 429/5xx
+runlog-grep.sh SINCE [UNTIL]     # lock waits, TRANSACTION_CONFLICT, queueing
+```
+
+2026-12-09 scenarios: S1 starting size (m6i.2xlarge master, m6i.large lake, 1 r6i.xlarge worker);
+S2 +2 workers; S3 tuned by hand (`trino-tier.sh`); S4 automatic sizing; S5 every fix;
+V1 vertical (master m6i.4xlarge, lake m6i.xlarge).
+
+- **Workers:** retire them in the platform (drain, then retire) before removing them from tfvars.
+- **Trino containers:** recreate each Trino container together with its lake proxy. The proxy
+  shares its network namespace.
+- **Other people on the installation:** warn them before any restart.
+
+### 6. Sign-ins
+
+```bash
+login-run.sh l1-default burst 30 30       # the core's default limit (10/min per address)
+ratelimit.sh 100000                       # test only: the limit raised (API recreated)
+login-run.sh l2-ramp ramp                 # 10 → 100 VUs, ~12 min
+ratelimit.sh default                      # always back
+```
+
+### 7. Report
+
+Results are in `$R` (`*-runs.txt`, `*-metrics.txt`, `bi/`, `login/`, `dstats/`). The 2026-12-09
+report is the template: setup and cost, volumes, method, scenarios, cuts, Trino sizing, BI,
+sign-ins, findings, sizing, what stays up and how to tear it down.
+
+### 8. Teardown
+
+```bash
+tf.sh install destroy    # EC2, EBS, EIP, VPC, security groups, the A record
+tf.sh release destroy    # bucket (force_destroy), ECR repos (force_delete), Roles Anywhere, role; KMS key scheduled (7 d)
+```
+
+Then check that nothing tagged `Project=qd-loadtest` is left:
+
+```bash
+aws resourcegroupstaggingapi get-resources --tag-filters Key=Project,Values=qd-loadtest
+aws ec2 describe-instances --filters Name=tag:Project,Values=qd-loadtest Name=instance-state-name,Values=pending,running,stopped
+aws ecr describe-repositories --query "repositories[?starts_with(repositoryName,'qd-loadtest/')]"
+```
+
+Keep `$S/secrets` and the results. The CA and the terraform state can go once everything is destroyed.
+
+## Files
+
+| Path | What |
+|---|---|
+| `terraform/release/` | disposable release path: a trimmed copy of `infra/aws`, nothing shared with production |
+| `terraform/install/` | the machines, from `infra/test-installation`, plus the SQL Server source and the one record |
+| `bin/env.sh` | sourced by everything: `QD_LOADTEST_*`, `$T $S $R $G`, `awsenv` |
+| `bin/s`, `bin/scpq` | ssh / scp with `$S/ssh/config` |
+| `bin/ca.sh` … `join.sh` | steps 1–4 above |
+| `bin/load_sql.py` | runs on `sqlserver`: Parquet seed → SQL Server, the database each mapping names |
+| `bin/after.sh` | mail, config, source, cuts |
+| `bin/cuts-run.sh`, `watch-cuts.sh`, `runs.sh`, `runlog-grep.sh` | cuts and the orchestrator's runs |
+| `bin/bi-run.sh`, `login-run.sh`, `k6/*.js`, `bi/capture.mjs` | BI and sign-in load |
+| `bin/dstats.sh`, `metrics.sh`, `compare.py`, `steps.py`, `bydash.py` | resources and summaries |
+| `bin/ratelimit.sh`, `trino-tier.sh`, `swap-superset.sh`, `stable.sh` | test-only switches on the master (each keeps a `/root/*.orig`) |
+
+The synthetic data is Confiar's `seed/generate.py` (config repo, `--operaciones N` streams about N
+transactions to disk). `sqlserver.sh gen` runs it with the test's size.
