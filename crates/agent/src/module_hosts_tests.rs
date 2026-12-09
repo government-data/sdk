@@ -276,4 +276,16 @@ fn the_names_of_an_override_are_read_back_and_shared_network_services_found() {
         vec!["lake-proxy"]
     );
     assert!(sharing(COMPOSE, &["runner"]).unwrap().is_empty());
+    // Trino's contract since orchestrator 5a519a3: the proxy also depends
+    // on its Trino with `restart: true`.
+    let trino = "services:\n  coordinator: { image: c }\n  lake-proxy:\n    image: p\n    \
+        depends_on: { coordinator: { condition: service_started, restart: true } }\n  \
+        rules: { image: r, depends_on: [coordinator] }\n";
+    assert_eq!(
+        sharing(trino, &["coordinator"]).unwrap(),
+        vec!["lake-proxy"]
+    );
+    assert!(sharing(trino, &["coordinator", "lake-proxy"])
+        .unwrap()
+        .is_empty());
 }

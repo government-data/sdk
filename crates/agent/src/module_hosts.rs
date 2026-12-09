@@ -46,6 +46,29 @@ struct ComposeFile {
 struct Service {
     #[serde(default)]
     network_mode: Option<String>,
+    /// A list of names, or a map of name to `{condition, restart}`.
+    #[serde(default)]
+    depends_on: Option<serde_json::Value>,
+}
+
+impl Service {
+    /// Whether it must come up again whenever `of` is recreated: it shares
+    /// `of`'s network namespace, or depends on it with `restart: true`.
+    fn follows(&self, of: &str) -> bool {
+        let shares = self
+            .network_mode
+            .as_deref()
+            .and_then(|m| m.strip_prefix("service:"))
+            == Some(of);
+        let restarts = self
+            .depends_on
+            .as_ref()
+            .and_then(|d| d.get(of))
+            .and_then(|d| d.get("restart"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        shares || restarts
+    }
 }
 
 /// Where `module`'s file goes.
@@ -81,20 +104,19 @@ pub fn services(compose: &str, runs: &dyn Fn(&str) -> bool) -> Result<Vec<String
         .collect())
 }
 
-/// The services of `compose` that share the network namespace of one of
-/// `services` (`network_mode: service:<it>`): brought up with it, never
-/// left behind on a container that is gone (load test finding 11).
+/// The services of `compose` that must come up in the same `up` as one of
+/// `services`: those sharing its network namespace (`network_mode:
+/// service:<it>`) or depending on it with `restart: true` (Trino's
+/// `lake-proxy`, load test finding 11: brought up alone, Trino's service
+/// leaves its proxy stopped on a namespace that is gone).
 pub fn sharing(compose: &str, services: &[&str]) -> Result<Vec<String>, String> {
     let file: ComposeFile =
         serde_saphyr::from_str(compose).map_err(|e| format!("compose.yml: {e}"))?;
     Ok(file
         .services
         .into_iter()
-        .filter(|(_, s)| {
-            s.network_mode
-                .as_deref()
-                .and_then(|m| m.strip_prefix("service:"))
-                .is_some_and(|of| services.contains(&of))
+        .filter(|(name, s)| {
+            !services.contains(&name.as_str()) && services.iter().any(|of| s.follows(of))
         })
         .map(|(name, _)| name)
         .collect())
