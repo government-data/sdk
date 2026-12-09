@@ -18,6 +18,7 @@
 //! | a module's clients, purge and audit | [`modules`] (decision 0009) |
 //! | `GET /updater/v1/modules/{module}/gates` | a route `via: gate`'s machine ([`crate::gate_routes`], decision 0009) |
 //! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
+//! | `GET /updater/v1/machines/rollout` | whether each joined machine runs the installed version (`machines` of the engine's host) |
 //! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
 
 use std::time::Duration;
@@ -287,6 +288,36 @@ impl Api for UpdaterApi {
         let path = format!("/modules/{}/role-backups", modules::segment(module)?);
         let body = json!({ "id": id, "volumes": volumes });
         self.call("POST", &path, Some(&body)).map(|_| ())
+    }
+
+    fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
+        #[derive(serde::Deserialize)]
+        struct One {
+            name: String,
+            role: String,
+            #[serde(default)]
+            required: bool,
+            state: String,
+            #[serde(default)]
+            detail: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            machines: Vec<One>,
+        }
+        let path = "/machines/rollout";
+        let v = self.call("GET", path, None)?;
+        let a: Answer =
+            serde_json::from_value(v).map_err(|e| format!("GET {PREFIX}{path}: {e}"))?;
+        Ok(a.machines
+            .into_iter()
+            .map(|m| updater::engine::Machine {
+                state: updater::engine::MachineState::parse(&m.state, m.detail),
+                name: m.name,
+                role: m.role,
+                required: m.required,
+            })
+            .collect())
     }
 
     fn role_backup(

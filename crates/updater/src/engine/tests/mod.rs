@@ -10,6 +10,7 @@ use super::*;
 use crate::policy::{Mode, Policy, Request, Window};
 use crate::state::Module;
 
+mod machines;
 mod packages;
 mod preparing;
 mod recovering;
@@ -50,6 +51,9 @@ struct Fake {
     /// What `role_backup` answers, one each time it is asked; when none is
     /// left, no role's volume needs one.
     role_backups: RefCell<VecDeque<Result<RoleBackup, String>>>,
+    /// What `machines` answers, one each time it is asked; when one is
+    /// left it is answered again; none: the core does not say.
+    machines: RefCell<VecDeque<Result<Option<Vec<Machine>>, String>>>,
 }
 
 impl Fake {
@@ -220,6 +224,15 @@ impl Host for Fake {
             return Err("pg_restore --list failed".into());
         }
         Ok("/backups/quality-data-1".into())
+    }
+    fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
+        self.note(format!("machines:{}", self.up.borrow()));
+        let mut q = self.machines.borrow_mut();
+        if q.len() > 1 {
+            q.pop_front().unwrap()
+        } else {
+            q.front().cloned().unwrap_or(Ok(None))
+        }
     }
     fn role_backup(&self, id: &str, _dump: &[Replica]) -> Result<RoleBackup, String> {
         self.note(format!("role_backup:{id}"));

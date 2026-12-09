@@ -598,3 +598,34 @@ fn the_configuration_goes_to_the_module_that_takes_the_catalog() {
     let sent = sent.lock().unwrap();
     assert_eq!(sent[0].1, "/modules/quality/updater/v1/configuration");
 }
+
+#[test]
+fn the_joined_machines_are_read_with_their_state() {
+    use updater::engine::{Machine, MachineState};
+    let (base, _) = server(&[(
+        "GET /updater/v1/machines/rollout",
+        200,
+        r#"{"machines":[
+            {"name":"lake-1","role":"lake","required":true,"state":"failed","detail":"x","revision":"r"},
+            {"name":"w","role":"trino-worker","required":false,"state":"resting","revision":"r"}]}"#,
+    )]);
+    assert_eq!(
+        api(&base).rollout().unwrap(),
+        [
+            Machine {
+                name: "lake-1".into(),
+                role: "lake".into(),
+                required: true,
+                state: MachineState::Failed("x".into()),
+            },
+            Machine {
+                name: "w".into(),
+                role: "trino-worker".into(),
+                required: false,
+                state: MachineState::Other("resting".into()),
+            },
+        ]
+    );
+    let (base, _) = server(&[]);
+    assert!(api(&base).rollout().is_err(), "an older core");
+}

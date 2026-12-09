@@ -32,22 +32,36 @@ impl crate::host::Compose for DockerCompose {
     }
 
     /// The modules the version no longer has go down (their volumes kept),
-    /// last started first; then each module comes up in its order, waiting
-    /// for its healthchecks. Its containers are recreated (decision 0005):
-    /// every start follows a version put (an apply, going back, a restore,
-    /// the install), and an unchanged container would keep the replaced
-    /// version's bind-mounted files. Then each module's route is written
-    /// from its manifest and the routes of modules no longer there removed.
+    /// last started first; then each module comes up in its order. A module
+    /// whose package, images, `.env` or secrets changed since its
+    /// containers were created is recreated (decision 0005: an unchanged
+    /// container would keep the replaced version's bind-mounted files),
+    /// waiting for its healthchecks; an unchanged one keeps running, or is
+    /// started again when something of it is down ([`super::started`]).
+    /// Going back recreates only the modules that came up with the new
+    /// version. Then each module's route is written from its manifest and
+    /// the routes of modules no longer there removed.
     fn start(&self) -> Result<(), String> {
         let r = self.record_or_error()?;
         for module in r.stopping.iter().rev() {
             if self.install.join(module).join("current").exists() && !self.none_here(module) {
                 self.run(module, &["down", "--remove-orphans"])?;
+                self.set_started(module, None)?;
             }
         }
+        let mut recreated = Vec::new();
         for module in &r.now.order {
-            self.up_one(module)?;
+            if self.start_one(module)? {
+                recreated.push(module.as_str());
+            }
         }
+        tracing::info!(
+            version = %r.now.version,
+            recreated = %recreated.join(","),
+            "{} of {} modules recreated",
+            recreated.len(),
+            r.now.order.len()
+        );
         self.sync_routes()
     }
 

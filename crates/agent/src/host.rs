@@ -67,6 +67,22 @@ pub struct AgentHost {
     /// quality-data was told the installed modules since
     /// [`AgentHost::take_told`] last asked.
     told_anew: Cell<bool>,
+    /// The clusters' registry token and where it is handed (the service
+    /// only): kept here so that waiting for the joined machines hands it
+    /// to a core the start restarted, not only the next round.
+    registry: Option<KeptRegistry>,
+}
+
+/// The registry's token: when it is due, where it comes from and goes.
+pub struct KeptRegistry {
+    pub supply: crate::registry::Supply,
+    pub pair: (crate::aws::ecr::Ecr, crate::api::UpdaterApi),
+}
+
+impl std::fmt::Debug for KeptRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeptRegistry").finish_non_exhaustive()
+    }
 }
 
 impl AgentHost {
@@ -77,7 +93,36 @@ impl AgentHost {
             put_order: RefCell::default(),
             modules_untold: Cell::new(true),
             told_anew: Cell::new(false),
+            registry: None,
         }
+    }
+
+    /// The service's host: it keeps the registry's token handed.
+    pub fn with_registry(mut self, pair: (crate::aws::ecr::Ecr, crate::api::UpdaterApi)) -> Self {
+        self.registry = Some(KeptRegistry {
+            supply: crate::registry::Supply::default(),
+            pair,
+        });
+        self
+    }
+
+    /// Tell quality-data the installed modules until it has heard them, and
+    /// hand the registry's token when due: at once after it was told the
+    /// modules anew (decision 0013), and when it lost the one handed (its
+    /// API restarted: then the modules are told again too, decision 0021).
+    pub fn keep_told(&self, now: DateTime<Utc>) {
+        let Some(r) = &self.registry else {
+            self.tell_modules_if_untold();
+            return;
+        };
+        if crate::service::registry_lost(&r.supply, &r.pair, now) {
+            self.tell_again();
+        }
+        self.tell_modules_if_untold();
+        if self.take_told() {
+            r.supply.again_now();
+        }
+        crate::service::supply_registry(&r.supply, &r.pair, now);
     }
 
     /// Tell quality-data every installed module (`PUT /updater/v1/modules`,
@@ -362,6 +407,22 @@ impl Host for AgentHost {
             }
         }
         self.adapters.compose.modules_healthy()
+    }
+    /// The joined machines, once the core knows the installed modules and
+    /// holds the registry's token (a core restarted by the start has
+    /// neither until told again: done here, else the machines could not
+    /// take the version before the next round); `None` from a core without
+    /// `role-rollout`.
+    fn machines(&self) -> Result<Option<Vec<updater::engine::Machine>>, String> {
+        let features = self.adapters.api.features()?;
+        if !features.has(Features::ROLE_ROLLOUT) {
+            return Ok(None);
+        }
+        self.keep_told(self.now());
+        if self.modules_untold.get() {
+            return Err("the core has not been told the installed modules yet".into());
+        }
+        self.adapters.api.rollout().map(Some)
     }
     /// Nothing connected while it is restored: every module is stopped
     /// first; the engine starts them after. A restore that fails leaves

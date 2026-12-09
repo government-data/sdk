@@ -399,17 +399,12 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     // after quality-data was told the modules anew (decision 0013); when it
     // lost the token handed (its API restarted), tell the modules and hand
     // the token again in this round (decision 0021).
-    let supply = agent::registry::Supply::default();
+    // The host keeps the token (it also hands it while an update waits for
+    // the joined machines).
+    let host = host.with_registry(registry);
     let mut before = || {
         agent::service::renew(&renewer, chrono::Utc::now());
-        if agent::service::registry_lost(&supply, &registry, chrono::Utc::now()) {
-            host.tell_again();
-        }
-        host.tell_modules_if_untold();
-        if host.take_told() {
-            supply.again_now();
-        }
-        agent::service::supply_registry(&supply, &registry, chrono::Utc::now());
+        host.keep_told(chrono::Utc::now());
         agent::service::flush_audit(paths);
         agent::service::disable_left_clients(paths);
         agent::service::sync_machine_files(paths);

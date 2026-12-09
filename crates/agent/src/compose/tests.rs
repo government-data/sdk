@@ -442,3 +442,89 @@ fn every_module_s_env_gets_the_group_of_the_journal_after_docker_s() {
     assert_eq!(text.matches("QD_JOURNAL_GID=").count(), 1, "{text}");
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn a_start_recreates_only_the_modules_whose_inputs_changed() {
+    use crate::host::Compose;
+    let r = root("changed");
+    let healthy = concat!(
+        r#"{"Service":"api","State":"running","Health":"healthy"}"#,
+        "\n",
+        r#"{"Service":"rustfs","State":"running","Health":""}"#
+    );
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    let mut c = DockerCompose::new(&Paths::under(&r));
+    c.runner = Box::new(Shared(fake.clone()));
+    let both = order(&["core", "lake-rustfs"]);
+    c.put_version("1.3.0", &modules("1.3.0", 'a'), &both)
+        .unwrap();
+    c.start().unwrap();
+    let ups = |fake: &Fake| -> Vec<String> {
+        running(fake)
+            .into_iter()
+            .filter(|l| l.contains(" up "))
+            .collect()
+    };
+    assert_eq!(
+        ups(&fake).len(),
+        2,
+        "first start: nothing kept, both recreated"
+    );
+    // The same files again: nothing recreated.
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    assert!(ups(&fake).is_empty(), "{:?}", running(&fake));
+    // Only lake-rustfs's images change.
+    let mut next = modules("1.3.0", 'a');
+    next.insert(
+        "lake-rustfs".into(),
+        modules("1.4.0", 'b')["lake-rustfs"].clone(),
+    );
+    Compose::put_version(&c, "1.4.0", &next, &both).unwrap();
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    assert_eq!(
+        ups(&fake),
+        ["lake-rustfs up --detach --no-build --remove-orphans --force-recreate --wait --wait-timeout 300"]
+    );
+    // Its next up fails: going back to 1.3.0 recreates it, and only it.
+    let mut again = next.clone();
+    again.insert(
+        "lake-rustfs".into(),
+        modules("1.5.0", 'c')["lake-rustfs"].clone(),
+    );
+    Compose::put_version(&c, "1.5.0", &again, &both).unwrap();
+    let fake = std::rc::Rc::new(
+        Fake::default()
+            .answer("lake-rustfs/.env up", Err("unhealthy"))
+            .answer(" ps ", Ok(healthy)),
+    );
+    c.runner = Box::new(Shared(fake.clone()));
+    assert!(c.start().is_err());
+    Compose::put_version(&c, "1.4.0", &next, &both).unwrap();
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    assert_eq!(ups(&fake).len(), 1);
+    assert!(
+        ups(&fake)[0].starts_with("lake-rustfs up"),
+        "{:?}",
+        ups(&fake)
+    );
+    // Something of an unchanged module down: started again, not recreated.
+    let fake = std::rc::Rc::new(Fake::default().answer(
+        " ps ",
+        Ok(r#"{"Service":"api","State":"exited","Health":""}"#),
+    ));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    let ups = ups(&fake);
+    assert_eq!(ups.len(), 2, "{ups:?}");
+    assert!(
+        ups.iter().all(|l| !l.contains("--force-recreate")),
+        "{ups:?}"
+    );
+    std::fs::remove_dir_all(r).unwrap();
+}

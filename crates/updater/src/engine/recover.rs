@@ -49,6 +49,14 @@ pub(super) fn roll_back(
     };
     match go_back() {
         Ok(()) => {
+            // The joined machines follow back: waited for as after
+            // applying, only told (it is back on the master either way).
+            let since = s.phase_since.unwrap_or_else(|| host.now());
+            let timeout = super::apply::machines_timeout(host);
+            let told = match super::machines::wait_machines(host, s, since, timeout) {
+                Ok(told) => told,
+                Err(e) => vec![format!("the joined machines did not all follow back: {e}")],
+            };
             leave_maintenance(host);
             mark_failed(s, &target.version);
             s.phase = Phase::Idle;
@@ -56,9 +64,12 @@ pub(super) fn roll_back(
                 s,
                 OutcomeKind::RolledBack,
                 &target.version,
-                format!(
-                    "{reason}. It went back to {} on the same database; nothing was lost.",
-                    previous.version
+                super::apply::with_told(
+                    format!(
+                        "{reason}. It went back to {} on the same database; nothing was lost.",
+                        previous.version
+                    ),
+                    &told,
                 ),
                 host.now(),
             );
