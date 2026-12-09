@@ -11,15 +11,18 @@
 //!
 //! `modules.json` lists what was backed up, so a restore puts it back: a
 //! key written whole; a volume **emptied first** (decision 0003 point 5),
-//! then its archive copied into the stopped service's container, so it
-//! holds the backup's files only. The volume is emptied by a throwaway
-//! container of the agent's helper image (busybox, pinned by digest and
-//! pulled with every version, so a module whose own image has no `find`
-//! is restored too) with the stopped container's mounts (`docker run --rm
+//! then its archive extracted into it, so it holds the backup's files
+//! only. Both by a throwaway container of the agent's helper image
+//! (busybox, pinned by digest and pulled with every version, so a module
+//! whose own image has no `find` or `tar` is restored too) with the
+//! stopped container's mounts, as root, no network: `docker run --rm
 //! --volumes-from <container> --entrypoint find <helper> <path> -mindepth
-//! 1 -delete`, as root, no network): it reaches the very volume the
-//! container has, named or anonymous. A piece that is not critical is not
-//! backed up, nor is a volume whose backup is a replica in sync (`backup:
+//! 1 -delete`, then `--entrypoint tar <helper> -x -f - -C <parent>` with
+//! the archive on its stdin. It reaches the very volume the container
+//! has, named or anonymous, and works when the container's root
+//! filesystem is read-only (`docker cp` into such a container is
+//! refused). A piece that is not critical is not backed up, nor is a
+//! volume whose backup is a replica in sync (`backup:
 //! replica`): the engine goes ahead only if the core says it is in sync,
 //! and a restore leaves that volume as it is. With no replica configured
 //! (decision 0012) the engine names the volume and it is copied, checked
@@ -264,8 +267,16 @@ impl ModuleData {
                     let bytes = read_file(&backup.join(file))?;
                     let target = self.install.join(module).join(path);
                     make_dirs(&target)?;
+                    // The file in place says who reads it (install.sh gives
+                    // the core's `database_url` to the API's user, its
+                    // superuser password to PostgreSQL's): kept, or a
+                    // service could not read its own secret once restored.
+                    let kept = std::fs::metadata(&target).ok();
                     write_private(&target, &bytes)?;
-                    self.give_secret(module, path, &target)?;
+                    match kept {
+                        Some(meta) => keep_owner_and_mode(&target, &meta)?,
+                        None => self.give_secret(module, path, &target)?,
+                    }
                 }
             }
         }
@@ -275,9 +286,10 @@ impl ModuleData {
 }
 
 impl ModuleData {
-    /// A restored file the module's `secrets.generate` names, as the agent
-    /// makes it: mode `0400`, owned by `secrets.uid` when the agent runs as
-    /// root. Any other key keeps `0600`.
+    /// A restored file the module's `secrets.generate` names and that was
+    /// gone, as the agent makes it: mode `0400`, owned by `secrets.uid`
+    /// when the agent runs as root. Any other key that was gone keeps
+    /// `0600`; one in place keeps its owner and mode.
     fn give_secret(&self, module: &str, key: &str, file: &Path) -> Result<(), String> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let Some(m) = crate::manifests::read(&self.install, module)? else {
@@ -343,10 +355,40 @@ impl ModuleData {
         self.runner
             .run(&empty)
             .map_err(|e| format!("emptying it: {e}"))?;
+        // Extracted by the helper too, through the same mounts: `docker cp`
+        // into the container is refused when its root filesystem is
+        // read-only (`read_only: true`, as the core's api), even though the
+        // volume itself is writable. The archive is `cp SERVICE:PATH -`'s:
+        // its entries start with the volume's own folder name, so it is
+        // extracted into the volume's parent.
         let parent = Path::new(path).parent().unwrap_or(Path::new("/"));
-        let target = format!("{service}:{}", parent.display());
-        let cp = compose::command(&self.install, module, &["cp", "-", &target])?.stdin(archive);
-        self.runner.run(&cp)?;
+        let parent = parent.display().to_string();
+        let extract = Cmd::new(
+            "docker",
+            [
+                "run",
+                "--rm",
+                "--interactive",
+                "--network",
+                "none",
+                "--user",
+                "0:0",
+                "--volumes-from",
+                container,
+                "--entrypoint",
+                "tar",
+                &self.helper,
+                "-x",
+                "-f",
+                "-",
+                "-C",
+                &parent,
+            ],
+        )
+        .stdin(archive);
+        self.runner
+            .run(&extract)
+            .map_err(|e| format!("extracting it: {e}"))?;
         Ok(())
     }
 }
@@ -378,6 +420,19 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// `bytes` to `path` (`0600`), whole: a temporary file, synced, renamed.
+/// `file` given the owner, group and mode `was` had (a restored key over
+/// the one it replaces).
+fn keep_owner_and_mode(file: &Path, was: &std::fs::Metadata) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let what = |e: std::io::Error| format!("{}: {e}", file.display());
+    let now = std::fs::metadata(file).map_err(what)?;
+    if (now.uid(), now.gid()) != (was.uid(), was.gid()) {
+        std::os::unix::fs::chown(file, Some(was.uid()), Some(was.gid())).map_err(what)?;
+    }
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(was.mode() & 0o7777))
+        .map_err(what)
+}
+
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
