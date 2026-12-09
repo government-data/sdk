@@ -13,30 +13,100 @@ impl DockerCompose {
     /// `module` up, its containers recreated, waiting for its healthchecks
     /// (decision 0005): only its services that run on the master
     /// ([`super::OnMaster`]), and not at all when every one belongs to a
-    /// role.
+    /// role. Its fingerprint ([`super::started`]) is forgotten before and
+    /// kept once it is up and has not crashed right after.
     pub fn up_one(&self, module: &str) -> Result<(), String> {
+        let fingerprint = self.fingerprint(module);
+        self.set_started(module, None)?;
+        if !self.up_args(module, true)? {
+            return Ok(());
+        }
+        self.settled(module)?;
+        match fingerprint {
+            Ok(f) => self.set_started(module, Some(&f)),
+            Err(e) => {
+                tracing::warn!(%module, "its fingerprint: {e}; recreated at the next start");
+                Ok(())
+            }
+        }
+    }
+
+    /// `module` brought up as a start does (gap 7 of the update tests): its
+    /// containers recreated when what they are created from changed since
+    /// their last `up` ([`super::started`]); else left running, or, when
+    /// something of it is down, started again without being recreated.
+    /// Whether it was recreated.
+    pub fn start_one(&self, module: &str) -> Result<bool, String> {
+        let kept = self.started().get(module).cloned();
+        let unchanged =
+            matches!((self.fingerprint(module), kept), (Ok(now), Some(kept)) if now == kept);
+        if !unchanged {
+            tracing::info!(%module, "recreated: its package, images, settings or secrets changed");
+            self.up_one(module)?;
+            return Ok(true);
+        }
+        let sick = self.sick(module)?;
+        if sick.is_empty() {
+            tracing::info!(%module, "unchanged: left running");
+            return Ok(false);
+        }
+        tracing::info!(%module, "unchanged, started again ({})", sick.join("; "));
+        if self.up_args(module, false)? {
+            self.settled(module)?;
+        }
+        Ok(false)
+    }
+
+    /// `up --wait` of `module`'s services on the master, recreating its
+    /// containers when `recreate`; `false` when none runs here.
+    fn up_args(&self, module: &str, recreate: bool) -> Result<bool, String> {
         let on_master = self.on_master(module)?;
         if on_master == super::OnMaster::Only(Vec::new()) {
             tracing::info!(%module, "every service belongs to a machine role: none starts here");
-            return Ok(());
+            return Ok(false);
         }
         let wait = self.wait_secs.to_string();
-        let mut args = vec![
-            "up",
-            "--detach",
-            "--no-build",
-            "--remove-orphans",
-            "--force-recreate",
-            "--wait",
-            "--wait-timeout",
-            &wait,
-        ];
+        let mut args = vec!["up", "--detach", "--no-build", "--remove-orphans"];
+        if recreate {
+            args.push("--force-recreate");
+        }
+        args.extend(["--wait", "--wait-timeout", &wait]);
         if let super::OnMaster::Only(services) = &on_master {
             args.extend(services.iter().map(String::as_str));
         }
         self.run(module, &args)
-            .map(|_| ())
+            .map(|_| true)
             .map_err(|e| format!("{module}: {e}"))
+    }
+
+    /// After `up --wait`, `module` watched for [`DockerCompose::settle`]: a
+    /// container with no healthcheck counts as up as soon as it runs, so
+    /// one that crashes and restarts passed the wait. One restarting,
+    /// exited (but a one-shot that ended well) or dead fails it at once,
+    /// instead of every later module waiting on it (gap 10 of the update
+    /// tests).
+    fn settled(&self, module: &str) -> Result<(), String> {
+        if self.settle.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(self.settle);
+        let crashed: Vec<String> = self
+            .sick(module)?
+            .into_iter()
+            .filter(|s| {
+                [" is restarting", " is exited", " is dead"]
+                    .iter()
+                    .any(|state| s.contains(state))
+            })
+            .collect();
+        if crashed.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{module}: right after it started, {}",
+                crashed.join("; ")
+            ))
+        }
     }
 
     /// `module` down, its volumes kept (nothing to do when none of its
