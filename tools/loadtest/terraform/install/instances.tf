@@ -20,18 +20,41 @@ locals {
   master_names = "${var.app_domain} ${var.master_name} lakegate.${var.master_name} trino.${var.master_name}"
   master_ip    = cidrhost(aws_subnet.public.cidr_block, 10)
   lake_ip      = cidrhost(aws_subnet.public.cidr_block, 11)
+  lake2_ip     = cidrhost(aws_subnet.public.cidr_block, 13)
   sql_ip       = cidrhost(aws_subnet.public.cidr_block, 20)
   first_lake   = [for k, m in var.machines : k if m.role == "lake"][0]
+  # Every machine: var.machines and, with lake_pool, the second lake machine
+  # (role lake, a pool of its own).
+  lake2 = var.lake_pool == null ? {} : {
+    (var.lake_pool.name) = {
+      role          = "lake"
+      instance_type = var.lake_pool.instance_type
+      root_gb       = var.lake_pool.root_gb
+      data_disks    = var.lake_pool.data_disks
+      data_disk_gb  = var.lake_pool.data_disk_gb
+    }
+  }
+  machines = merge(var.machines, local.lake2)
   hosts_by_role = {
-    master         = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}\n${local.sql_ip} sqlserver"
-    lake           = "${local.master_ip} ${local.master_names}"
+    master = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}\n${local.sql_ip} sqlserver"
+    # With lake_pool the two lake machines resolve each other's name (RustFS's
+    # peers, ports.lake_peer).
+    lake           = join("\n", compact(["${local.master_ip} ${local.master_names}", var.lake_pool == null ? "" : "${local.lake2_ip} ${var.lake_pool.name}"]))
     "trino-worker" = "${local.master_ip} ${local.master_names}\n${local.lake_ip} ${var.lake_name} admin.${var.lake_name}\n${local.sql_ip} sqlserver"
   }
-  private_ip = merge({ for k, m in var.machines : k => local.master_ip if m.role == "master" }, { (local.first_lake) = local.lake_ip })
+  hosts = merge(
+    { for k, m in var.machines : k => local.hosts_by_role[m.role] },
+    { for k in keys(local.lake2) : k => "${local.master_ip} ${local.master_names}\n${local.lake_ip} ${var.lake_name}" },
+  )
+  private_ip = merge(
+    { for k, m in var.machines : k => local.master_ip if m.role == "master" },
+    { (local.first_lake) = local.lake_ip },
+    { for k in keys(local.lake2) : k => local.lake2_ip },
+  )
 }
 
 resource "aws_instance" "machine" {
-  for_each               = var.machines
+  for_each               = local.machines
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = each.value.instance_type
   subnet_id              = aws_subnet.public.id
@@ -45,7 +68,7 @@ resource "aws_instance" "machine" {
     "  - path: /etc/hosts",
     "    append: true",
     "    content: |",
-    "      ${indent(6, trimspace(local.hosts_by_role[each.value.role]))}",
+    "      ${indent(6, trimspace(local.hosts[each.key]))}",
     "",
   ])
   metadata_options {
@@ -61,13 +84,24 @@ resource "aws_instance" "machine" {
   }
   lifecycle {
     ignore_changes = [ami, user_data]
+    precondition {
+      condition     = var.lake_pool == null || var.machines[local.first_lake].data_disks >= 2
+      error_message = "A pool beside the first lake needs the first pool (main) to have at least two drives: give the lake machine two data disks or more."
+    }
+    precondition {
+      condition     = var.lake_pool == null || !contains(keys(var.machines), try(var.lake_pool.name, ""))
+      error_message = "lake_pool's name is already a machine of machines."
+    }
   }
   tags = { Name = "${var.project}-${each.key}", Role = each.value.role }
 }
 
 locals {
+  # One entry per data disk ("lake-1-1" to "lake-1-4", with lake_pool
+  # "lake-2-1" on), attached as /dev/sdf on (NVMe disks on these types);
+  # join.sh formats the blank ones of a lake machine, one RustFS drive each.
   data_disks = merge([
-    for name, m in var.machines : {
+    for name, m in local.machines : {
       for i in range(m.data_disks) : "${name}-${i + 1}" => {
         machine = name
         gb      = m.data_disk_gb
@@ -101,7 +135,7 @@ resource "aws_eip" "master" {
 
 resource "aws_eip_association" "master" {
   allocation_id = aws_eip.master.id
-  instance_id   = [for k, m in aws_instance.machine : m.id if var.machines[k].role == "master"][0]
+  instance_id   = [for k, m in aws_instance.machine : m.id if local.machines[k].role == "master"][0]
 }
 
 # The source's SQL Server (Docker, SQL Server 2022 Developer).

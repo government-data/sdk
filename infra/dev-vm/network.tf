@@ -46,6 +46,13 @@ resource "libvirt_network" "dev" {
       hostname = "trino-worker"
       ip       = cidrhost(var.cidr, 12)
     }
+    dynamic "hosts" {
+      for_each = try(var.machines["lake-2"].enabled, false) ? [var.lake_pool_name] : []
+      content {
+        hostname = hosts.value
+        ip       = cidrhost(var.cidr, 13)
+      }
+    }
   }
 }
 

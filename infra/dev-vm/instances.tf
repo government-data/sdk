@@ -1,27 +1,32 @@
 # Ubuntu 24.04 guests at fixed addresses (.10 master, .11 the lake, .12 the
-# worker). cloud-init installs Docker from Docker's repository at the
-# versions packaging/docker-apt.sh pins, the tools the dev platform calls,
-# and Rust for the ubuntu user.
+# worker, .13 the optional second lake machine). cloud-init installs Docker
+# from Docker's repository at the versions packaging/docker-apt.sh pins, the
+# tools the dev platform calls, and Rust for the ubuntu user. The image has
+# xfsprogs, which the join formats the lake machines' data disks with.
 locals {
   enabled = { for k, m in var.machines : k => m if m.enabled }
   ip = {
     master       = cidrhost(var.cidr, 10)
     lake         = cidrhost(var.cidr, 11)
     trino-worker = cidrhost(var.cidr, 12)
+    lake-2       = cidrhost(var.cidr, 13)
   }
   hostname = {
     master       = var.master_name
     lake         = var.lake_name
     trino-worker = "trino-worker"
+    lake-2       = var.lake_pool_name
   }
   # Each machine's /etc/hosts names the other running machines and, as
   # test-installation's cloud-init does, the names the joins reach: on the
   # clusters the master's (the app domain, lakegate.<master>,
   # trino.<master>), on the master and the worker the lake's admin.<lake>.
+  # The two lake machines, with lake-2, name each other (RustFS's peers).
   aliases = {
     master       = [var.app_domain, "lakegate.${var.master_name}", "trino.${var.master_name}"]
     lake         = ["admin.${var.lake_name}"]
     trino-worker = []
+    lake-2       = []
   }
   hosts = {
     for k in keys(local.enabled) : k => join("\n", [
@@ -48,7 +53,8 @@ resource "libvirt_volume" "root" {
 }
 
 locals {
-  # One entry per data disk: "lake-1" to "lake-4", seen as /dev/vdb on.
+  # One entry per data disk: "lake-1" to "lake-4" (and "lake-2-1" on), seen
+  # as /dev/vdb on (virtio, 1 GB or more), blank: the join formats them.
   data_disks = merge([
     for name, m in local.enabled : {
       for i in range(m.data_disks) : "${name}-${i + 1}" => { machine = name, gb = m.data_disk_gb }

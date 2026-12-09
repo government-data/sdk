@@ -2,7 +2,9 @@
 # source's SQL Server and one for the load generator. As in
 # sdk/infra/test-installation/rules.tf, plus: port 80 on the master from the
 # internet when open (Let's Encrypt's HTTP-01), 1433 on the SQL Server from
-# the master and the workers, the lake's 443 between lake nodes.
+# the master and the workers, the lake's 443 between lake nodes and, with
+# lake_pool (a second lake machine, in the lake's group), RustFS's peer port
+# (ports.lake_peer, 9000, mTLS) between the lake machines.
 locals {
   roles = ["master", "lake", "trino-worker"]
 }
@@ -34,7 +36,7 @@ locals {
     sqlserver = aws_security_group.sqlserver.id
     loadgen   = aws_security_group.loadgen.id
   })
-  flows = {
+  flows = merge({
     "lake-web"           = { from = "lake", to = "master", port = var.ports.web }
     "trino-worker-web"   = { from = "trino-worker", to = "master", port = var.ports.web }
     "worker-coordinator" = { from = "trino-worker", to = "master", port = var.ports.coordinator }
@@ -45,7 +47,9 @@ locals {
     "lake-lake"          = { from = "lake", to = "lake", port = var.ports.lake }
     "master-sql"         = { from = "master", to = "sqlserver", port = 1433 }
     "worker-sql"         = { from = "trino-worker", to = "sqlserver", port = 1433 }
-  }
+    }, var.lake_pool == null ? {} : {
+    "lake-lake-peer" = { from = "lake", to = "lake", port = var.ports.lake_peer }
+  })
   person = merge(
     { for name in keys(local.groups) : "${name}-ssh" => { to = name, port = 22, open = false } },
     {

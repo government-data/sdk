@@ -8,8 +8,37 @@ repository. No AWS, no account; `sudo` on the guest, not here.
 | Machine | Address | Default | Phase |
 | --- | --- | --- | --- |
 | `qd-master` | 10.80.0.10 | 8 vCPU, 16 GiB, 100 GB | 1: the core, every module, and the lake and the Trino worker as containers (the platform's stand-ins) |
-| `lake-1` | 10.80.0.11 | off (2 vCPU, 3 GiB, 20 GB + 4×10 GB) | 2: its own machine, once the offline path has a node agent |
+| `lake-1` | 10.80.0.11 | off (2 vCPU, 3 GiB, 20 GB + 4×10 GB data disks) | 2: its own machine, once the offline path has a node agent |
 | `trino-worker` | 10.80.0.12 | off (2 vCPU, 6 GiB, 20 GB) | 2 |
+| `lake-2` | 10.80.0.13 | absent (e.g. 2 vCPU, 3 GiB, 20 GB + 2×10 GB) | a second lake pool, see below |
+
+The lake machines' data disks (virtio, `/dev/vdb` on) are left blank: the
+lake's join formats them (core decision 0108: XFS labelled
+`qd-drive-<n>`, mounted under `/var/lib/qd-lake/drives`, one RustFS drive
+each; any disk that holds something is never touched). The core's
+Machines page, or `GET /api/machines`, shows the drives each lake machine
+joined with (`drives`: 4 for `lake-1`).
+
+### A second lake pool (`lake-2`)
+
+Off by default. Add `lake-2` to `machines` in `terraform.tfvars` (enabled,
+at least two data disks; the lake enabled with two or more) to try growing
+the lake by a pool:
+
+```hcl
+lake-2 = { enabled = true, vcpu = 2, memory_mib = 3072, root_gb = 20, data_disks = 2, data_disk_gb = 10 }
+```
+
+`terraform apply` makes it at `.13` (`lake_pool_name`, `lake-2` unless
+set), names it in the network's DNS and in the lake's `/etc/hosts` (a
+running `lake-1` keeps its first boot's: add `10.80.0.13 lake-2` there by
+hand), and adds it to `.ssh/config`. Once the installation is up, make a
+pool token in the core (`POST /api/machines/join-tokens` with
+`{"role": "lake", "pool": "pool-2", "nodes": ["lake-2"], "node": "lake-2"}`)
+and run its join command on `lake-2`, then approve it. The pool forms when
+it is approved with its drives; every lake machine then restarts RustFS
+with both pools within a minute or two. A formed pool stays: there is no
+decommission, so take it out with a reinstall.
 
 cloud-init installs Docker from Docker's repository at the versions
 `packaging/docker-apt.sh` pins, `jq`, `openssl`, `gh`, `rsync`, a C

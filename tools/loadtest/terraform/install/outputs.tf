@@ -13,7 +13,7 @@ resource "aws_route53_record" "pilot" {
 
 output "public_ips" {
   value = merge(
-    { for k, m in aws_instance.machine : k => (var.machines[k].role == "master" ? aws_eip.master.public_ip : m.public_ip) },
+    { for k, m in aws_instance.machine : k => (local.machines[k].role == "master" ? aws_eip.master.public_ip : m.public_ip) },
     { sqlserver = aws_instance.sqlserver.public_ip },
     { for i, m in aws_instance.loadgen : "loadgen-${i}" => m.public_ip },
   )
@@ -36,3 +36,14 @@ output "instance_ids" {
 }
 
 output "master_eip" { value = aws_eip.master.public_ip }
+
+# With lake_pool: the body of the pool token (POST /api/machines/join-tokens)
+# that join.sh sends for `NAME:lake:POOL`. Null without it.
+output "lake_pool_token" {
+  value = var.lake_pool == null ? null : {
+    role  = "lake"
+    pool  = var.lake_pool.pool
+    nodes = [var.lake_pool.name]
+    node  = var.lake_pool.name
+  }
+}
