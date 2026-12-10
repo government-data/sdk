@@ -25,6 +25,7 @@ pub mod host_ports;
 pub mod install;
 pub mod installation_files;
 pub mod installed_module;
+pub mod lake_tiebreaker;
 pub mod log_tail;
 pub mod machine_copies;
 pub mod manifests;

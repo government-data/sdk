@@ -1,0 +1,13 @@
+# Runs qd-lake-tiebreaker.service again every 10 minutes (core decision
+# 0109): a run that failed is tried again; one with nothing to change
+# changes nothing.
+
+[Unit]
+Description=Quality Data: the master's part of the lake's DRBD, again
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

@@ -922,6 +922,16 @@ else
   fi
 fi
 
+# The master's part of the lake's DRBD (core decision 0109): the agent leaves
+# what to do in /var/lib/quality-data/lake-drbd, these run it as root.
+for u in qd-lake-tiebreaker.service qd-lake-tiebreaker.path qd-lake-tiebreaker.timer; do
+  install -m 0644 "$HERE/systemd/$u" "$ROOT/etc/systemd/system/$u"
+done
+if [[ -z "$ROOT" ]]; then
+  systemctl daemon-reload
+  systemctl enable --now qd-lake-tiebreaker.path qd-lake-tiebreaker.timer
+fi
+
 # --- 9. The first administrator ------------------------------------------------------
 
 ADMIN_PRINTED="$VAR/updater/admin-link-printed"
