@@ -140,7 +140,7 @@ impl Target {
     /// The file's text.
     pub fn to_toml(&self) -> String {
         let mut s =
-            String::from("# The off-host copies' target (qd backup remote set; decision 0029).\n");
+            String::from("# The off-host copies' target (qd backup remote set; decision 0034).\n");
         s.push_str(&format!("bucket = {}\n", quoted(&self.bucket)));
         s.push_str(&format!("prefix = {}\n", quoted(&self.prefix)));
         s.push_str(&format!("region = {}\n", quoted(&self.region)));

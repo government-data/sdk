@@ -1,4 +1,4 @@
-//! Off-host copies of the installation's backups (decision 0029).
+//! Off-host copies of the installation's backups (decision 0034).
 //!
 //! A backup (`/var/lib/quality-data/backups/<time>/`, [`crate::postgres`])
 //! lives on the master; a lost master takes it along. When the
@@ -72,7 +72,7 @@ pub fn lake_file(paths: &Paths) -> PathBuf {
 
 /// Which target: the installation's lake (made by the agent, decision
 /// 0034) or one the administrator named (`qd backup remote set`, decision
-/// 0029). Each has its file and its state.
+/// 0034). Each has its file and its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
     Lake,

@@ -103,8 +103,8 @@ commands:
             while the service runs (stop it first, start it after). Exit
             status 1 unless it ended restored
   restore --from-remote NAME|latest [--from lake|remote]
-            a copy put back on this installed server (decisions 0029 and
-            0034): read from the lake's target (else the one named; --from
+            a copy put back on this installed server (decision 0034):
+            read from the lake's target (else the one named; --from
             chooses), read back and checked, every module stopped, the
             roles, databases, volumes, keys and the installation's files
             (every module's .env and secrets, the CA) restored, the machine

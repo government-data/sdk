@@ -1,5 +1,5 @@
 //! The backup key and the envelope every object of an off-host copy is
-//! sealed in (decision 0029): AES-256-GCM with a key only the server and
+//! sealed in (decision 0034): AES-256-GCM with a key only the server and
 //! the administrator hold, so the target's operator reads nothing.
 //!
 //! An object is `QDB1 | key id (8) | nonce (12) | ciphertext and tag`. The

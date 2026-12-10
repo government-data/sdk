@@ -584,7 +584,7 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
 }
 
 /// `restore --from-remote NAME|latest [--from lake|remote]
-/// [--stage|--databases|--finish]` (decisions 0029 and 0034): an off-host
+/// [--stage|--databases|--finish]` (decision 0034): an off-host
 /// copy put back, under the agent's lock; on a new server, the install's
 /// three steps.
 fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
@@ -640,7 +640,7 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
     }
 }
 
-/// `backup …` (decision 0029): a backup now, its off-host copies, their
+/// `backup …` (decision 0034): a backup now, its off-host copies, their
 /// target and key.
 fn backup(paths: &Paths, rest: &[String]) -> ExitCode {
     if !matches!(rest.first().map(String::as_str), Some("status" | "list")) {

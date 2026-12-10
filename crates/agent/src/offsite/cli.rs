@@ -1,4 +1,4 @@
-//! `qd backup …` (decision 0029): a backup now, the copies, the target and
+//! `qd backup …` (decision 0034): a backup now, the copies, the target and
 //! the key. Every line goes to standard output; the access key and the
 //! backup key are never printed, but the key by `qd backup key show`.
 

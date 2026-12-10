@@ -1,4 +1,4 @@
-//! A local backup copied to the target and back (decision 0029).
+//! A local backup copied to the target and back (decision 0034).
 //!
 //! A backup `<name>` becomes, under the target's prefix:
 //!

@@ -1,5 +1,5 @@
 //! Every volume a package's Compose files declare is decided for the
-//! backups (decision 0029): its manifest's `data.volumes` names it, either
+//! backups (decision 0034): its manifest's `data.volumes` names it, either
 //! critical (backed up, or its replica) or `critical: false` (left out, the
 //! manifest's comment saying why). `publish` refuses a version whose
 //! packages leave one out, naming each, so a new volume cannot slip out of
@@ -127,7 +127,7 @@ pub fn check(
         Ok(())
     } else {
         Err(format!(
-            "volumes not decided for the backups (decision 0029):\n  {}",
+            "volumes not decided for the backups (decision 0034):\n  {}",
             all.join("\n  ")
         ))
     }

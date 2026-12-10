@@ -1,4 +1,4 @@
-//! `qd doctor`'s off-host lines (decision 0029).
+//! `qd doctor`'s off-host lines (decision 0034).
 
 use chrono::{DateTime, Utc};
 

@@ -1,5 +1,5 @@
 //! `qd restore --from-remote NAME`: an off-host copy put back on a server
-//! (decision 0029), most often a new one after the master was lost.
+//! (decision 0034), most often a new one after the master was lost.
 //!
 //! The server must run the version the copy was taken at (`install.sh
 //! --version`, same domain and machine name), with the target and the key
