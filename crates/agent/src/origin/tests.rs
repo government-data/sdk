@@ -321,11 +321,19 @@ fn revert_goes_back_and_the_service_does_not_take_the_move_again() {
         r#"{"stable":41}"#,
         "the old origin's sequence record is back"
     );
-    // The old index still announces it: declined.
+    // The old index still announces it: noted as declined, not taken.
     announce(&paths, &t);
-    assert_eq!(OriginFiles::new(&paths).load().unwrap().announced, None);
+    let state = OriginFiles::new(&paths).load().unwrap();
+    assert_eq!(state.pending(), None);
+    assert!(state.declined_announced().is_some_and(|a| a.same_place(&t)));
     assert_eq!(round(&paths, &prober, Utc::now()), Round::Nothing);
     assert_eq!(prober.probed.borrow().len(), 1);
+    assert!(status_lines(&paths).contains("declined (`qd origin set --announced` takes it)"));
+    assert!(report(&paths).is_some_and(|r| r.get("pending").is_none()));
+    assert_eq!(doctor(&paths).outcome, crate::doctor::Outcome::Pass);
+    // `qd origin set --announced` names it.
+    let (named, _) = super::cli::target(&paths, &["--announced".to_string()]).unwrap();
+    assert!(named.same_place(&t));
     // A second revert goes forward again.
     revert(&paths).unwrap();
     assert!(current(&paths).unwrap().1.same_place(&t));
@@ -743,4 +751,31 @@ fn an_https_origin_is_probed_without_a_report_and_a_tampered_index_is_refused() 
         &bad
     )
     .is_err());
+}
+
+#[test]
+fn a_switch_forgets_the_old_origins_support_and_asks_the_new_index() {
+    let paths = installation("asks-again");
+    let mut state = updater::state::State::new("1.4.0");
+    state.last_check = Some(Utc::now());
+    state.support = Some(updater::state::Support {
+        status: updater::state::SupportStatus::Withdrawn,
+        until: None,
+        reason: "only at the new origin".into(),
+        update_to: None,
+    });
+    state.save(&paths.state_file()).unwrap();
+    let t = target(Some(9));
+    announce(&paths, &t);
+    assert!(matches!(
+        round(&paths, &Answer::default(), Utc::now()),
+        Round::Switched(_)
+    ));
+    let after = updater::state::State::load(&paths.state_file())
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.last_check, None, "the next round asks the new index");
+    assert_eq!(after.support, None);
+    assert_eq!(after.installed_version, "1.4.0");
+    cleanup(&paths);
 }

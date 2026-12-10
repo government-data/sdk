@@ -301,19 +301,25 @@ fn now() -> String {
 }
 
 /// What a verified index says of the origin, noted for the service's next
-/// round: its move (a new one replaces the one noted; a person's revert
-/// declined it, it is ignored), or none (the publisher cancelled it).
+/// round: its move (a new one replaces the one noted; one a person's revert
+/// declined is noted too, for `qd origin set --announced`, and the round
+/// leaves it), or none (the publisher cancelled it).
 pub fn note_index(paths: &Paths, index: &Index) {
     let files = OriginFiles::new(paths);
     let done = files.load().and_then(|mut state| {
-        let announced = index.announced_move().filter(|o| {
-            !state.declined.contains(&o.fingerprint())
-                && !current(paths).is_ok_and(|(_, c)| c.same_place(o))
-        });
+        let announced = index
+            .announced_move()
+            .filter(|o| !current(paths).is_ok_and(|(_, c)| c.same_place(o)));
         if state.announced == announced {
             return Ok(());
         }
         match &announced {
+            Some(o) if state.declined.contains(&o.fingerprint()) => tracing::info!(
+                origin = %o.fingerprint(),
+                "the index announces a move of the release origin gone back from (declined; \
+                 `qd origin set --announced` takes it): {}",
+                describe(o)
+            ),
             Some(o) => tracing::info!(
                 origin = %o.fingerprint(),
                 "the index announces that the release origin moved: {}",
@@ -335,6 +341,22 @@ pub fn note_index(paths: &Paths, index: &Index) {
     });
     if let Err(e) = done {
         tracing::warn!("the release origin's move could not be noted: {e}");
+    }
+}
+
+impl OriginState {
+    /// The move announced, unless a person's revert declined it.
+    pub fn pending(&self) -> Option<&ReleaseOrigin> {
+        self.announced
+            .as_ref()
+            .filter(|a| !self.declined.contains(&a.fingerprint()))
+    }
+
+    /// The move announced and declined by a person's revert.
+    pub fn declined_announced(&self) -> Option<&ReleaseOrigin> {
+        self.announced
+            .as_ref()
+            .filter(|a| self.declined.contains(&a.fingerprint()))
     }
 }
 
@@ -470,7 +492,32 @@ pub fn switch_given(
     }
     files.save(&state)?;
     remove(&files.journal())?;
+    ask_the_new_origin(paths);
     Ok(moved)
+}
+
+/// After a switch: what the old origin's index said of the installed
+/// version's support is forgotten and the next round asks the new origin's
+/// index at once, not an hour later. Its failure is only said.
+fn ask_the_new_origin(paths: &Paths) {
+    let file = paths.state_file();
+    match updater::state::State::load(&file) {
+        Ok(Some(mut s)) => {
+            s.last_check = None;
+            s.support = None;
+            if let Err(e) = s.save(&file) {
+                tracing::warn!(
+                    "the next round may ask the new origin's index only within the hour: {e}"
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::warn!(
+                "the next round may ask the new origin's index only within the hour: {e}"
+            )
+        }
+    }
 }
 
 /// Go back to the origin before the last switch: the copies put back and
@@ -520,6 +567,7 @@ pub fn revert(paths: &Paths) -> Result<Moved, String> {
     state.announced = None;
     files.save(&state)?;
     remove(&files.journal())?;
+    ask_the_new_origin(paths);
     Ok(moved)
 }
 
@@ -782,7 +830,7 @@ pub fn report(paths: &Paths) -> Option<serde_json::Value> {
             "at": m.at, "how": m.how, "from": brief(&m.from), "fingerprint": m.fingerprint,
         });
     }
-    if let Some(a) = &state.announced {
+    if let Some(a) = state.pending() {
         v["pending"] = serde_json::json!({
             "to": brief(a), "at": a.at, "note": a.note, "fingerprint": a.fingerprint(),
         });
@@ -810,9 +858,15 @@ pub fn status_lines(paths: &Paths) -> String {
             store_words(&m.from)
         ));
     }
-    if let Some(a) = &state.announced {
+    if let Some(a) = state.pending() {
         out.push_str(&format!(
             "          a move is announced to {}\n",
+            store_words(a)
+        ));
+    }
+    if let Some(a) = state.declined_announced() {
+        out.push_str(&format!(
+            "          a move to {} is announced, declined (`qd origin set --announced` takes it)\n",
             store_words(a)
         ));
     }
@@ -835,7 +889,7 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
         Err(e) => (Outcome::Fail, e),
         Ok((_, current)) => {
             let state = OriginFiles::new(paths).load().unwrap_or_default();
-            match (&state.failed, &state.announced) {
+            match (&state.failed, state.pending()) {
                 (Some(f), _) => (
                     Outcome::Warn,
                     format!(
@@ -855,7 +909,18 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
                         store_words(a)
                     ),
                 ),
-                (None, None) => (Outcome::Pass, describe(&current)),
+                (None, None) => match state.declined_announced() {
+                    Some(a) => (
+                        Outcome::Pass,
+                        format!(
+                            "{}; the announced move to {} was gone back from \
+                             (declined; `qd origin set --announced` takes it)",
+                            describe(&current),
+                            store_words(a)
+                        ),
+                    ),
+                    None => (Outcome::Pass, describe(&current)),
+                },
             }
         }
     };
