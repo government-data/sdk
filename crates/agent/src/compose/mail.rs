@@ -38,6 +38,7 @@ impl DockerCompose {
             Some(m) => module_mail::env_lines(m, &secrets.join(module_mail::PASSWORD_FILE))?,
             None => Vec::new(),
         };
+        let before = self.fingerprint(module).ok();
         // The password first: the .env's revision then names a file in place.
         let password = mail.map(|m| m.password.as_str());
         let changed = module_mail::write_password(&secrets, password, manifest.secrets.uid)?;
@@ -47,6 +48,7 @@ impl DockerCompose {
             return Ok(());
         }
         tracing::info!(%module, mail = mail.is_some(), "the mail settings were written");
-        self.up_running(module, &on_master)
+        self.up_running(module, &on_master)?;
+        self.follow_started(module, before)
     }
 }
