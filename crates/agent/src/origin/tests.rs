@@ -476,3 +476,30 @@ fn the_probe_refuses_a_registry_of_another_account_and_a_bucket_it_cannot_read()
     let err = probe_in(account(&empty), &ask(&pinned), &target(Some(9))).unwrap_err();
     assert!(err.contains("index/stable.json"), "{err}");
 }
+
+#[test]
+fn a_switch_forgets_the_old_origins_support_and_asks_the_new_index() {
+    let paths = installation("asks-again");
+    let mut state = updater::state::State::new("1.4.0");
+    state.last_check = Some(Utc::now());
+    state.support = Some(updater::state::Support {
+        status: updater::state::SupportStatus::Withdrawn,
+        until: None,
+        reason: "only at the new origin".into(),
+        update_to: None,
+    });
+    state.save(&paths.state_file()).unwrap();
+    let t = target(Some(9));
+    announce(&paths, &t);
+    assert!(matches!(
+        round(&paths, &Answer::default(), Utc::now()),
+        Round::Switched(_)
+    ));
+    let after = updater::state::State::load(&paths.state_file())
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.last_check, None, "the next round asks the new index");
+    assert_eq!(after.support, None);
+    assert_eq!(after.installed_version, "1.4.0");
+    cleanup(&paths);
+}

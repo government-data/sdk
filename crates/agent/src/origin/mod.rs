@@ -369,7 +369,32 @@ pub fn switch(paths: &Paths, target: &Origin, how: &str) -> Result<Moved, String
     }
     files.save(&state)?;
     remove(&files.journal())?;
+    ask_the_new_origin(paths);
     Ok(moved)
+}
+
+/// After a switch: what the old origin's index said of the installed
+/// version's support is forgotten and the next round asks the new origin's
+/// index at once, not an hour later. Its failure is only said.
+fn ask_the_new_origin(paths: &Paths) {
+    let file = paths.state_file();
+    match updater::state::State::load(&file) {
+        Ok(Some(mut s)) => {
+            s.last_check = None;
+            s.support = None;
+            if let Err(e) = s.save(&file) {
+                tracing::warn!(
+                    "the next round may ask the new origin's index only within the hour: {e}"
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::warn!(
+                "the next round may ask the new origin's index only within the hour: {e}"
+            )
+        }
+    }
 }
 
 /// Go back to the origin before the last switch: the copies put back and
@@ -419,6 +444,7 @@ pub fn revert(paths: &Paths) -> Result<Moved, String> {
     state.announced = None;
     files.save(&state)?;
     remove(&files.journal())?;
+    ask_the_new_origin(paths);
     Ok(moved)
 }
 
