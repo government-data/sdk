@@ -25,6 +25,10 @@ pub trait Cloud {
     fn report_replica_refused(&self, outcome: &Outcome);
     fn download_package(&self, offer: &Offer, package: &OfferedPackage) -> Result<PathBuf, String>;
     fn pull_images(&self, offer: &Offer) -> Result<(), String>;
+    /// The release's agent binary, checked (gap 6).
+    fn download_agent(&self, agent: &updater::engine::OfferedAgent) -> Result<PathBuf, String> {
+        Err(format!("no agent {} can be downloaded here", agent.version))
+    }
 }
 
 /// The running containers.

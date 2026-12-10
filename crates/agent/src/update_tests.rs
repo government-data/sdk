@@ -11,6 +11,7 @@ fn target() -> Target {
         modules: Modules::new(),
         packages: Vec::new(),
         notes: String::new(),
+        agent: None,
     }
 }
 

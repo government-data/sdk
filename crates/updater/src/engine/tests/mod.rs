@@ -10,6 +10,7 @@ use super::*;
 use crate::policy::{Mode, Policy, Request, Window};
 use crate::state::Module;
 
+mod agent;
 mod database;
 mod machines;
 mod packages;
@@ -58,6 +59,9 @@ struct Fake {
     machines: RefCell<VecDeque<Result<Option<Vec<Machine>>, String>>>,
     /// The failing containers' lines a failed start leaves.
     logs: RefCell<Vec<String>>,
+    /// What `agent_step` answers, one each time it is asked; when none is
+    /// left, [`AgentStep::Current`].
+    agent_steps: RefCell<VecDeque<AgentStep>>,
     /// What `upgrade_database` answers when it does not fail (none:
     /// nothing to upgrade), and what `database_note` says.
     upgraded: RefCell<Option<String>>,
@@ -134,6 +138,7 @@ fn offer(version: &str) -> Offer {
         modules,
         notes: "what is new".into(),
         registry: None,
+        agent: None,
         urgent: false,
         support: None,
     }
@@ -185,6 +190,20 @@ impl Host for Fake {
     fn pull_images(&self, o: &Offer) -> Result<(), String> {
         self.note(format!("pull_images:{}", o.version));
         Ok(())
+    }
+    fn download_agent(&self, a: &OfferedAgent) -> Result<PathBuf, String> {
+        self.note(format!("download_agent:{}", a.version));
+        if self.fails_at("agent") {
+            return Err("the SHA-256 does not match".into());
+        }
+        Ok(format!("/agents/{}", a.sha256).into())
+    }
+    fn agent_step(&self, a: &crate::state::TargetAgent) -> AgentStep {
+        self.note(format!("agent_step:{}", a.version));
+        self.agent_steps
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(AgentStep::Current)
     }
     fn orders(&self) -> Orders {
         self.orders.borrow().clone()

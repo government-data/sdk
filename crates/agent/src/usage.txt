@@ -14,6 +14,8 @@ commands:
             key=value a line, for the installer; exit status 2 when it is
             not a valid code. Reads no file
   config    read and check /etc/quality-data/agent.toml
+  version   print the agent's version (and its build), as `-V`; the agent
+            asks it of a release's agent before it replaces itself with it
   config init OWNER/REPO [--replace]
             the repository whose configuration releases this installation
             takes (/etc/quality-data/configuration.yaml); another one only

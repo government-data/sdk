@@ -51,6 +51,7 @@ pub mod role_files;
 pub mod role_secrets;
 pub mod route_site;
 pub mod routes;
+pub mod self_update;
 pub mod service;
 pub mod start_order;
 pub mod status;

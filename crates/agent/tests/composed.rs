@@ -77,6 +77,7 @@ impl Cloud for FakeCloud {
             }],
             notes: String::new(),
             registry: None,
+            agent: None,
             urgent: false,
             support: None,
         })

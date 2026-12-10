@@ -120,3 +120,36 @@ fn not_json_or_a_wrong_type_is_malformed() {
     v["versions"][0]["version"] = json!("three");
     assert!(matches!(parse(&v), Err(IndexError::Malformed(_))));
 }
+
+#[test]
+fn an_agent_is_optional_and_checked_when_present() {
+    let parsed = parse(&index(3, vec![platform("3.1.0", ">=3.0.0", 10)])).unwrap();
+    assert_eq!(
+        parsed.versions[0].agent, None,
+        "none: the agent keeps itself"
+    );
+    let mut p = platform("3.1.0", ">=3.0.0", 10);
+    p["agent"] = json!({
+        "version": "0.26.0",
+        "binaries": { "x86_64": { "key": format!("agents/x86_64/{DIGEST}"), "sha256": DIGEST } },
+    });
+    let parsed = parse(&index(3, vec![p.clone()])).unwrap();
+    let agent = parsed.versions[0].agent.as_ref().unwrap();
+    assert_eq!(agent.version.to_string(), "0.26.0");
+    assert_eq!(agent.binaries["x86_64"].sha256, DIGEST);
+    for (field, value, why) in [
+        ("key", json!("packages/x"), "key"),
+        ("key", json!("agents/../index/stable.json"), "key"),
+        ("sha256", json!("abc"), "SHA-256"),
+    ] {
+        let mut bad = p.clone();
+        bad["agent"]["binaries"]["x86_64"][field] = value;
+        assert!(invalid(&index(3, vec![bad])).contains(why), "{field}");
+    }
+    let mut none = p.clone();
+    none["agent"]["binaries"] = json!({});
+    assert!(invalid(&index(3, vec![none])).contains("no binaries"));
+    let mut arch = p;
+    arch["agent"]["binaries"] = json!({ "x/86": { "key": "agents/x", "sha256": DIGEST } });
+    assert!(invalid(&index(3, vec![arch])).contains("architecture"));
+}

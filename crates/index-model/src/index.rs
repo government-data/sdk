@@ -72,6 +72,31 @@ pub struct PlatformVersion {
     pub modules: BTreeMap<String, Module>,
     #[serde(default)]
     pub notes: String,
+    /// The update agent this version ships, per machine architecture (gap
+    /// 6 of the update tests): an agent takes it, verified, before it
+    /// applies the version. Optional within the format: an older agent
+    /// ignores it and keeps itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
+}
+
+/// The update agent a platform version ships.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agent {
+    /// Its version: an agent never takes one older than itself.
+    pub version: Version,
+    /// Its binary for each architecture, by Rust's name of it (`x86_64`,
+    /// `aarch64`).
+    pub binaries: BTreeMap<String, Binary>,
+}
+
+/// A binary in the release bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Binary {
+    /// Its key, under `agents/`.
+    pub key: String,
+    /// Its SHA-256, 64 lowercase hex.
+    pub sha256: String,
 }
 
 fn yes() -> bool {
@@ -198,6 +223,34 @@ impl PlatformVersion {
                 )));
             }
             module.validate(&format!("{at}, {name}"))?;
+        }
+        if let Some(agent) = &self.agent {
+            agent.validate(&format!("{at}, agent"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Agent {
+    fn validate(&self, at: &str) -> Result<(), IndexError> {
+        if self.binaries.is_empty() {
+            return Err(invalid(format!("{at}: no binaries")));
+        }
+        for (arch, b) in &self.binaries {
+            let named = !arch.is_empty()
+                && arch
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !named {
+                return Err(invalid(format!("{at}: architecture {arch:?}")));
+            }
+            if !b.key.starts_with("agents/") || b.key.split('/').any(|s| s.is_empty() || s == "..")
+            {
+                return Err(invalid(format!("{at}, {arch}: key {:?}", b.key)));
+            }
+            if !is_sha256(&b.sha256) {
+                return Err(invalid(format!("{at}, {arch}: SHA-256")));
+            }
         }
         Ok(())
     }

@@ -78,6 +78,7 @@ impl Cloud for LocalCloud {
             }],
             notes: String::new(),
             registry: None,
+            agent: None,
             urgent: false,
             support: None,
         })

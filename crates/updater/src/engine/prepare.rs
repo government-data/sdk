@@ -8,10 +8,11 @@ use chrono::{DateTime, Utc};
 use super::order::apply_order;
 use super::replica::{refuse, to_dump};
 use super::{
-    enter, finish, is_newer, outcome, CloudError, Host, Offer, Who, CHECK_EVERY, MAINTENANCE,
+    enter, finish, is_newer, outcome, AgentStep, CloudError, Host, Offer, Who, CHECK_EVERY,
+    MAINTENANCE,
 };
 use crate::policy::{Mode, Orders};
-use crate::state::{Available, ModulePackage, OutcomeKind, Phase, State, Target};
+use crate::state::{Available, ModulePackage, OutcomeKind, Phase, State, Target, TargetAgent};
 
 /// Idle or with a prepared version: ask the cloud if due, and start if the
 /// moment came.
@@ -51,6 +52,49 @@ pub(super) fn waiting(
 
     if !should_start(host, s, who, &orders, &target, request.is_some(), now) {
         return Ok(false);
+    }
+    // The release's agent first (gap 6): the update is applied by the
+    // agent it ships. Nothing is touched yet; the request stays unhandled,
+    // so the new binary takes it from the state file.
+    if let Some(agent) = &target.agent {
+        match host.agent_step(agent) {
+            AgentStep::Current => {}
+            AgentStep::Restart => {
+                tracing::info!(
+                    version = %target.version,
+                    agent = %agent.version,
+                    "the agent restarts as the release's agent, which goes on with the update"
+                );
+                s.progress = Some(format!(
+                    "the agent restarts as the release's agent {}",
+                    agent.version
+                ));
+                host.save(s)?;
+                return Ok(false);
+            }
+            AgentStep::Refused(why) => {
+                if let Some(id) = request {
+                    s.handled_request = Some(id);
+                }
+                s.phase = Phase::Idle;
+                if !s.failed.contains(&target.version) {
+                    s.failed.push(target.version.clone());
+                }
+                let o = outcome(
+                    s,
+                    OutcomeKind::Failed,
+                    &target.version,
+                    format!(
+                        "the release's agent {} did not take over: {why}; the previous agent \
+                         runs, nothing was changed",
+                        agent.version
+                    ),
+                    now,
+                );
+                finish(host, s, o)?;
+                return Ok(false);
+            }
+        }
     }
     if let Err(why) = to_dump(host) {
         if let Some(id) = request {
@@ -166,7 +210,10 @@ fn check(host: &dyn Host, s: &mut State, now: DateTime<Utc>) -> Result<(), Strin
     });
     // That same version already prepared: nothing to download.
     if let Phase::Prepared { target } = &s.phase {
-        if target.version == offer.version && target.packages.iter().all(|p| p.path.exists()) {
+        if target.version == offer.version
+            && target.packages.iter().all(|p| p.path.exists())
+            && target.agent.as_ref().is_none_or(|a| a.path.exists())
+        {
             host.save(s)?;
             return Ok(());
         }
@@ -196,7 +243,7 @@ fn installed_only(host: &dyn Host, mut offer: Offer) -> Offer {
 /// applied and pull the images; a failure leaves it idle, with nothing
 /// touched.
 fn prepare(host: &dyn Host, s: &mut State, offer: Offer, now: DateTime<Utc>) -> Result<(), String> {
-    let prepare = || -> Result<Vec<ModulePackage>, String> {
+    let prepare = || -> Result<(Vec<ModulePackage>, Option<TargetAgent>), String> {
         let order = apply_order(&offer.packages)?;
         host.free_space()?;
         let mut packages = Vec::with_capacity(order.len());
@@ -225,10 +272,29 @@ fn prepare(host: &dyn Host, s: &mut State, offer: Offer, now: DateTime<Utc>) -> 
             duration_ms = super::millis(t),
             "images pulled"
         );
-        Ok(packages)
+        let agent = match &offer.agent {
+            Some(a) => {
+                let t = std::time::Instant::now();
+                let path = host.download_agent(a)?;
+                tracing::info!(
+                    version = %offer.version,
+                    phase = "preparing",
+                    agent = %a.version,
+                    duration_ms = super::millis(t),
+                    "the release's agent downloaded and checked"
+                );
+                Some(TargetAgent {
+                    version: a.version.clone(),
+                    sha256: a.sha256.clone(),
+                    path,
+                })
+            }
+            None => None,
+        };
+        Ok((packages, agent))
     };
     match prepare() {
-        Ok(packages) => {
+        Ok((packages, agent)) => {
             tracing::info!(version = %offer.version, "new version prepared");
             s.phase = Phase::Prepared {
                 target: Target {
@@ -236,6 +302,7 @@ fn prepare(host: &dyn Host, s: &mut State, offer: Offer, now: DateTime<Utc>) -> 
                     modules: offer.modules,
                     packages,
                     notes: offer.notes,
+                    agent,
                 },
             };
             host.save(s)

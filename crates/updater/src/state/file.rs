@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Module, ModulePackage, Modules, Previous, SavedPackage, Target};
+use super::{Module, ModulePackage, Modules, Previous, SavedPackage, Target, TargetAgent};
 
 /// The only module the older fields name.
 const LEGACY_MODULE: &str = super::CORE_MODULE;
@@ -35,6 +35,8 @@ pub(super) struct TargetFile {
     package: PathBuf,
     #[serde(default)]
     notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<TargetAgent>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +107,7 @@ impl From<TargetFile> for Target {
             version: f.version,
             packages,
             notes: f.notes,
+            agent: f.agent,
         }
     }
 }
@@ -123,6 +126,7 @@ impl From<Target> for TargetFile {
             packages: t.packages,
             package,
             notes: t.notes,
+            agent: t.agent,
         }
     }
 }
@@ -259,6 +263,7 @@ mod tests {
                 },
             ],
             notes: String::new(),
+            agent: None,
         };
         let json = serde_json::to_value(&t).unwrap();
         assert_eq!(json["api"], "r/api:1.3.0@sha256:a");
