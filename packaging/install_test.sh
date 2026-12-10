@@ -5,7 +5,7 @@
 # --install-docker (fakes of apt-get, curl, gpg and dpkg), a whole install (the agent's three runs and
 # the core's commands between them, in core decision 0082's order), the
 # files and their modes and owners, the journal's cap (decision 0027), the
-# security updates' apt configuration and Docker held (decision 0031), a
+# host's apt left alone (decision 0031 as amended: OS updates are IT's), a
 # second run doing nothing, runs
 # cut between the agent's runs then resumed, qd linked to the agent (another
 # qd refused), the agent enrolling (--sdk refused), and an .env from before the
@@ -164,8 +164,6 @@ run
 check "no arguments: usage (2)" test "$rc" = 2
 run "${ARGS[@]}" --colour blue
 check "an unknown option is refused (2)" test "$rc" = 2
-run "${ARGS[@]}" --security-updates maybe
-check "--security-updates other than on or off is refused" bash -c "test $rc = 2 && grep -q 'on or off' '$WORK/out'"
 run "${ARGS[@]}" --channel nightly
 check "a channel other than stable or patch is refused" test "$rc" = 2
 run "${ARGS[@]}" --address app.example
@@ -242,10 +240,10 @@ check "a Docker key with another fingerprint: nothing installed" bash -c \
   "test $rc = 1 && grep -q 'not the pinned one' '$WORK/out' && ! grep -q 'docker-ce=' '$WORK/log'"
 run "${ARGS[@]}" --install-docker
 check "--install-docker on Ubuntu 24.04 installs the pinned packages" grep -qx \
-  "apt-get install -y -qq --no-install-recommends --allow-change-held-packages docker-ce=5:29.10.0-1~ubuntu.24.04~noble docker-ce-cli=5:29.10.0-1~ubuntu.24.04~noble containerd.io=2.4.2-4~ubuntu.24.04~noble docker-compose-plugin=5.8.0-1~ubuntu.24.04~noble" \
+  "apt-get install -y -qq --no-install-recommends docker-ce=5:29.10.0-1~ubuntu.24.04~noble docker-ce-cli=5:29.10.0-1~ubuntu.24.04~noble containerd.io=2.4.2-4~ubuntu.24.04~noble docker-compose-plugin=5.8.0-1~ubuntu.24.04~noble" \
   "$WORK/log"
-check "the pinned packages are held, so nothing upgrades them under the agent" grep -qx \
-  "apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin" "$WORK/log"
+check "the pinned packages are not held: the host's upgrades are its IT's" bash -c \
+  "! grep -q '^apt-mark' '$WORK/log'"
 check "from Docker's repository, its keyring readable by apt (0644)" bash -c \
   "grep -q 'signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu noble stable' '$ROOT/etc/apt/sources.list.d/docker.list' && test $(mode "$ROOT/etc/apt/keyrings/docker.gpg" 2>/dev/null || echo 0) = 644"
 check "then the install goes on (the enrolment, exit 10)" test "$rc" = 10
@@ -325,22 +323,15 @@ check "the journal is capped at 200 MB (0644, its folder 0755)" bash -c \
   "grep -qx '\[Journal\]' '$JOURNALD' && grep -qx 'SystemMaxUse=200M' '$JOURNALD' &&
    test \$(stat -c %a '$JOURNALD') = 644 && test \$(stat -c %a '${JOURNALD%/*}') = 755"
 
-UU="$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates"
-check "security updates: the security origin only, daily, no automatic reboot (0644)" bash -c \
-  "grep -q '#clear Unattended-Upgrade::Origins-Pattern;' '$UU' &&
-   grep -q '\"origin=Ubuntu,archive=\${distro_codename}-security\";' '$UU' &&
-   grep -q 'label=Debian-Security' '$UU' && grep -qx 'Unattended-Upgrade::Automatic-Reboot \"false\";' '$UU' &&
-   grep -qx 'APT::Periodic::Unattended-Upgrade \"1\";' '$UU' && test \$(stat -c %a '$UU') = 644"
-check "security updates never move Docker's packages" bash -c \
-  "for p in docker-ce docker-ce-cli containerd.io docker-compose-plugin docker.io containerd runc; do
-     grep -q \"\\\"\$p\\\";\" '$UU' || exit 1; done"
-check "under --root unattended-upgrades is neither installed nor started" bash -c \
-  "! grep -q 'unattended-upgrades' '$WORK/log' && ! grep -q 'systemctl' '$WORK/log'"
+check "the host's OS updates are left to its IT: no unattended-upgrades, no apt or needrestart file" bash -c \
+  "! grep -q 'unattended-upgrades' '$WORK/log' && ! test -e '$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates' &&
+   ! test -e '$ROOT/etc/needrestart/conf.d/90-quality-data.conf'"
 
-new_root no-updates
-run "${ARGS[@]}" --security-updates off
-check "--security-updates off writes no apt configuration and says whose they are" bash -c \
-  "test $rc = 10 && ! test -e '$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates' && grep -q 'operator' '$WORK/out'"
+new_root old-flag
+run "${ARGS[@]}" --security-updates on
+check "--security-updates (from before) is accepted, ignored and said so" bash -c \
+  "test $rc = 10 && grep -q 'security-updates is no longer used' '$WORK/out' &&
+   ! test -e '$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates'"
 new_root root
 
 # --- run again: nothing more ---------------------------------------------------------
@@ -356,8 +347,6 @@ check "run again the .env and its passwords are kept" cmp -s "$WORK/env.before" 
 check "run again the OIDC signing key is kept" cmp -s "$WORK/oidc.before" "$MOD/secrets/oidc-signing-key"
 check "run again qd is still the link to quality-data-agent" \
   test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
-check "run again the security updates' file is kept, nothing said" bash -c \
-  "test -f '$UU' && ! grep -q 'unattended-upgrades' '$WORK/out'"
 check "run again the journal's cap is kept and journald not restarted" bash -c \
   "grep -qx 'SystemMaxUse=200M' '$JOURNALD' && ! grep -q 'journald' '$WORK/out'"
 check "without --admin-email it says how to get the administrator's link" grep -q -- '--admin-email' "$WORK/out"
