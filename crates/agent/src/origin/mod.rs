@@ -417,12 +417,19 @@ pub fn switch_given(
     let files = OriginFiles::new(paths);
     recover(paths)?;
     let (config, from) = current(paths)?;
-    if from.same_place(target)
+    let same = from.same_place(target)
         && target
             .index_key
             .as_ref()
-            .is_none_or(|k| from.index_key.as_ref() == Some(k))
-    {
+            .is_none_or(|k| from.index_key.as_ref() == Some(k));
+    // The same origin with another CA file (an [aws] installation readying
+    // for a move to a store or registry under a private CA): taken, the
+    // sequence record kept (the index is the same one).
+    let new_ca = given
+        .ca_file
+        .as_ref()
+        .is_some_and(|ca| ca.as_ref() != config.origin.ca_file.as_ref());
+    if same && !new_ca {
         return Err(format!(
             "the installation already uses {}",
             describe(target)
@@ -450,7 +457,9 @@ pub fn switch_given(
     if let Some(pem) = &target.index_key {
         write_file(&paths.index_key(), pem.as_bytes(), 0o644)?;
     }
-    remove(&paths.index_seen())?;
+    if !same {
+        remove(&paths.index_seen())?;
+    }
     if let Some((id, secret)) = &given.secrets.access_key {
         if [id, secret].iter().any(|v| v.contains(['"', '\\', '\n'])) {
             return Err("the access key holds a character its file cannot keep".into());

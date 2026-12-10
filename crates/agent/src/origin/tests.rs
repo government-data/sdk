@@ -779,3 +779,40 @@ fn a_switch_forgets_the_old_origins_support_and_asks_the_new_index() {
     assert_eq!(after.installed_version, "1.4.0");
     cleanup(&paths);
 }
+
+/// An [aws] installation given a CA file for the same origin (to follow a
+/// later move to a store under a private CA): taken, its sequence record
+/// kept; the same origin with no new CA file is still refused; revert puts
+/// the [aws] file back.
+#[test]
+fn the_same_origin_takes_a_ca_file_and_keeps_its_sequence() {
+    let paths = installation("same-ca");
+    let (_, here) = current(&paths).unwrap();
+    let err = switch_given(&paths, &here, BY_HAND, &Given::default()).unwrap_err();
+    assert!(err.contains("already uses"), "{err}");
+    let given = Given {
+        ca_file: Some(Some("/etc/quality-data/https-ca.pem".into())),
+        ..Given::default()
+    };
+    switch_given(&paths, &here, BY_HAND, &given).unwrap();
+    let (config, now) = current(&paths).unwrap();
+    assert!(now.same_place(&here));
+    assert_eq!(
+        config.origin.ca_file.as_deref(),
+        Some(std::path::Path::new("/etc/quality-data/https-ca.pem"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(paths.index_seen()).unwrap(),
+        r#"{"stable":41}"#,
+        "the same index: its sequence record kept"
+    );
+    // The same CA file again: nothing to do.
+    let err = switch_given(&paths, &here, BY_HAND, &given).unwrap_err();
+    assert!(err.contains("already uses"), "{err}");
+    revert(&paths).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(paths.config_file()).unwrap(),
+        agent_toml()
+    );
+    cleanup(&paths);
+}

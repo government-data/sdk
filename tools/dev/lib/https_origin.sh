@@ -96,16 +96,19 @@ NGINX
 
 https_origin_copy() { # SOURCE@DIGEST REPO: copied as it is (same digest, every platform) to the registry
   local src=$1 dest="127.0.0.1:$HTTPS_ORIGIN_REGISTRY_PORT/$2:dev" creds=()
-  mkdir -p "$HD/skopeo-certs/127.0.0.1:$HTTPS_ORIGIN_REGISTRY_PORT"
-  cp "$HD/ca.pem" "$HD/skopeo-certs/127.0.0.1:$HTTPS_ORIGIN_REGISTRY_PORT/ca.crt"
+  # skopeo's --dest-cert-dir is any folder with ca.crt; no host:port in its
+  # name (docker run -v splits on the colon).
+  local certs="$HD/skopeo-certs/registry"
+  mkdir -p "$certs"
+  cp "$HD/ca.pem" "$certs/ca.crt"
   chmod -R a+rX "$HD/skopeo-certs"
   [[ "$src" == "$FLOCI_REGISTRY"/* ]] && creds=(--src-tls-verify=false --src-creds "$FLOCI_TOKEN")
   docker run --rm --network host --add-host "${FLOCI_REGISTRY%:*}:127.0.0.1" \
-    -v "$HD/skopeo-certs/127.0.0.1:$HTTPS_ORIGIN_REGISTRY_PORT:/certs:ro" "$SKOPEO" copy -q --all \
+    -v "$certs:/certs:ro" "$SKOPEO" copy -q --all \
     "${creds[@]}" --dest-cert-dir /certs "docker://${src/#docker.io\//mirror.gcr.io/}" "docker://$dest" \
     >>"$DEV/logs/floci" 2>&1 && return 0
   docker run --rm --network host --add-host "${FLOCI_REGISTRY%:*}:127.0.0.1" \
-    -v "$HD/skopeo-certs/127.0.0.1:$HTTPS_ORIGIN_REGISTRY_PORT:/certs:ro" "$SKOPEO" copy -q --all \
+    -v "$certs:/certs:ro" "$SKOPEO" copy -q --all \
     "${creds[@]}" --dest-cert-dir /certs "docker://$src" "docker://$dest" >>"$DEV/logs/floci" 2>&1
 }
 
