@@ -155,3 +155,36 @@ fn another_user_s_copy_is_refused_unless_root() {
         .unwrap_err();
     assert!(err.contains("set its owner"), "{err}");
 }
+
+#[test]
+fn the_revoked_certificates_lists_are_copied_once_the_source_has_them_and_kept() {
+    let root = Root::new("revoked");
+    let c = root.copies();
+    let uid = root.me();
+    c.copy(&root.source(), "observability", uid).unwrap();
+    let dir = c.dir("observability");
+    assert_eq!(names(&dir), ["ca.crt", "machine.pem"], "none yet");
+    std::fs::write(root.source().join("revoked-serials"), "# list\nab12\n").unwrap();
+    std::fs::write(
+        root.source().join("revoked-before"),
+        "# moments\nupdater updater 10\n",
+    )
+    .unwrap();
+    let (written, _) = c.sync(&root.source());
+    assert_eq!(written, ["observability"]);
+    assert_eq!(
+        names(&dir),
+        ["ca.crt", "machine.pem", "revoked-before", "revoked-serials"]
+    );
+    for f in ["revoked-serials", "revoked-before"] {
+        assert_eq!(mode(&dir.join(f)), 0o444);
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("revoked-before")).unwrap(),
+        "# moments\nupdater updater 10\n"
+    );
+    // Gone from the source: the copy keeps what it had.
+    std::fs::remove_file(root.source().join("revoked-before")).unwrap();
+    assert_eq!(c.sync(&root.source()), (vec![], vec![]));
+    assert!(dir.join("revoked-before").is_file());
+}
