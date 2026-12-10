@@ -45,7 +45,24 @@ commands:
       its modules' packages, sign the index with the KMS key (the SHA-256,
       MessageType=DIGEST) and write it with its .sig once the signature
       verifies with the index key (FILE, PEM, or else KMS's public key).
+      Refused for a version already in the index, withdrawn or not.
       AWS credentials come from the environment.
+  withdraw --channel stable|patch --bucket NAME --region REGION --kms-key KEY
+           [--index-key FILE] --reason TEXT [--purge] VERSION
+      Take a published VERSION out of the channel (decision 0029): its
+      entry stays, marked withdrawn with TEXT and paused, in the next
+      signed index. No installation is offered it again, its number is
+      never published again, and installations running it are told so
+      (qd status, qd doctor, the Updates page) and offered the newest
+      version they may take, without waiting for the update window in
+      automatic mode. With --purge, its packages that no version still
+      offered names are deleted afterwards (run again on a withdrawn
+      version, it only purges).
+  support --channel stable|patch --bucket NAME --region REGION --kms-key KEY
+          [--index-key FILE] --until YYYY-MM-DD|none VERSION
+      Set VERSION's last supported day (UTC), or clear it with none: from
+      the next day installations running it are told it is unsupported
+      and to update. It is still offered as a step to newer versions.
 
   config pack [--repo DIR] [--out DIR] [--repository OWNER/NAME]
               [--platform RANGE] [--check]
@@ -93,6 +110,35 @@ fn main() -> ExitCode {
             &["channel", "bucket", "region", "kms-key", "index-key"],
         )
         .and_then(|a| publish(&a)),
+        "withdraw" => {
+            let args: Vec<String> = args.collect();
+            let purge = args.iter().any(|a| a == "--purge");
+            let rest = args.into_iter().filter(|a| a != "--purge");
+            Args::parse(
+                rest,
+                &[
+                    "channel",
+                    "bucket",
+                    "region",
+                    "kms-key",
+                    "index-key",
+                    "reason",
+                ],
+            )
+            .and_then(|a| withdraw(&a, purge))
+        }
+        "support" => Args::parse(
+            args,
+            &[
+                "channel",
+                "bucket",
+                "region",
+                "kms-key",
+                "index-key",
+                "until",
+            ],
+        )
+        .and_then(|a| support(&a)),
         "config" => config(args.collect()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -313,8 +359,16 @@ fn dev_account(region: &str) -> Result<aws_client::client::Account, String> {
     Ok(account)
 }
 
-fn publish(args: &Args) -> Result<(), String> {
-    use aws_client::client::Bucket;
+/// The signed index's side of a command: its channel, the account, the
+/// KMS key that signs and the key that verifies.
+struct Signing {
+    channel: index_model::Channel,
+    account: std::rc::Rc<aws_client::client::Account>,
+    kms: aws_client::kms::Kms,
+    key: index_model::IndexKey,
+}
+
+fn signing(args: &Args) -> Result<Signing, String> {
     use aws_client::kms::Kms;
     use index_model::{Channel, IndexKey};
 
@@ -323,7 +377,6 @@ fn publish(args: &Args) -> Result<(), String> {
         "patch" => Channel::Patch,
         other => return Err(format!("--channel {other:?}: stable or patch")),
     };
-    let release = sdk_cli::publish::input::read(Path::new(args.one("a platform version file")?))?;
     let account = std::rc::Rc::new(dev_account(args.required("region")?)?);
     let kms = Kms::new(account.clone(), args.required("kms-key")?);
     let key = match args.get("index-key") {
@@ -334,6 +387,94 @@ fn publish(args: &Args) -> Result<(), String> {
         }
     }
     .map_err(|e| e.to_string())?;
+    Ok(Signing {
+        channel,
+        account,
+        kms,
+        key,
+    })
+}
+
+fn version_arg(args: &Args) -> Result<semver::Version, String> {
+    let v = args.one("a version")?;
+    semver::Version::parse(v.trim_start_matches('v')).map_err(|_| format!("{v:?} is not a version"))
+}
+
+fn withdraw(args: &Args, purge: bool) -> Result<(), String> {
+    use aws_client::client::Bucket;
+
+    let version = version_arg(args)?;
+    let reason = args.required("reason")?;
+    let s = signing(args)?;
+    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    let done = sdk_cli::publish::withdraw::withdraw(
+        &bucket,
+        &s.kms,
+        &s.key,
+        s.channel,
+        &version,
+        reason,
+        purge,
+        chrono::Utc::now(),
+    )?;
+    match done.sequence {
+        Some(n) => eprintln!(
+            "index     {} sequence {n}, {version} withdrawn and paused, signed and verified",
+            done.index_key
+        ),
+        None => eprintln!("index     {version} was already withdrawn: unchanged"),
+    }
+    for p in &done.purged {
+        eprintln!("package   {p} (deleted)");
+    }
+    for p in &done.shared {
+        eprintln!("package   {p} (kept: a version still offered names it)");
+    }
+    if done.offered == 0 {
+        eprintln!("warning   no version of the channel is offered now: publish one");
+    }
+    Ok(())
+}
+
+fn support(args: &Args) -> Result<(), String> {
+    use aws_client::client::Bucket;
+
+    let version = version_arg(args)?;
+    let until = match args.required("until")? {
+        "none" => None,
+        day => Some(day),
+    };
+    let s = signing(args)?;
+    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    let done = sdk_cli::publish::withdraw::support(
+        &bucket,
+        &s.kms,
+        &s.key,
+        s.channel,
+        &version,
+        until,
+        chrono::Utc::now(),
+    )?;
+    let what = until.map_or("no last day".to_string(), |d| {
+        format!("supported until {d}")
+    });
+    match done {
+        Some(n) => eprintln!("index     sequence {n}, {version} {what}, signed and verified"),
+        None => eprintln!("index     {version} already {what}: unchanged"),
+    }
+    Ok(())
+}
+
+fn publish(args: &Args) -> Result<(), String> {
+    use aws_client::client::Bucket;
+
+    let release = sdk_cli::publish::input::read(Path::new(args.one("a platform version file")?))?;
+    let Signing {
+        channel,
+        account,
+        kms,
+        key,
+    } = signing(args)?;
     let registry = aws_client::ecr::Ecr::new(account.clone());
     let bucket = Bucket::new(account, args.required("bucket")?);
     let version = release.version.version.to_string();

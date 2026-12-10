@@ -187,6 +187,14 @@ impl Bucket {
         self.send(request).map(|_| ())
     }
 
+    /// `DeleteObject`. In a versioned bucket it leaves a delete marker: the
+    /// bytes stay as a noncurrent version until the bucket's lifecycle
+    /// expires them. Deleting a key that is not there succeeds.
+    pub fn delete(&self, key: &str) -> Result<(), AwsError> {
+        self.send(Request::new("DELETE", &self.url(key)))
+            .map(|_| ())
+    }
+
     /// `ListObjectsV2`: every key under `prefix`, page after page.
     pub fn list(&self, prefix: &str) -> Result<Vec<String>, AwsError> {
         let mut keys = Vec::new();

@@ -11,7 +11,11 @@ use crate::IndexError;
 /// take a version comes with a new format, so an older agent refuses the
 /// index rather than ignoring the restriction. An optional field that does
 /// not (a module's `provides` and `requires`, which order its packages) is
-/// added within the format: an older agent ignores it.
+/// added within the format: an older agent ignores it. So are a version's
+/// `withdrawn` and `supported_until` (decision 0029): a withdrawn version is
+/// always `paused` as well, which every agent already honours, so an older
+/// agent never takes it either; the new fields only add what a newer agent
+/// tells its installation.
 pub const FORMAT: u32 = 1;
 
 /// A channel's index: `index/<channel>.json`.
@@ -54,6 +58,16 @@ pub struct PlatformVersion {
     #[serde(default)]
     pub paused: bool,
     pub rollout: Rollout,
+    /// Withdrawn from the channel (decision 0029): never offered again, its
+    /// number never published again, and an installation running it is told
+    /// so and offered the newest version it may take. Always with `paused`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<Withdrawal>,
+    /// The last day (UTC, `YYYY-MM-DD`) the version is supported; from the
+    /// next day an installation running it is told it is unsupported. Not a
+    /// restriction: it is still offered as a step to a newer one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supported_until: Option<String>,
     /// Every module of the platform at this version, by its name.
     pub modules: BTreeMap<String, Module>,
     #[serde(default)]
@@ -62,6 +76,16 @@ pub struct PlatformVersion {
 
 fn yes() -> bool {
     true
+}
+
+/// Why and when a version was withdrawn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withdrawal {
+    /// When (RFC 3339): for people, not for decisions.
+    pub at: String,
+    /// Why, in words an administrator reads on the Updates page.
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// Who gets a version: the pilots, then a share of the rest.
@@ -154,6 +178,16 @@ impl PlatformVersion {
         if self.rollout.percent > 100 {
             return Err(invalid(format!("{at}: rollout over 100 %")));
         }
+        if self.withdrawn.is_some() && !self.paused {
+            return Err(invalid(format!(
+                "{at}: withdrawn but not paused (an older agent would still take it)"
+            )));
+        }
+        if let Some(d) = self.supported_until.as_deref().filter(|d| !is_date(d)) {
+            return Err(invalid(format!(
+                "{at}: supported_until {d:?} is not YYYY-MM-DD"
+            )));
+        }
         if let Some(p) = self.rollout.pilots.iter().find(|p| !is_sha256(p)) {
             return Err(invalid(format!("{at}: pilot {p:?} is not a SHA-256")));
         }
@@ -213,6 +247,33 @@ pub(crate) fn is_sha256(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// `YYYY-MM-DD`, a day that exists (leap years counted).
+pub fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<u32> {
+        let part = &s[r];
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else {
+        return false;
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&d)
 }
 
 fn invalid(message: String) -> IndexError {
