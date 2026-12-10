@@ -187,7 +187,9 @@ impl Bucket {
         self.send(request).map(|_| ())
     }
 
-    /// `DeleteObject` (S3 answers 204 whether or not it was there).
+    /// `DeleteObject`. In a versioned bucket it leaves a delete marker: the
+    /// bytes stay as a noncurrent version until the bucket's lifecycle
+    /// expires them. Deleting a key that is not there succeeds.
     pub fn delete(&self, key: &str) -> Result<(), AwsError> {
         self.send(Request::new("DELETE", &self.url(key)))
             .map(|_| ())

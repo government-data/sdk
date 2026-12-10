@@ -31,6 +31,8 @@ fn offer(images: &[(&str, &str, String)]) -> Offer {
         packages: Vec::new(),
         notes: String::new(),
         registry: Some((HOST.into(), "AWS".into(), "temporary".into())),
+        urgent: false,
+        support: None,
     }
 }
 

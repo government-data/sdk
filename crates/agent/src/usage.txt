@@ -37,11 +37,15 @@ commands:
             how to put it right: the domain and the machine name resolve,
             the web's certificate (public, the installation CA's, or
             self-signed), the internal certificate, the core answering the
-            installed version, the modules' health. Changes nothing; exit
-            status 1 when a check fails
+            installed version, the modules' health, and whether the
+            installed version is still supported (WARN when its publisher
+            withdrew it or its support ended, with the version to update
+            to). Changes nothing; exit status 1 when a check fails
   status    what is installed (the platform version and its modules), the
-            update engine's phase and last outcome, and an install in
-            progress, read from this server's files (exit status 1 when
+            update engine's phase and last outcome, the installed
+            version's support (withdrawn, unsupported) and an urgent
+            version, and an install in progress, read from this server's
+            files (exit status 1 when
             nothing is installed)
   check     check the AWS side end to end: credentials, the signed index,
             the registry and one report of kind `check` (no image is

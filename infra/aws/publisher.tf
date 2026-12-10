@@ -73,6 +73,14 @@ data "aws_iam_policy_document" "publish" {
     actions   = ["s3:PutObject", "s3:GetObject"]
     resources = ["${aws_s3_bucket.releases.arn}/packages/*", "${aws_s3_bucket.releases.arn}/index/*"]
   }
+  # `qsdk withdraw --purge` (decision 0029): a withdrawn version's packages
+  # no version still offered names. The bucket is versioned: the bytes stay
+  # as a noncurrent version until the lifecycle expires them.
+  statement {
+    sid       = "PurgeWithdrawnPackages"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.releases.arn}/packages/*"]
+  }
   # To see how a version is going before widening its rollout.
   statement {
     sid       = "ReadReports"

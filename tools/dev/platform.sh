@@ -9,6 +9,8 @@
 #   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
 #   tools/dev/platform.sh floci-release [VERSION]     # a version made from the checkouts, for Floci
 #   tools/dev/platform.sh floci-publish [VERSION]     # that version's images to Floci's ECR, published
+#   tools/dev/platform.sh floci-withdraw VERSION [REASON] [--purge]   # withdrawn from Floci's index
+#   tools/dev/platform.sh floci-support VERSION YYYY-MM-DD|none       # its last supported day
 #   tools/dev/platform.sh reload MODULE [--no-build] [--full]
 #   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
 #   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
@@ -651,6 +653,8 @@ case "${1:-}" in
   config) shift; cmd_config "$@" ;;
   floci-release) shift; cmd_floci_release "$@" ;;
   floci-publish) shift; cmd_floci_publish "$@" ;;
+  floci-withdraw) shift; cmd_floci_withdraw "$@" ;;
+  floci-support) shift; cmd_floci_support "$@" ;;
   status) cmd_status ;;
   renew) shift; [ -f "$STATE" ] || die "no platform: up first"; renew_stand_ins "$@" ;;
   logs) shift; cmd_logs "$@" ;;

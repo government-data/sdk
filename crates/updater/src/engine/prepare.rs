@@ -82,7 +82,11 @@ pub(super) fn waiting(
 }
 
 /// Whether the moment came: a person, an "Update now", or the automatic
-/// policy inside its window.
+/// policy inside its window. An urgent version (decision 0029: the index
+/// marks it `urgent`, or the installed version was withdrawn) does not
+/// wait for the window nor for a schedule due soon; it still needs the
+/// automatic mode, no pause by an administrator and no failed attempt of
+/// it here: what a person decided is never overridden.
 fn should_start(
     host: &dyn Host,
     s: &State,
@@ -97,11 +101,15 @@ fn should_start(
         Who::Service if requested => true,
         Who::Service => {
             let p = &orders.policy;
+            let urgent = s
+                .available
+                .as_ref()
+                .is_some_and(|a| a.urgent && a.version == target.version);
             p.mode == Mode::Automatic
                 && !p.paused
                 && !s.failed.contains(&target.version)
-                && p.window.contains(now)
-                && nothing_scheduled(host, p.skip_if_scheduled_within_secs)
+                && (urgent || p.window.contains(now))
+                && (urgent || nothing_scheduled(host, p.skip_if_scheduled_within_secs))
         }
     }
 }
@@ -129,6 +137,18 @@ fn check(host: &dyn Host, s: &mut State, now: DateTime<Utc>) -> Result<(), Strin
         }
     };
     s.warning = None;
+    if s.support != offer.support {
+        if let Some(support) = offer.support.as_ref().filter(|x| x.warns()) {
+            tracing::warn!(
+                version = %s.installed_version,
+                status = ?support.status,
+                update_to = support.update_to.as_deref().unwrap_or(""),
+                "{}",
+                support.describe(&s.installed_version)
+            );
+        }
+        s.support = offer.support.clone();
+    }
     let offer = installed_only(host, offer);
     // Never downgrade, even if the cloud gets it wrong.
     if !is_newer(&offer.version, &s.installed_version) {
@@ -142,6 +162,7 @@ fn check(host: &dyn Host, s: &mut State, now: DateTime<Utc>) -> Result<(), Strin
     s.available = Some(Available {
         version: offer.version.clone(),
         notes: offer.notes.clone(),
+        urgent: offer.urgent,
     });
     // That same version already prepared: nothing to download.
     if let Phase::Prepared { target } = &s.phase {

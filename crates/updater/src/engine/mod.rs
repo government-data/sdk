@@ -32,7 +32,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use crate::policy::Orders;
-use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State};
+use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State, Support};
 
 mod apply;
 mod drain;
@@ -64,6 +64,12 @@ pub struct Offer {
     pub notes: String,
     /// The registry's temporary credential (host, user, token).
     pub registry: Option<(String, String, String)>,
+    /// It does not wait for the window (decision 0029): the offered
+    /// version is `urgent`, or the installed one was withdrawn.
+    pub urgent: bool,
+    /// What the index says of the installed version; none when it does
+    /// not list it.
+    pub support: Option<Support>,
 }
 
 /// A module's package, as the cloud offers it.
