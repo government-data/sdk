@@ -1,4 +1,4 @@
-//! `qd postgres [drop-old]` (sdk decision 0029): which volume holds the
+//! `qd postgres [drop-old]` (sdk decision 0030): which volume holds the
 //! PostgreSQL data in use, the old majors' volumes kept since an upgrade,
 //! and removing those once a person no longer wants to go back.
 //!

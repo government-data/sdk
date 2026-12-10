@@ -14,7 +14,7 @@ pub struct Data {
     pub keys: Vec<Key>,
     /// The installation's PostgreSQL server, when this module runs it (the
     /// core): its major, so the agent upgrades the data when a release
-    /// changes it (sdk decision 0029).
+    /// changes it (sdk decision 0030).
     #[serde(default)]
     pub postgres: Option<PostgresServer>,
 }

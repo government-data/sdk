@@ -1,4 +1,4 @@
--- A database's side of an upgrade's check (sdk decision 0029): every table's
+-- A database's side of an upgrade's check (sdk decision 0030): every table's
 -- rows and an order-free checksum of them (the sum of each row's text's first
 -- 64 bits of MD5), every sequence's last value, the extensions, how many
 -- objects of each kind (extensions' members and PostgreSQL 18's NOT NULL

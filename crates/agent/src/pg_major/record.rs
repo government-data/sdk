@@ -1,6 +1,6 @@
 //! `/var/lib/quality-data/updater/postgres.json`: which Docker volume holds
 //! the data of which PostgreSQL major, which one is in use, the ones kept
-//! to go back to, and how the last upgrade ended (sdk decision 0029).
+//! to go back to, and how the last upgrade ended (sdk decision 0030).
 //!
 //! No file: no upgrade ever happened, the volume in use is Compose's
 //! default (`<module>_<volume>`) and the `.env` names none.

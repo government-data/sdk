@@ -1,4 +1,4 @@
-//! What an upgrade checks (sdk decision 0029): the same inventory read from
+//! What an upgrade checks (sdk decision 0030): the same inventory read from
 //! the old server after its writers stopped and from the new one after the
 //! restore, compared. Rows and their checksums, sequences, objects, grants,
 //! roles and databases must be equal; an extension's version may differ

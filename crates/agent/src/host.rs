@@ -395,7 +395,7 @@ impl Host for AgentHost {
             .compose
             .put_version(version, modules, &order)?;
         // Going back after a PostgreSQL major upgrade: the old volume in
-        // use again before anything starts (sdk decision 0029).
+        // use again before anything starts (sdk decision 0030).
         self.adapters.database.follow_major()?;
         Ok(())
     }
@@ -497,7 +497,7 @@ impl Host for AgentHost {
             )),
         }
     }
-    /// A new PostgreSQL major (sdk decision 0029): planned (refused with
+    /// A new PostgreSQL major (sdk decision 0030): planned (refused with
     /// nothing stopped), every module stopped so nothing writes, then the
     /// dump and reload; a failure leaves every module stopped for going
     /// back, which starts them.

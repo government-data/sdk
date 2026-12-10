@@ -70,7 +70,7 @@ pub trait Database {
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String>;
     fn restore(&self, backup: &Path) -> Result<(), String>;
     /// The PostgreSQL major upgrade the core's put package asks for (sdk
-    /// decision 0029), refused before anything stops when it cannot be
+    /// decision 0030), refused before anything stops when it cannot be
     /// done; none by default.
     fn major_plan(
         &self,

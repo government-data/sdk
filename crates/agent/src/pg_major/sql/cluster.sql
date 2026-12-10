@@ -1,4 +1,4 @@
--- The cluster's side of an upgrade's check (sdk decision 0029): roles (but
+-- The cluster's side of an upgrade's check (sdk decision 0030): roles (but
 -- the predefined pg_*, which majors add), memberships, databases with their
 -- owner, encoding, locale and grants (MAINTAIN left out: PostgreSQL 17 added
 -- it), per-database settings, and template1's locale for the new cluster's

@@ -1,4 +1,4 @@
-//! `data.postgres` (sdk decision 0029): the PostgreSQL server a module runs,
+//! `data.postgres` (sdk decision 0030): the PostgreSQL server a module runs,
 //! with its major, so the agent upgrades the data when a release changes it.
 
 use module_manifest::{Manifest, ManifestError, PostgresServer};

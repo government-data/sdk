@@ -1,4 +1,4 @@
-//! The servers an upgrade runs (sdk decision 0029): the old and the new
+//! The servers an upgrade runs (sdk decision 0030): the old and the new
 //! major each started alone, without a network, on its volume; the new
 //! cluster made; each one's inventory read.
 

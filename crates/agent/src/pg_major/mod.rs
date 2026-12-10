@@ -1,4 +1,4 @@
-//! A PostgreSQL major upgrade through the agent (sdk decision 0029).
+//! A PostgreSQL major upgrade through the agent (sdk decision 0030).
 //!
 //! The core's manifest declares the major its PostgreSQL image runs
 //! (`data.postgres.major`). When an update's new package declares a newer

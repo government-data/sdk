@@ -179,7 +179,7 @@ fn credentials(paths: &Paths, rest: &[String]) -> ExitCode {
 }
 
 /// `postgres [drop-old]`: the PostgreSQL volumes since a major upgrade,
-/// and the old ones removed by a person (sdk decision 0029).
+/// and the old ones removed by a person (sdk decision 0030).
 fn postgres(paths: &Paths, rest: &[String]) -> ExitCode {
     use agent::pg_major::cli;
     let done = match rest {

@@ -1,4 +1,4 @@
-//! The major upgrade against real Docker (sdk decision 0029): a PostgreSQL
+//! The major upgrade against real Docker (sdk decision 0030): a PostgreSQL
 //! 16 with the installation's shape (the core's database with its
 //! application, queue and metrics roles and pgcrypto; the modules' own
 //! databases and roles, CONNECT revoked from PUBLIC; schemas, sequences,
