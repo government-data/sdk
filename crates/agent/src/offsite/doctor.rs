@@ -1,10 +1,10 @@
-//! `qd doctor`'s off-host lines (decision 0029).
+//! `qd doctor`'s off-host lines (decision 0034).
 
 use chrono::{DateTime, Utc};
 
 use super::crypt::BackupKey;
 use super::store::{self, Store};
-use super::{key_file, local_backups, retention, State, Target};
+use super::{key_file, local_backups, retention, State, Target, Which};
 use crate::doctor::{Finding, Outcome};
 use crate::paths::Paths;
 
@@ -58,63 +58,82 @@ fn local_finding(paths: &Paths, now: DateTime<Utc>, warn_after: u32) -> Finding 
 }
 
 pub fn doctor_with(paths: &Paths, now: DateTime<Utc>, open: Open<'_>) -> Vec<Finding> {
-    let target = match Target::load(paths) {
-        Ok(t) => t,
-        Err(e) => return vec![finding("off-host backups", Outcome::Warn, e)],
-    };
-    let warn_after = target.as_ref().map_or(36, |t| t.warn_after_hours);
+    let targets = super::targets(paths);
+    let warn_after = targets
+        .iter()
+        .map(|(_, t)| t.warn_after_hours)
+        .min()
+        .unwrap_or(36);
     let mut out = vec![local_finding(paths, now, warn_after)];
-    match target {
-        None => out.push(finding(
+    if targets.is_empty() {
+        out.push(finding(
             "off-host backups",
             Outcome::Warn,
-            "none: the backups are on this server only; name a target with qd backup \
-             remote set (decision 0029)"
+            "none: the backups are on this server only; the lake's target is made once a \
+             lake machine is approved (decision 0034), or name one with qd backup remote set"
                 .into(),
-        )),
-        Some(target) => out.extend(remote_findings(paths, &target, now, open)),
+        ));
+        return out;
     }
-    out
-}
-
-/// The newest copy at the target, and whether the key was ever shown.
-fn remote_findings(
-    paths: &Paths,
-    target: &Target,
-    now: DateTime<Utc>,
-    open: Open<'_>,
-) -> Vec<Finding> {
-    let warn_after = target.warn_after_hours;
     let key = match BackupKey::load(&key_file(paths)) {
         Ok(k) => k,
         Err(e) => {
-            return vec![finding(
-                "off-host backups",
+            out.push(finding(
+                "backup key",
                 Outcome::Fail,
-                format!("no backup key ({e}): qd backup key import, or qd backup remote set"),
-            )]
+                format!("no backup key ({e}): qd backup kit import FILE"),
+            ));
+            return out;
         }
     };
+    for (which, target) in &targets {
+        out.push(target_finding(paths, *which, target, &key, now, open));
+    }
+    out.push(kit_finding(paths, now));
+    out
+}
+
+/// The newest copy at one target.
+fn target_finding(
+    paths: &Paths,
+    which: Which,
+    target: &Target,
+    key: &BackupKey,
+    now: DateTime<Utc>,
+    open: Open<'_>,
+) -> Finding {
+    let check = match which {
+        Which::Lake => "lake backups",
+        Which::Remote => "off-host backups",
+    };
+    let warn_after = target.warn_after_hours;
     let remotes = match open(target).and_then(|s| retention::remotes(s.as_ref(), &target.prefix)) {
         Ok(r) => r,
         Err(e) => {
-            return vec![finding(
-                "off-host backups",
+            return finding(
+                check,
                 Outcome::Warn,
                 format!("{} does not answer: {e}", target.describe()),
-            )]
+            )
         }
     };
-    let state = State::load(paths);
+    let state = State::load_for(paths, which);
     let whole = remotes.iter().filter(|r| r.whole).count();
-    let mut out = vec![match remotes.iter().rev().find(|r| r.whole) {
+    match remotes.iter().rev().find(|r| r.whole) {
         None => finding(
-            "off-host backups",
+            check,
             Outcome::Warn,
-            format!("no whole copy at {} yet", target.describe()),
+            format!(
+                "no whole copy at {} yet{}",
+                target.describe(),
+                state
+                    .failed
+                    .as_ref()
+                    .map_or_else(String::new, |f| format!("; last failure: {}", f.why)),
+            ),
         ),
         Some(r) if hours(&r.name, now).is_some_and(|h| h > i64::from(warn_after)) => finding(
-            "off-host backups",
+            check,
             Outcome::Warn,
             format!(
                 "the newest copy, {}, is {} h old (more than {warn_after} h){}",
@@ -127,7 +146,7 @@ fn remote_findings(
             ),
         ),
         Some(r) => finding(
-            "off-host backups",
+            check,
             Outcome::Pass,
             format!(
                 "{whole} whole copies at {}, the newest {}, key {}",
@@ -136,17 +155,46 @@ fn remote_findings(
                 key.id()
             ),
         ),
-    }];
-    if state.key_shown.is_none() {
-        out.push(finding(
-            "backup key",
+    }
+}
+
+/// Whether a recovery kit that still reaches the copies was written.
+fn kit_finding(paths: &Paths, now: DateTime<Utc>) -> Finding {
+    let state = State::load(paths);
+    let Some(kit) = state.kit else {
+        return finding(
+            "recovery kit",
+            Outcome::Warn,
+            "never written: without it a new server cannot reach nor read the copies; run \
+             qd backup kit --out FILE and keep it off this server (decision 0034)"
+                .into(),
+        );
+    };
+    let written = kit.at.format("%Y-%m-%d %H:%M UTC");
+    match super::kit::current_fingerprint(paths) {
+        Ok(f) if f != kit.fingerprint => {
+            return finding(
+                "recovery kit",
+                Outcome::Warn,
+                format!(
+                    "the one written {written} no longer reaches the copies (the key, a \
+                     target or its keys changed): qd backup kit --out FILE again"
+                ),
+            )
+        }
+        Err(e) => return finding("recovery kit", Outcome::Warn, e),
+        Ok(_) => {}
+    }
+    match kit.certificate_until {
+        Some(u) if u - now < chrono::Duration::days(30) => finding(
+            "recovery kit",
             Outcome::Warn,
             format!(
-                "key {} was never shown: without it no copy can be read on another \
-                 server; run qd backup key show and keep it off this server",
-                key.id()
+                "the one written {written} carries a certificate that ends {}: qd backup kit \
+                 --out FILE again",
+                u.format("%Y-%m-%d")
             ),
-        ));
+        ),
+        _ => finding("recovery kit", Outcome::Pass, format!("written {written}")),
     }
-    out
 }

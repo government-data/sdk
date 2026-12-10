@@ -4,7 +4,7 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::target_file;
 use crate::paths::Paths;
@@ -29,7 +29,7 @@ fn default_warn() -> u32 {
 }
 
 /// The target: an S3-compatible bucket and an access key to it.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub bucket: String,
@@ -37,7 +37,7 @@ pub struct Target {
     pub prefix: String,
     #[serde(default = "default_region")]
     pub region: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
     pub access_key_id: String,
     pub secret_access_key: String,
@@ -49,6 +49,16 @@ pub struct Target {
     pub every_hours: u32,
     #[serde(default = "default_warn")]
     pub warn_after_hours: u32,
+    /// Where to connect instead of resolving the endpoint's host
+    /// (`address:port`): the lake's machine, whose name is no DNS name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<String>,
+    /// A folder with `ca.pem`, `certificate.pem` and `private-key.pem`:
+    /// the server is checked against that CA alone and the certificate is
+    /// presented (the lake's gate, decision 0034). The agent's own
+    /// `/etc/quality-data/internal`, or a recovery kit's copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_dir: Option<PathBuf>,
 }
 
 /// The access key is never printed.
@@ -81,6 +91,8 @@ impl Target {
             keep_days: default_keep_days(),
             every_hours: default_every(),
             warn_after_hours: default_warn(),
+            connect: None,
+            tls_dir: None,
         }
     }
 
@@ -115,13 +127,20 @@ impl Target {
         if let Some(e) = self.endpoint.as_deref().filter(|e| !e.trim().is_empty()) {
             aws_client::dev::DevEndpoint::parse_named(e, "endpoint")?;
         }
+        if let Some(c) = &self.connect {
+            c.parse::<std::net::SocketAddr>()
+                .map_err(|_| format!("connect {c:?} is not address:port"))?;
+        }
+        if self.tls_dir.is_some() && self.endpoint.is_none() {
+            return Err("tls_dir needs an endpoint".into());
+        }
         Ok(())
     }
 
     /// The file's text.
     pub fn to_toml(&self) -> String {
         let mut s =
-            String::from("# The off-host copies' target (qd backup remote set; decision 0029).\n");
+            String::from("# The off-host copies' target (qd backup remote set; decision 0034).\n");
         s.push_str(&format!("bucket = {}\n", quoted(&self.bucket)));
         s.push_str(&format!("prefix = {}\n", quoted(&self.prefix)));
         s.push_str(&format!("region = {}\n", quoted(&self.region)));
@@ -140,12 +159,23 @@ impl Target {
         s.push_str(&format!("keep_days = {}\n", self.keep_days));
         s.push_str(&format!("every_hours = {}\n", self.every_hours));
         s.push_str(&format!("warn_after_hours = {}\n", self.warn_after_hours));
+        if let Some(c) = &self.connect {
+            s.push_str(&format!("connect = {}\n", quoted(c)));
+        }
+        if let Some(d) = &self.tls_dir {
+            s.push_str(&format!("tls_dir = {}\n", quoted(&d.to_string_lossy())));
+        }
         s
     }
 
     /// The installation's target, `None` when none is set.
     pub fn load(paths: &Paths) -> Result<Option<Self>, String> {
-        let file = target_file(paths);
+        Self::load_file(&target_file(paths))
+    }
+
+    /// The target in `file`, `None` when there is none.
+    pub fn load_file(file: &Path) -> Result<Option<Self>, String> {
+        let file = file.to_path_buf();
         match std::fs::read_to_string(&file) {
             Ok(text) => Self::parse(&text)
                 .map(Some)

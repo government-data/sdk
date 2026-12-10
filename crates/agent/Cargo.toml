@@ -44,7 +44,7 @@ serde_json.workspace = true
 # The OID of SHA-256, which names the request's signature.
 sha2 = { workspace = true, features = ["oid"] }
 tar.workspace = true
-toml.workspace = true
+toml = { workspace = true, features = ["display"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 updater.workspace = true

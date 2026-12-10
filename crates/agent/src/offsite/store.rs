@@ -20,6 +20,15 @@ pub trait Store {
     fn delete(&self, key: &str) -> Result<(), String>;
 }
 
+/// The three files of a target's `tls_dir`.
+pub fn tls_files(dir: &std::path::Path) -> crate::api::internal_files::InternalFiles {
+    crate::api::internal_files::InternalFiles {
+        ca: dir.join("ca.pem"),
+        certificate: dir.join("certificate.pem"),
+        private_key: dir.join("private-key.pem"),
+    }
+}
+
 /// The target's bucket, with its access key; at AWS (virtual-hosted)
 /// without an endpoint, path style at one.
 pub struct S3 {
@@ -44,12 +53,26 @@ impl S3 {
             session_token: None,
             expiration: None,
         });
-        let account = Account::new(
-            &target.region,
-            Box::new(credentials),
-            Box::new(Https::default()),
-        )
-        .with_endpoint(endpoint);
+        let transport: Box<dyn aws_client::http::Transport> = match &target.tls_dir {
+            None => Box::new(Https::default()),
+            Some(dir) => {
+                let connect = target
+                    .connect
+                    .as_deref()
+                    .map(|c| {
+                        c.parse()
+                            .map_err(|_| format!("connect {c:?} is not address:port"))
+                    })
+                    .transpose()?;
+                Box::new(crate::api::tls::Internal::with_timeout(
+                    tls_files(dir),
+                    connect,
+                    std::time::Duration::from_secs(600),
+                )?)
+            }
+        };
+        let account =
+            Account::new(&target.region, Box::new(credentials), transport).with_endpoint(endpoint);
         Ok(Self {
             bucket: Bucket::new(Rc::new(account), &target.bucket),
         })

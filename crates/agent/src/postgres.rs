@@ -42,6 +42,8 @@ pub struct Postgres {
     pub service: String,
     /// `/var/lib/quality-data/backups`.
     pub backups: PathBuf,
+    /// `/etc/quality-data`: its `configuration.yaml` is backed up.
+    pub config: PathBuf,
     pub runner: Box<dyn Runner>,
     /// How long the database's service may take to be healthy.
     pub wait_secs: u64,
@@ -55,6 +57,11 @@ pub struct Postgres {
     pub work: PathBuf,
     /// For the verify test only: a step of a major upgrade made to fail.
     pub fail_at: Option<String>,
+    /// A new server being restored (`qd restore --from-remote
+    /// --databases`): the database's healthcheck needs the machine
+    /// certificate install.sh makes only after, so it is waited for as
+    /// accepting connections, not healthy.
+    pub accepting_only: bool,
 }
 
 impl std::fmt::Debug for Postgres {
@@ -90,12 +97,50 @@ impl Postgres {
             module: "core".into(),
             service: "postgres".into(),
             backups: paths.backups_dir(),
+            config: paths.config_dir().to_path_buf(),
             runner: Box::new(crate::command::System),
             wait_secs: 300,
             data: ModuleData::new(paths, helper),
             record: paths.data_dir().join("updater/postgres.json"),
             work: paths.data_dir().join("postgres-upgrade"),
             fail_at: None,
+            accepting_only: false,
+        }
+    }
+
+    /// The database's service started and waited for: healthy, or (for a
+    /// new server's restore) accepting connections over TCP (the image's
+    /// first-start server listens on its socket only).
+    pub(crate) fn start(&self) -> Result<(), String> {
+        let wait = self.wait_secs.to_string();
+        if !self.accepting_only {
+            let up = [
+                "up",
+                "--detach",
+                "--no-build",
+                "--wait",
+                "--wait-timeout",
+                &wait,
+                &self.service,
+            ];
+            return self
+                .run(&compose::command(&self.install, &self.module, &up)?)
+                .map(|_| ());
+        }
+        let up = ["up", "--detach", "--no-build", &self.service];
+        self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        let ready = self.in_database(r#"pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER""#, &[])?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(self.wait_secs);
+        loop {
+            match self.run(&ready) {
+                Ok(_) => return Ok(()),
+                Err(e) if std::time::Instant::now() >= until => {
+                    return Err(format!(
+                        "the database did not accept connections in {wait} s: {e}"
+                    ))
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_secs(2)),
+            }
         }
     }
 
@@ -207,6 +252,8 @@ impl Postgres {
         }
         let pieces = self.data.back_up_into(dir, &databases, dump)?;
         tracing::info!(pieces, "module data backed up");
+        let files = crate::installation_files::back_up(&self.install, &self.config, dir)?;
+        tracing::info!(files, "the installation's files backed up");
         let list = format!("{}\n", databases.join("\n"));
         std::fs::write(dir.join("databases"), list)
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -274,6 +321,16 @@ impl crate::host::Database for Postgres {
     /// nothing a newer version made in it survives; then the modules'
     /// data. A restore cut halfway is done again whole.
     fn restore(&self, backup: &Path) -> Result<(), String> {
+        self.restore_databases(backup)?;
+        self.data.restore(backup)
+    }
+}
+
+impl Postgres {
+    /// The databases of `backup` alone, as [`crate::host::Database::restore`]
+    /// restores them (a new server's restore puts the modules' volumes
+    /// back before any of their containers exists, decision 0034).
+    pub fn restore_databases(&self, backup: &Path) -> Result<(), String> {
         let list = std::fs::read_to_string(backup.join("databases"))
             .map_err(|e| format!("{} is not a whole backup: {e}", backup.display()))?;
         let databases: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
@@ -284,17 +341,7 @@ impl crate::host::Database for Postgres {
                 return Err(format!("{} is missing", file.display()));
             }
         }
-        let wait = self.wait_secs.to_string();
-        let up = [
-            "up",
-            "--detach",
-            "--no-build",
-            "--wait",
-            "--wait-timeout",
-            &wait,
-            &self.service,
-        ];
-        self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        self.start()?;
         // Nothing is dropped before every dump was read back.
         for db in &databases {
             self.check_restorable(&backup.join(format!("{db}.dump")), db)
@@ -315,7 +362,7 @@ impl crate::host::Database for Postgres {
             );
         }
         tracing::warn!(backup = %backup.display(), databases = databases.len(), "databases restored");
-        self.data.restore(backup)
+        Ok(())
     }
 }
 
