@@ -16,10 +16,10 @@
 #      `stop`, the volume emptied with `docker run --volumes-from`, `cp -`
 #      back, `down`), and `timeout` and `df -Pk` work.
 #   4. Inside: files are written, renamed and removed in /var/lib/quality-data,
-#      /opt/quality-data and /etc/quality-data/internal, and a file in
-#      /etc/quality-data is read; writing anywhere else (/etc, /usr,
-#      /var/lib, /etc/quality-data) fails; /home is empty; the host's /tmp
-#      is not seen.
+#      /opt/quality-data, /etc/quality-data (a moved release origin, decision
+#      0032) and /etc/quality-data/internal, and a file in /etc/quality-data
+#      is read; writing anywhere else (/etc, /usr, /var/lib) fails; /home is
+#      empty; the host's /tmp is not seen.
 #
 # It needs sudo without a password (systemd-run as root). It creates the
 # three directories if they are missing and removes what it created on
@@ -157,12 +157,12 @@ say "docker run --volumes-from empties the stopped container's volume" \
 say "compose cp - app:/ from /var/lib/quality-data" 'compose cp - app:/ < "/var/lib/quality-data/$RUN/v.tar"'
 say "compose down" 'compose down --remove-orphans --timeout 1'
 say "timeout and df -Pk" 'timeout 5 true && df -Pk /opt/quality-data /var/lib/quality-data'
-for d in /var/lib/quality-data "$MODULE" /etc/quality-data/internal; do
+for d in /var/lib/quality-data "$MODULE" /etc/quality-data /etc/quality-data/internal; do
   say "write, rename and remove in $d" \
     "mkdir -p '$d/$RUN.d' && echo x > '$d/$RUN.d/f.partial' && mv '$d/$RUN.d/f.partial' '$d/$RUN.d/f' && rm -r '$d/$RUN.d'"
 done
 say "a file in /etc/quality-data is read" 'grep -qx "read me" "/etc/quality-data/$RUN.read"'
-for d in /etc /usr /var/lib /etc/quality-data; do
+for d in /etc /usr /var/lib; do
   say "writing in $d is refused" "not 'touch $d/$RUN.denied'"
 done
 say "/home is empty" '[ -z "$(ls -A /home 2>/dev/null)" ]'

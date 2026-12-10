@@ -23,9 +23,9 @@
 # Sandboxed (decision 0003 point 6; tools/verify/agent-unit.sh checks that
 # the Docker CLI, `docker compose` and these paths work inside it): the
 # file system is read-only but for the three directories it writes, which
-# the installer creates first (/etc/quality-data/internal may come later:
-# it holds the certificate for quality-data's internal entry point, which
-# the agent renews). Home directories are hidden, so the Compose plugin
+# the installer creates first (/etc/quality-data: the certificate for
+# quality-data's internal entry point under internal/, which the agent
+# renews, and the release origin it follows, decision 0032). Home directories are hidden, so the Compose plugin
 # must be installed system-wide (/usr/libexec/docker/cli-plugins or
 # /usr/lib/docker/cli-plugins), not under /root/.docker. It keeps root's
 # capabilities: a module's key files may belong to another user.
@@ -63,7 +63,9 @@ NoNewPrivileges=yes
 # The image puller's temporary Docker configuration is in /tmp.
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/quality-data /opt/quality-data -/etc/quality-data/internal
+# /etc/quality-data whole: a move of the release origin (decision 0032)
+# rewrites agent.toml and index-key.pem and keeps origin/ beside them.
+ReadWritePaths=/var/lib/quality-data /opt/quality-data -/etc/quality-data
 ProtectHome=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
