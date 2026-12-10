@@ -54,6 +54,9 @@ pub fn no_answer(err: &str) -> bool {
 pub struct UpdaterApi {
     base: String,
     transport: Box<dyn Transport>,
+    /// The installation's paths, to send the release origin with the state
+    /// (decision 0032); none from [`UpdaterApi::new`].
+    origin: Option<crate::paths::Paths>,
 }
 
 impl std::fmt::Debug for UpdaterApi {
@@ -80,6 +83,7 @@ impl UpdaterApi {
         Self {
             base: base.trim_end_matches('/').to_string(),
             transport,
+            origin: None,
         }
     }
 
@@ -92,7 +96,9 @@ impl UpdaterApi {
         let files = internal_files::InternalFiles::new(paths);
         files.finish_pending()?;
         let transport = tls::Internal::new(files, settings.connect)?;
-        Ok(Self::new(&settings.url, Box::new(transport)))
+        let mut api = Self::new(&settings.url, Box::new(transport));
+        api.origin = Some(paths.clone());
+        Ok(api)
     }
 
     /// `POST /updater/v1/request`: "Update now" for a person on the server
@@ -190,7 +196,13 @@ impl crate::registry::TokenSink for UpdaterApi {
 
 impl Api for UpdaterApi {
     fn put_state(&self, state: &State) -> Result<(), String> {
-        let body = serde_json::to_value(state).map_err(|e| e.to_string())?;
+        let mut body = serde_json::to_value(state).map_err(|e| e.to_string())?;
+        // The release origin and a move announced, taken or failed
+        // (decision 0032): the Updates page shows them. A core that
+        // predates it ignores the field.
+        if let Some(origin) = self.origin.as_ref().and_then(crate::origin::report) {
+            body["origin"] = origin;
+        }
         self.call("PUT", "/state", Some(&body)).map(|_| ())
     }
 

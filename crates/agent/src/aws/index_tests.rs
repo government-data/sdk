@@ -76,6 +76,7 @@ pub(crate) fn reader(name: &str) -> IndexReader {
         .join("index-seen.json");
     let _ = std::fs::remove_file(&seen);
     IndexReader {
+        origin: None,
         channel: Channel::Stable,
         key: index_key(1),
         seen,

@@ -43,6 +43,14 @@ pub fn run(paths: &Paths, installed: Option<&str>, download: bool) -> Result<(),
         index.versions.len()
     );
 
+    if let Some(o) = &index.moved_to {
+        println!(
+            "moved           the index announces a move of the release origin to {}: the service \
+             probes it and follows it (qd origin show, qd origin check --announced)",
+            crate::origin::describe(o)
+        );
+    }
+
     let installed = match installed {
         Some(v) => v.to_string(),
         None => State::load(&paths.state_file())?

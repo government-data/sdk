@@ -38,6 +38,7 @@ pub mod module_secrets;
 pub mod module_timezone;
 pub mod modules;
 pub mod offsite;
+pub mod origin;
 pub mod package_archive;
 pub mod package_files;
 pub mod paths;

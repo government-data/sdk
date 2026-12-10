@@ -368,6 +368,48 @@ pub fn sync_timezone(paths: &Paths) {
     }
 }
 
+/// The release origin's round (decision 0032): an announced move probed
+/// and taken while no update is under way. `true` when it switched: the
+/// service stops for its unit to start it on the new origin. After a
+/// switch or a failure the state goes to the core again, with the origin.
+pub fn origin_round(paths: &Paths) -> bool {
+    use crate::origin::{probe::AwsProber, round, Round};
+    let prober = AwsProber {
+        paths: paths.clone(),
+    };
+    let done = round(paths, &prober, chrono::Utc::now());
+    let tell = || {
+        let sent = Config::load(&paths.config_file()).and_then(|config| {
+            let settings = config
+                .api
+                .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+            let api = UpdaterApi::from_settings(&settings, paths)?;
+            match State::load(&paths.state_file())? {
+                Some(state) => crate::host_ports::Api::put_state(&api, &state),
+                None => Ok(()),
+            }
+        });
+        if let Err(e) = sent {
+            tracing::debug!("the origin was not told to the core: {e}");
+        }
+    };
+    match done {
+        Round::Nothing => false,
+        Round::Waits => {
+            tracing::debug!("the release origin's move waits for the update to end");
+            false
+        }
+        Round::Failed(_) => {
+            tell();
+            false
+        }
+        Round::Switched(_) => {
+            tell();
+            true
+        }
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");
@@ -459,9 +501,27 @@ pub fn run_with(
     rounds: Option<u64>,
     before: &mut dyn FnMut(),
 ) -> bool {
+    run_until(host, state_file, every, rounds, &mut || {
+        before();
+        false
+    })
+}
+
+/// [`run_with`], where `before` may stop the service for its unit to start
+/// it again (`true`): the release origin switched (decision 0032), and the
+/// adapters must be made anew from the new agent.toml.
+pub fn run_until(
+    host: &dyn Host,
+    state_file: &Path,
+    every: Duration,
+    rounds: Option<u64>,
+    before: &mut dyn FnMut() -> bool,
+) -> bool {
     let mut done = 0;
     loop {
-        before();
+        if before() {
+            return true;
+        }
         if let Err(err) = round(host, state_file) {
             tracing::error!("the round failed: {err}");
         }

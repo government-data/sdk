@@ -29,6 +29,9 @@ pub struct IndexReader {
     pub key: IndexKey,
     /// Where the last accepted sequence of each channel is kept.
     pub seen: PathBuf,
+    /// The installation's paths, to note a move of the release origin the
+    /// index announces (decision 0032); none in tests that do not look.
+    pub origin: Option<crate::paths::Paths>,
 }
 
 impl IndexReader {
@@ -54,6 +57,9 @@ impl IndexReader {
         if seen.get(name) != Some(&index.sequence) {
             seen.insert(name.into(), index.sequence);
             save_seen(&self.seen, &seen).map_err(CloudError::Network)?;
+        }
+        if let Some(paths) = &self.origin {
+            crate::origin::note_index(paths, &index);
         }
         Ok(index)
     }

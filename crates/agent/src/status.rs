@@ -27,6 +27,7 @@ pub fn report(paths: &Paths) -> Result<String, String> {
         out.push_str(&format!("version:  {}\n", r.now.version));
     }
     out.push_str(&agent_lines(paths));
+    out.push_str(&crate::origin::status_lines(paths));
     if let Some(p) = &installing {
         out.push_str(&format!(
             "install:  {} in progress, next step {}\n",
