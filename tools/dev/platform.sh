@@ -11,6 +11,8 @@
 #   tools/dev/platform.sh floci-publish [VERSION]     # that version's images to Floci's ECR, published
 #   tools/dev/platform.sh floci-withdraw VERSION [REASON] [--purge]   # withdrawn from Floci's index
 #   tools/dev/platform.sh floci-support VERSION YYYY-MM-DD|none       # its last supported day
+#   tools/dev/platform.sh floci-publish-second [--same-key] [VERSION] # a published version at a second origin
+#   tools/dev/platform.sh floci-move [--same-key] [--cancel]          # the move to it announced (or taken back)
 #   tools/dev/platform.sh reload MODULE [--no-build] [--full]
 #   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
 #   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
@@ -655,11 +657,13 @@ case "${1:-}" in
   floci-publish) shift; cmd_floci_publish "$@" ;;
   floci-withdraw) shift; cmd_floci_withdraw "$@" ;;
   floci-support) shift; cmd_floci_support "$@" ;;
+  floci-publish-second) shift; cmd_floci_publish_second "$@" ;;
+  floci-move) shift; cmd_floci_move "$@" ;;
   status) cmd_status ;;
   renew) shift; [ -f "$STATE" ] || die "no platform: up first"; renew_stand_ins "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
   refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand
   down) shift; cmd_down "$@" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

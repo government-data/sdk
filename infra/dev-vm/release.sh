@@ -11,6 +11,10 @@
 #   infra/dev-vm/release.sh publish [VERSION]   # make and publish a version in Floci
 #   infra/dev-vm/release.sh withdraw VERSION [REASON] [--purge]   # withdraw it from Floci's index
 #   infra/dev-vm/release.sh support VERSION YYYY-MM-DD|none       # its last supported day
+#   infra/dev-vm/release.sh publish-second [--same-key] [VERSION] # a published version at a second
+#                                               # Floci origin (bucket qd-dev-releases-2, its own key)
+#   infra/dev-vm/release.sh move [--same-key] [--cancel]          # the move to it announced in the
+#                                               # first origin's index (decision 0032), or taken back
 #   infra/dev-vm/release.sh agent               # sync the sdk to the master, build the agent there
 #                                               # (QD_DEV_AGENT_BUILD=TAG names the build); the next
 #                                               # publish ships it, the agents update themselves
@@ -56,6 +60,17 @@ cmd_withdraw() {
 
 cmd_support() {
   "$SDK/tools/dev/platform.sh" floci-support "$@"
+}
+
+# A second release origin and the move to it (decision 0032): the agents
+# probe it and switch at their next index check (hourly, or `qd check` /
+# `qd update` on the master); `qd origin show|revert` there.
+cmd_publish_second() {
+  "$SDK/tools/dev/platform.sh" floci-publish-second "$@"
+}
+
+cmd_move() {
+  "$SDK/tools/dev/platform.sh" floci-move "$@"
 }
 
 cmd_agent() {
@@ -136,8 +151,10 @@ case "${1:-}" in
   publish) shift; cmd_publish "$@" ;;
   withdraw) shift; cmd_withdraw "$@" ;;
   support) shift; cmd_support "$@" ;;
+  publish-second) shift; cmd_publish_second "$@" ;;
+  move) shift; cmd_move "$@" ;;
   agent) cmd_agent ;;
   master) shift; cmd_master "$@" ;;
   status) cmd_status ;;
-  *) sed -n '2,18p' "$0"; exit 2 ;;
+  *) sed -n '2,22p' "$0"; exit 2 ;;
 esac
