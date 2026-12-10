@@ -42,8 +42,9 @@ commands:
             installed version, the modules' health, whether the installed
             version is still supported (WARN when its publisher withdrew
             it or its support ended, with the version to update to); and
-            warns when this server needs a reboot or has security updates
-            waiting, or they are not automatic (decision 0031). Changes
+            warns, for the server's IT (its OS updates are IT's, decision
+            0031), when Docker is outside the supported versions, a reboot
+            is pending or OS security updates are waiting. Changes
             nothing; exit status 1 when a check fails
   status    what is installed (the platform version and its modules), the
             update engine's phase and last outcome, the installed

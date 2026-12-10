@@ -1,10 +1,12 @@
 //! `qd doctor`: what an installation needs that a person can check on the
 //! master, each with how to put it right (decision 0025): the names the
 //! machines and the browser reach, the web's certificate, the core's answer
-//! and version, the internal certificate, the modules' health, and the
-//! server's own patches (decision 0031: a reboot or a security update
-//! pending). Reads the installation's files, asks the core and simulates
-//! apt's upgrade; changes nothing. Never prints a secret.
+//! and version, the internal certificate, the modules' health, and, for
+//! the server's IT (decision 0031 as amended: the OS's updates are IT's),
+//! Docker's version against the supported one, a reboot or security
+//! updates pending. Reads the installation's files, asks the core and
+//! Docker and simulates apt's upgrade; changes nothing. Never prints a
+//! secret.
 
 use std::net::ToSocketAddrs;
 use std::path::Path;
@@ -159,10 +161,6 @@ pub fn core_and_modules(paths: &Paths) -> Vec<Finding> {
     host.doctor()
 }
 
-/// The apt configuration install.sh (and the core's join.sh) writes for
-/// the server's automatic security updates.
-pub const SECURITY_UPDATES_CONF: &str = "etc/apt/apt.conf.d/52quality-data-security-updates";
-
 /// How many of the upgrades in `apt-get -s upgrade`'s output come from a
 /// security origin (`Inst libc6 [2.36-9] (2.36-9+deb12u4
 /// Debian-Security:12/stable-security [amd64])`, Ubuntu's
@@ -189,10 +187,16 @@ fn pending_security_upgrades() -> Option<usize> {
         .then(|| security_upgrades(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// The server's own patches under `root` (decision 0031): a reboot an
-/// update asked for (`/var/run/reboot-required`, with the packages that
-/// asked), security upgrades waiting (`pending`, `None` when not known),
-/// and whether install.sh set up the automatic ones.
+/// Who keeps the server's operating system patched: never the platform
+/// (decision 0031 as amended on 2026-12-10, the user's ruling: "las
+/// actualizaciones de seguridad las administra TI").
+const IT_OWNS_IT: &str = "managed by your IT's process, not by Quality Data";
+
+/// The server's own patches under `root`, reported for its IT (decision
+/// 0031 as amended): a reboot an update asked for
+/// (`/var/run/reboot-required`, with the packages that asked) and security
+/// upgrades waiting (`pending`, `None` when not known). Information only:
+/// WARN at most, never FAIL; the platform applies nothing.
 pub fn host_updates(root: &Path, pending: Option<usize>) -> Vec<Finding> {
     let mut out = Vec::new();
     let flag = root.join("var/run/reboot-required");
@@ -211,45 +215,139 @@ pub fn host_updates(root: &Path, pending: Option<usize>) -> Vec<Finding> {
             "reboot",
             Outcome::Warn,
             format!(
-                "an update needs this server restarted{by}: reboot it in a maintenance window \
-                 (its modules come back by themselves)"
+                "an OS update needs this server restarted{by}; for IT to schedule ({IT_OWNS_IT}): \
+                 the agent and Docker start with the server and the modules come back by themselves"
             ),
         ));
     } else {
         out.push(finding("reboot", Outcome::Pass, "none pending"));
     }
-    let automatic = root.join(SECURITY_UPDATES_CONF).exists();
     out.push(match pending {
         None => finding(
             "security updates",
             Outcome::Pass,
-            "no apt on this server: not checked (keep its security updates yourself)",
+            format!("no apt on this server: not checked ({IT_OWNS_IT})"),
         ),
         Some(n) if n > 0 => finding(
             "security updates",
             Outcome::Warn,
-            format!(
-                "{n} waiting: {} or apply them now (apt-get update && apt-get upgrade)",
-                if automatic {
-                    "unattended-upgrades applies them within a day"
-                } else {
-                    "they are not automatic here (install.sh --security-updates on sets that up)"
-                }
-            ),
-        ),
-        Some(_) if !automatic => finding(
-            "security updates",
-            Outcome::Warn,
-            "none waiting, but they are not automatic here: run install.sh again \
-             (--security-updates on), or keep them with your own tools",
+            format!("{n} OS security update(s) waiting, for IT to apply ({IT_OWNS_IT})"),
         ),
         Some(_) => finding(
             "security updates",
             Outcome::Pass,
-            "none waiting; automatic (security origin only, no automatic reboot)",
+            format!("none waiting ({IT_OWNS_IT})"),
         ),
     });
     out
+}
+
+/// The oldest Docker Engine and Compose plugin the installation is
+/// verified with, and the majors it is verified on: the same values
+/// packaging/docker-apt.sh holds (`DOCKER_FLOOR_*`, the majors of
+/// `DOCKER_ENGINE_VERSION` / `DOCKER_COMPOSE_VERSION`; a test keeps them
+/// equal).
+pub const DOCKER_FLOOR_ENGINE: &str = "29.4.1";
+pub const DOCKER_FLOOR_COMPOSE: &str = "5.1.3";
+pub const DOCKER_ENGINE_MAJOR: u64 = 29;
+pub const DOCKER_COMPOSE_MAJOR: u64 = 5;
+
+/// A version's numbers (`v5.1.3`, `29.10.0`, `5.8.0-desktop.1` →
+/// `[5, 8, 0]`): a leading `v` and anything after the dotted numbers
+/// ignored; `None` when it starts with no number.
+fn version_numbers(v: &str) -> Option<Vec<u64>> {
+    let v = v.trim().trim_start_matches('v');
+    let end = v
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(v.len());
+    let nums: Vec<u64> = v[..end]
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    (!nums.is_empty()).then_some(nums)
+}
+
+/// What is wrong with `have` against `floor` and `major`, if anything.
+fn version_gap(what: &str, have: &str, floor: &str, major: u64) -> Option<String> {
+    let Some(h) = version_numbers(have) else {
+        return Some(format!("{what} says version {have:?}, which is not read"));
+    };
+    let f = version_numbers(floor).unwrap_or_default();
+    if h < f {
+        return Some(format!("{what} {have} is older than the supported {floor}"));
+    }
+    (h[0] != major).then(|| {
+        format!("{what} {have} is not of the supported major {major} (not verified with it)")
+    })
+}
+
+/// The host's Docker against what the installation is verified with
+/// (decision 0031 as amended: IT updates the OS, Docker included; an
+/// upgrade that moves Docker out of the range shows here). `engine` and
+/// `compose` are what `docker version` and `docker compose version` said,
+/// `None` when they did not answer. WARN at most.
+pub fn docker_versions(engine: Option<&str>, compose: Option<&str>) -> Finding {
+    let check = "docker";
+    let (Some(engine), Some(compose)) = (engine, compose) else {
+        return finding(
+            check,
+            Outcome::Warn,
+            "Docker or its Compose plugin did not say its version: is the docker service running?",
+        );
+    };
+    let gaps: Vec<String> = [
+        version_gap(
+            "Docker Engine",
+            engine,
+            DOCKER_FLOOR_ENGINE,
+            DOCKER_ENGINE_MAJOR,
+        ),
+        version_gap(
+            "the Compose plugin",
+            compose,
+            DOCKER_FLOOR_COMPOSE,
+            DOCKER_COMPOSE_MAJOR,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if gaps.is_empty() {
+        finding(
+            check,
+            Outcome::Pass,
+            format!("Docker Engine {engine}, Compose {compose}"),
+        )
+    } else {
+        finding(
+            check,
+            Outcome::Warn,
+            format!(
+                "{}: supported are Docker Engine {DOCKER_FLOOR_ENGINE} or newer of {DOCKER_ENGINE_MAJOR}.x \
+                 and Compose {DOCKER_FLOOR_COMPOSE} or newer of {DOCKER_COMPOSE_MAJOR}.x; \
+                 tell IT before its next OS update",
+                gaps.join("; ")
+            ),
+        )
+    }
+}
+
+/// `docker version` / `docker compose version`'s answers on this server.
+fn host_docker_versions() -> (Option<String>, Option<String>) {
+    let ask = |args: &[&str]| {
+        let out = std::process::Command::new("docker")
+            .args(args)
+            .env("LC_ALL", "C")
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    (
+        ask(&["version", "--format", "{{.Server.Version}}"]),
+        ask(&["compose", "version", "--short"]),
+    )
 }
 
 /// Whether the installed version is still supported, as the index said at
@@ -288,6 +386,8 @@ pub fn run(paths: &Paths) -> Vec<Finding> {
     out.push(web_certificate(paths.install_dir()));
     out.push(internal_certificate(paths));
     out.extend(core_and_modules(paths));
+    let (engine, compose) = host_docker_versions();
+    out.push(docker_versions(engine.as_deref(), compose.as_deref()));
     out.extend(host_updates(paths.host_root(), pending_security_upgrades()));
     out.push(support(paths));
     out.push(crate::origin::doctor(paths));
