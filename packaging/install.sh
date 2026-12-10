@@ -343,7 +343,8 @@ fi
 kept_address=""
 given_address="${A[address]:-}"
 [[ ! -f "$MOD/.env" ]] || kept_address="$(sed -n 's/^QD_CORE_ADDRESS=//p' "$MOD/.env" | tail -1)"
-if [[ -z "${A[address]:-}" && -z "$kept_address" ]]; then
+# With --restore-from the copy's .env names it (step 5b).
+if [[ -z "${A[address]:-}" && -z "$kept_address" && -z "${A[restore-from]:-}" ]]; then
   A[address]="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" || true
   is_address "${A[address]}" ||
     die "no --address and no default route to take this server's address from: give --address IP, its address on the network the joined machines reach it by"
@@ -924,7 +925,7 @@ fi
 # --- 9. The first administrator ------------------------------------------------------
 
 ADMIN_PRINTED="$VAR/updater/admin-link-printed"
-if [[ -n "$RESTORED" && -n "${A[admin-email]:-}" ]]; then
+if [[ -n "$RESTORED" ]]; then
   say "restored: the administrators are the copy's; no link made (qd admin-link ADDRESS makes one)"
 elif [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
   say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"

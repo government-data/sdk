@@ -57,6 +57,11 @@ pub struct Postgres {
     pub work: PathBuf,
     /// For the verify test only: a step of a major upgrade made to fail.
     pub fail_at: Option<String>,
+    /// A new server being restored (`qd restore --from-remote
+    /// --databases`): the database's healthcheck needs the machine
+    /// certificate install.sh makes only after, so it is waited for as
+    /// accepting connections, not healthy.
+    pub accepting_only: bool,
 }
 
 impl std::fmt::Debug for Postgres {
@@ -99,6 +104,43 @@ impl Postgres {
             record: paths.data_dir().join("updater/postgres.json"),
             work: paths.data_dir().join("postgres-upgrade"),
             fail_at: None,
+            accepting_only: false,
+        }
+    }
+
+    /// The database's service started and waited for: healthy, or (for a
+    /// new server's restore) accepting connections over TCP (the image's
+    /// first-start server listens on its socket only).
+    pub(crate) fn start(&self) -> Result<(), String> {
+        let wait = self.wait_secs.to_string();
+        if !self.accepting_only {
+            let up = [
+                "up",
+                "--detach",
+                "--no-build",
+                "--wait",
+                "--wait-timeout",
+                &wait,
+                &self.service,
+            ];
+            return self
+                .run(&compose::command(&self.install, &self.module, &up)?)
+                .map(|_| ());
+        }
+        let up = ["up", "--detach", "--no-build", &self.service];
+        self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        let ready = self.in_database(r#"pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER""#, &[])?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(self.wait_secs);
+        loop {
+            match self.run(&ready) {
+                Ok(_) => return Ok(()),
+                Err(e) if std::time::Instant::now() >= until => {
+                    return Err(format!(
+                        "the database did not accept connections in {wait} s: {e}"
+                    ))
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_secs(2)),
+            }
         }
     }
 
@@ -299,17 +341,7 @@ impl Postgres {
                 return Err(format!("{} is missing", file.display()));
             }
         }
-        let wait = self.wait_secs.to_string();
-        let up = [
-            "up",
-            "--detach",
-            "--no-build",
-            "--wait",
-            "--wait-timeout",
-            &wait,
-            &self.service,
-        ];
-        self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        self.start()?;
         // Nothing is dropped before every dump was read back.
         for db in &databases {
             self.check_restorable(&backup.join(format!("{db}.dump")), db)

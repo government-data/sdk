@@ -151,18 +151,7 @@ pub fn restore_roles(p: &Postgres, backup: &Path) -> Result<(), String> {
     if !globals.is_file() {
         return Err(format!("{} is missing", globals.display()));
     }
-    let wait = p.wait_secs.to_string();
-    let up = [
-        "up",
-        "--detach",
-        "--no-build",
-        "--wait",
-        "--wait-timeout",
-        &wait,
-        &p.service,
-    ];
-    p.runner
-        .run(&crate::compose::command(&p.install, &p.module, &up)?)?;
+    p.start()?;
     // Without ON_ERROR_STOP: a role that exists is an error psql reports
     // and goes past; it fails only when it cannot run at all.
     let script = r#"psql -U "$POSTGRES_USER" -d postgres -q -f -"#;
@@ -428,7 +417,8 @@ pub fn databases(paths: &Paths) -> Result<Vec<String>, String> {
     let helper = config.helper_image();
     let t = std::time::Instant::now();
     let volumes = restore_volumes(&dir, &helper, &crate::command::System)?;
-    let pg = Postgres::new(paths, &helper);
+    let mut pg = Postgres::new(paths, &helper);
+    pg.accepting_only = true;
     restore_roles(&pg, &dir)?;
     pg.restore_databases(&dir)?;
     tracing::warn!(
@@ -473,7 +463,8 @@ pub fn finish(paths: &Paths) -> Result<Vec<String>, String> {
     if let Some(serial) = serial {
         lines.push(format!(
             "the lost server's enrolment (serial {serial}) can still read the releases: \
-             revoke it on the operator's machine (qsdk revoke {serial})"
+             revoke it where the installations' CA is kept (qsdk revoke --ca-cert FILE \
+             --ca-key FILE --trust-anchor-arn ARN --serial {serial})"
         ));
     }
     lines.push(

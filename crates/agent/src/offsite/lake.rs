@@ -221,7 +221,7 @@ pub fn refresh(paths: &Paths) {
                     let _ = std::fs::remove_dir_all(&kit);
                 }
                 tracing::info!(
-                    target = %t.describe(),
+                    to = %t.describe(),
                     connect = t.connect.as_deref().unwrap_or("-"),
                     "the backups go to the installation's lake"
                 );

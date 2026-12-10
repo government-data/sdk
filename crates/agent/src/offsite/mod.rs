@@ -454,7 +454,7 @@ pub fn copy_to(paths: &Paths, which: Which, target: &Target, key: &BackupKey, no
     match done {
         Ok(_) => state.failed = None,
         Err(why) => {
-            tracing::warn!(target = %target.describe(), "the backups' copy failed: {why}");
+            tracing::warn!(to = %target.describe(), "the backups' copy failed: {why}");
             state.failed = Some(Failure { at: now, why });
         }
     }
