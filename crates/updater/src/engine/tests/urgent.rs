@@ -91,6 +91,31 @@ fn the_installed_versions_support_is_kept_and_reported() {
 }
 
 #[test]
+fn an_update_forgets_the_previous_versions_support_and_asks_again() {
+    let f = Fake::new();
+    *f.orders.borrow_mut() = automatic();
+    let mut o = urgent_offer("1.3.0");
+    o.support = Some(withdrawn());
+    *f.cloud.borrow_mut() = Some(Ok(o));
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Service);
+    assert_eq!(s.installed_version, "1.3.0");
+    assert_eq!(s.support, None, "1.2.0's withdrawal is not 1.3.0's");
+    assert_eq!(s.last_check, None, "the next round asks the cloud");
+
+    let mut now = offer("1.3.0");
+    now.support = Some(Support {
+        status: SupportStatus::Supported,
+        until: None,
+        reason: String::new(),
+        update_to: None,
+    });
+    *f.cloud.borrow_mut() = Some(Ok(now));
+    run(&f, &mut s, Who::Service);
+    assert_eq!(s.support.as_ref().unwrap().status, SupportStatus::Supported);
+}
+
+#[test]
 fn support_reads_as_one_line() {
     let w = withdrawn();
     assert_eq!(
