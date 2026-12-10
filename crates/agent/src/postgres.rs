@@ -162,9 +162,9 @@ impl Postgres {
 }
 
 /// How backups are named: the time, to the millisecond, so they sort.
-const NAME: &str = "%Y%m%dT%H%M%S%3fZ";
+pub const NAME: &str = "%Y%m%dT%H%M%S%3fZ";
 
-fn is_backup_name(name: &str) -> bool {
+pub fn is_backup_name(name: &str) -> bool {
     chrono::NaiveDateTime::parse_from_str(name, NAME).is_ok()
 }
 

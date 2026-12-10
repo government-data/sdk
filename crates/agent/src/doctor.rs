@@ -164,6 +164,7 @@ pub fn run(paths: &Paths) -> Vec<Finding> {
     out.push(web_certificate(paths.install_dir()));
     out.push(internal_certificate(paths));
     out.extend(core_and_modules(paths));
+    out.extend(crate::offsite::doctor(paths));
     out
 }
 
