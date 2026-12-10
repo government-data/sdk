@@ -48,7 +48,11 @@ pub fn run(paths: &Paths, installed: Option<&str>, download: bool) -> Result<(),
         None => State::load(&paths.state_file())?
             .map_or_else(|| "0.0.0".to_string(), |s| s.installed_version),
     };
-    let o = offer(&index, &installed, &config.installation).map_err(cloud_error)?;
+    let today = Utc::now().date_naive().to_string();
+    let o = offer(&index, &installed, &config.installation, &today).map_err(cloud_error)?;
+    if let Some(s) = &o.support {
+        println!("support         {}", s.describe(&installed));
+    }
     if o.version == installed {
         println!("offer           none newer than {installed}");
     } else {

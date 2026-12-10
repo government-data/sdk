@@ -18,7 +18,9 @@
 //!    the update, asked here and before maintenance. A critical volume of
 //!    a role's service is dumped on the role's own machines, and the
 //!    backup waits until each of them checked it.
-//! 5. **Apply**: keep the current package, put the new one, bring it up.
+//! 5. **Apply**: keep the current package, put the new one, upgrade the
+//!    database when its PostgreSQL major changes (dump and reload on a new
+//!    volume, the old one kept to go back to), bring it up.
 //! 6. **Verify** that the expected version answers, every module of the
 //!    master is healthy, and every joined machine runs it healthy
 //!    ([`machines`]).
@@ -32,7 +34,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use crate::policy::Orders;
-use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State};
+use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State, Support};
 
 mod apply;
 mod drain;
@@ -64,6 +66,12 @@ pub struct Offer {
     pub notes: String,
     /// The registry's temporary credential (host, user, token).
     pub registry: Option<(String, String, String)>,
+    /// It does not wait for the window (decision 0029): the offered
+    /// version is `urgent`, or the installed one was withdrawn.
+    pub urgent: bool,
+    /// What the index says of the installed version; none when it does
+    /// not list it.
+    pub support: Option<Support>,
 }
 
 /// A module's package, as the cloud offers it.
@@ -182,6 +190,27 @@ pub trait Host {
         Ok(None)
     }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
+    /// After `version`'s packages and modules were put and before anything
+    /// is provisioned or started: when the PostgreSQL major the core's new
+    /// package declares is newer than its data's, the data dumped from the
+    /// old server and loaded into the new one on a volume of its own,
+    /// checked, then switched to (the old volume kept untouched, to go back
+    /// to); `previous` are the modules running before. What it did, in
+    /// words; `None` when nothing needed it. A failure leaves the data
+    /// where it was. By default nothing is needed.
+    fn upgrade_database(
+        &self,
+        _version: &str,
+        _previous: &Modules,
+        _target: &Modules,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// What the database's upgrade or going back during the update to
+    /// `version` did, for its outcome; `None` when neither happened.
+    fn database_note(&self, _version: &str) -> Option<String> {
+        None
+    }
     /// The new package's commands, in the system.
     fn install_commands(&self) -> Result<(), String>;
     /// The failing containers' last lines gathered since it was last

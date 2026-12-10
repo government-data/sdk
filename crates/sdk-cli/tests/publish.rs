@@ -16,6 +16,7 @@ use common::dir;
 use sdk_cli::publish::images::Registry;
 use sdk_cli::publish::input::{parse, Release};
 use sdk_cli::publish::scan::{Allowlist, Mode, Policy, Scanner, Severity, Vulnerability};
+use sdk_cli::publish::withdraw::{support, withdraw};
 use sdk_cli::publish::{publish, DigestSigner, Scanning, Store};
 
 /// The release bucket in memory. `race` is served as the index from the
@@ -42,6 +43,10 @@ impl Store for Memory {
 
     fn put(&self, key: &str, body: Vec<u8>, _: &str) -> Result<(), String> {
         self.objects.borrow_mut().insert(key.into(), body);
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<(), String> {
+        self.objects.borrow_mut().remove(key);
         Ok(())
     }
     fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
@@ -389,10 +394,7 @@ fn a_publication_that_came_in_between_stops_this_one() {
         at(1),
     )
     .unwrap_err();
-    assert!(
-        err.contains("reached sequence 1 while publishing 1"),
-        "{err}"
-    );
+    assert!(err.contains("reached sequence 1 while writing 1"), "{err}");
     assert!(!m.objects.borrow().contains_key("index/stable.json"));
 }
 
@@ -703,4 +705,227 @@ fn in_warn_mode_a_finding_is_a_warning_and_off_scans_nothing() {
         .objects
         .borrow()
         .contains_key("reports/1.4.0/image-scan.json"));
+}
+
+/// Platform version `version` with the core at it and docs at `docs`: a
+/// docs left unchanged shares its package with the version before.
+fn with_docs(version: &str, docs: &str) -> Release {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = dir(&format!("withdraw-{version}-{n}"));
+    std::fs::write(d.join("core.tar.gz"), format!("core {version}")).unwrap();
+    std::fs::write(d.join("docs.tar.gz"), format!("docs {docs}")).unwrap();
+    let text = format!(
+        r#"
+version = "{version}"
+upgrade_from = ">=1.3.0, <{version}"
+[rollout]
+percent = 100
+[modules.core]
+version = "{version}"
+package = "core.tar.gz"
+[modules.core.images]
+api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
+[modules.docs]
+version = "{docs}"
+package = "docs.tar.gz"
+[modules.docs.images]
+web = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/docs/web@sha256:{DIGEST}"
+"#
+    );
+    let r = parse(&text, &d).unwrap();
+    std::fs::remove_dir_all(d).unwrap();
+    r
+}
+
+fn put(m: &Memory, r: Release, minute: u32) {
+    publish(
+        m,
+        &signer(1),
+        &Ecr::default(),
+        clean(),
+        &key(1),
+        Channel::Stable,
+        r,
+        at(minute),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_withdrawn_version_stays_listed_paused_and_is_never_offered_nor_published_again() {
+    let m = Memory::default();
+    put(&m, with_docs("1.4.0", "0.8.0"), 0);
+    put(&m, with_docs("1.4.1", "0.8.0"), 1);
+    let v141: semver::Version = "1.4.1".parse().unwrap();
+    let err = withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &v141,
+        " ",
+        false,
+        at(2),
+    )
+    .unwrap_err();
+    assert!(err.contains("--reason"), "{err}");
+
+    let done = withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &v141,
+        "loses rows",
+        false,
+        at(2),
+    )
+    .unwrap();
+    assert_eq!(done.sequence, Some(3));
+    assert!(done.purged.is_empty() && done.offered == 1);
+    let index = stored_index(&m);
+    let entry = index.versions.iter().find(|v| v.version == v141).unwrap();
+    assert!(entry.paused);
+    let w = entry.withdrawn.as_ref().unwrap();
+    assert_eq!(
+        (w.at.as_str(), w.reason.as_str()),
+        ("2026-11-21T12:02:00Z", "loses rows")
+    );
+    assert_eq!(
+        index
+            .offer(&"1.3.0".parse().unwrap(), "inst-1")
+            .unwrap()
+            .version
+            .to_string(),
+        "1.4.0"
+    );
+    // Its packages are still there without --purge.
+    assert!(m
+        .objects
+        .borrow()
+        .contains_key("packages/core/1.4.1.tar.gz"));
+
+    // Published again: refused, naming the withdrawal.
+    let err = publish(
+        &m,
+        &signer(1),
+        &Ecr::default(),
+        clean(),
+        &key(1),
+        Channel::Stable,
+        with_docs("1.4.1", "0.8.0"),
+        at(3),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("withdrawn") && err.contains("loses rows"),
+        "{err}"
+    );
+    // Withdrawn again without --purge: refused, nothing written.
+    let err = withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &v141,
+        "x",
+        false,
+        at(3),
+    )
+    .unwrap_err();
+    assert!(err.contains("already withdrawn"), "{err}");
+    assert_eq!(stored_index(&m).sequence, 3);
+    // An unknown version.
+    let err = withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &"9.9.9".parse().unwrap(),
+        "x",
+        false,
+        at(3),
+    )
+    .unwrap_err();
+    assert!(err.contains("not in index/stable.json"), "{err}");
+}
+
+#[test]
+fn purging_deletes_only_the_packages_no_offered_version_names() {
+    let m = Memory::default();
+    put(&m, with_docs("1.4.0", "0.8.0"), 0);
+    put(&m, with_docs("1.4.1", "0.8.0"), 1);
+    put(&m, with_docs("1.4.2", "0.8.1"), 2);
+    let v: semver::Version = "1.4.1".parse().unwrap();
+    let done = withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &v,
+        "r",
+        true,
+        at(3),
+    )
+    .unwrap();
+    assert_eq!(done.purged, ["packages/core/1.4.1.tar.gz"]);
+    assert_eq!(done.shared, ["packages/docs/0.8.0.tar.gz"]);
+    let o = m.objects.borrow().clone();
+    assert!(!o.contains_key("packages/core/1.4.1.tar.gz"));
+    assert!(
+        o.contains_key("packages/docs/0.8.0.tar.gz")
+            && o.contains_key("packages/core/1.4.0.tar.gz")
+    );
+
+    // 1.4.0 withdrawn later, purged by a second run: docs 0.8.0 is named
+    // by no version still offered now.
+    let v140: semver::Version = "1.4.0".parse().unwrap();
+    withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &v140,
+        "r",
+        false,
+        at(4),
+    )
+    .unwrap();
+    let done = withdraw(
+        &m,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        &v140,
+        "r",
+        true,
+        at(5),
+    )
+    .unwrap();
+    assert_eq!(done.sequence, None, "already withdrawn: only purged");
+    assert_eq!(done.purged.len(), 2);
+    assert!(!m
+        .objects
+        .borrow()
+        .contains_key("packages/docs/0.8.0.tar.gz"));
+    assert_eq!(stored_index(&m).sequence, 5);
+}
+
+#[test]
+fn support_sets_and_clears_the_last_day() {
+    let m = Memory::default();
+    put(&m, with_docs("1.4.0", "0.8.0"), 0);
+    let v: semver::Version = "1.4.0".parse().unwrap();
+    let s = |until| support(&m, &signer(1), &key(1), Channel::Stable, &v, until, at(1));
+    assert!(s(Some("2027-02-30")).unwrap_err().contains("YYYY-MM-DD"));
+    assert_eq!(s(Some("2027-06-30")).unwrap(), Some(2));
+    assert_eq!(s(Some("2027-06-30")).unwrap(), None, "unchanged");
+    let index = stored_index(&m);
+    assert_eq!(
+        index.versions[0].supported_until.as_deref(),
+        Some("2027-06-30")
+    );
+    assert_eq!(s(None).unwrap(), Some(3));
+    assert_eq!(stored_index(&m).versions[0].supported_until, None);
 }

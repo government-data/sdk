@@ -69,6 +69,34 @@ pub trait Database {
     /// volumes in `dump` (those with no replica, decision 0012).
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String>;
     fn restore(&self, backup: &Path) -> Result<(), String>;
+    /// The PostgreSQL major upgrade the core's put package asks for (sdk
+    /// decision 0030), refused before anything stops when it cannot be
+    /// done; none by default.
+    fn major_plan(
+        &self,
+        _previous: &Modules,
+        _target: &Modules,
+    ) -> Result<Option<crate::pg_major::Plan>, String> {
+        Ok(None)
+    }
+    /// That upgrade, every module stopped: what it did.
+    fn upgrade_major(
+        &self,
+        _version: &str,
+        _plan: &crate::pg_major::Plan,
+    ) -> Result<String, String> {
+        Err("this database does not upgrade its major".into())
+    }
+    /// After a version is put: the volume of the major its core declares
+    /// in use (back to a kept one when an update goes back).
+    fn follow_major(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// What the upgrade during the update to `version` did, for its
+    /// outcome.
+    fn major_note(&self, _version: &str) -> Option<String> {
+        None
+    }
     /// List the role's machines' dumps in the backup `id`'s `modules.json`
     /// (decision 0020); a restore leaves them to the machine.
     fn list_role_pieces(

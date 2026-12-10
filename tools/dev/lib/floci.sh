@@ -177,11 +177,14 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   [ -x "$QSDK" ] || die "no qsdk at $QSDK: cargo build -j 2 -p sdk-cli"
   local version
   version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$FLOCI_RELEASE" | head -1)"
-  if floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
-    jq -e --arg v "$version" 'any(.versions[]?; .version == $v)' >/dev/null 2>&1; then
-    say "floci: $version is already in the signed index"
-    return
-  fi
+  local listed
+  listed="$(floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -r --arg v "$version" 'first(.versions[]? | select(.version == $v) |
+      if .withdrawn then "withdrawn" else "listed" end) // ""' 2>/dev/null)"
+  case "$listed" in
+    withdrawn) die "$version was withdrawn from Floci's index: its number is never published again" ;;
+    listed) say "floci: $version is already in the signed index"; return ;;
+  esac
   mkdir -p "$rel"
   toml="$rel/$(basename "$FLOCI_RELEASE")"
   cp "$FLOCI_RELEASE" "$toml"

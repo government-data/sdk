@@ -9,6 +9,8 @@
 # guests reach Floci's port.
 #
 #   infra/dev-vm/release.sh publish [VERSION]   # make and publish a version in Floci
+#   infra/dev-vm/release.sh withdraw VERSION [REASON] [--purge]   # withdraw it from Floci's index
+#   infra/dev-vm/release.sh support VERSION YYYY-MM-DD|none       # its last supported day
 #   infra/dev-vm/release.sh agent               # sync the sdk to the master, build the agent there
 #   infra/dev-vm/release.sh master [VERSION]    # install.sh on the master (the enrolment signed here)
 #   infra/dev-vm/release.sh status
@@ -37,10 +39,21 @@ floci_env() {
     AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
 }
 newest() { aws --endpoint-url "http://127.0.0.1:$QD_DEV_FLOCI_PORT" s3 cp s3://qd-dev-releases/index/stable.json - 2>/dev/null |
-  jq -r '.versions[]?.version' | sort -V | tail -1; }
+  jq -r '.versions[]? | select(.withdrawn == null) | .version' | sort -V | tail -1; }
 
 cmd_publish() {
   QD_DEV_FLOCI_BIND="$GATEWAY" "$SDK/tools/dev/platform.sh" floci-publish "$@"
+}
+
+# A withdrawn version is never offered again nor published again (decision
+# 0029); the agents on the VMs see it at their next index check (hourly, or
+# `qd update` / `qd check`).
+cmd_withdraw() {
+  "$SDK/tools/dev/platform.sh" floci-withdraw "$@"
+}
+
+cmd_support() {
+  "$SDK/tools/dev/platform.sh" floci-support "$@"
 }
 
 cmd_agent() {
@@ -108,8 +121,10 @@ cmd_status() {
 
 case "${1:-}" in
   publish) shift; cmd_publish "$@" ;;
+  withdraw) shift; cmd_withdraw "$@" ;;
+  support) shift; cmd_support "$@" ;;
   agent) cmd_agent ;;
   master) shift; cmd_master "$@" ;;
   status) cmd_status ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,18p' "$0"; exit 2 ;;
 esac

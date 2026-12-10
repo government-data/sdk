@@ -252,6 +252,36 @@ pub fn host_updates(root: &Path, pending: Option<usize>) -> Vec<Finding> {
     out
 }
 
+/// Whether the installed version is still supported, as the index said at
+/// the service's last check (decision 0029; the state file, no call):
+/// withdrawn or past its support → WARN, with the version to update to.
+pub fn support(paths: &Paths) -> Finding {
+    let check = "support";
+    let state = match updater::state::State::load(&paths.state_file()) {
+        Ok(Some(state)) => state,
+        Ok(None) => {
+            return finding(
+                check,
+                Outcome::Pass,
+                "not known yet: the service has not checked the index",
+            )
+        }
+        Err(e) => return finding(check, Outcome::Warn, e),
+    };
+    match &state.support {
+        None => finding(
+            check,
+            Outcome::Pass,
+            format!(
+                "{} is not in the channel's index, or the index was not read yet",
+                state.installed_version
+            ),
+        ),
+        Some(s) if s.warns() => finding(check, Outcome::Warn, s.describe(&state.installed_version)),
+        Some(s) => finding(check, Outcome::Pass, s.describe(&state.installed_version)),
+    }
+}
+
 /// Every check, in the order a person would put them right.
 pub fn run(paths: &Paths) -> Vec<Finding> {
     let mut out = names(paths.install_dir());
@@ -259,6 +289,8 @@ pub fn run(paths: &Paths) -> Vec<Finding> {
     out.push(internal_certificate(paths));
     out.extend(core_and_modules(paths));
     out.extend(host_updates(paths.host_root(), pending_security_upgrades()));
+    out.push(support(paths));
+    out.extend(crate::offsite::doctor(paths));
     out
 }
 

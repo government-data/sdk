@@ -132,3 +132,49 @@ fn a_pending_reboot_or_security_update_warns() {
     assert_eq!(f[1].outcome, Outcome::Pass);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_withdrawn_or_unsupported_version_warns_with_where_to_go() {
+    let root = install("support");
+    let paths = Paths::under(&root);
+    assert_eq!(support(&paths).outcome, Outcome::Pass, "no state file yet");
+    let write = |json: &str| {
+        std::fs::create_dir_all(paths.state_file().parent().unwrap()).unwrap();
+        std::fs::write(paths.state_file(), json).unwrap();
+    };
+    write(
+        r#"{"phase": "idle", "installed_version": "1.4.0",
+              "support": {"status": "supported", "until": "2027-06-30"}}"#,
+    );
+    let f = support(&paths);
+    assert_eq!(f.outcome, Outcome::Pass);
+    assert!(
+        f.detail.contains("supported until 2027-06-30"),
+        "{}",
+        f.detail
+    );
+    write(
+        r#"{"phase": "idle", "installed_version": "1.4.0",
+              "support": {"status": "withdrawn", "reason": "loses rows", "update_to": "1.4.2"}}"#,
+    );
+    let f = support(&paths);
+    assert_eq!(f.outcome, Outcome::Warn);
+    assert!(
+        f.detail.contains("withdrawn") && f.detail.contains("loses rows"),
+        "{}",
+        f.detail
+    );
+    assert!(f.detail.contains("update to 1.4.2"), "{}", f.detail);
+    write(
+        r#"{"phase": "idle", "installed_version": "1.4.0",
+              "support": {"status": "unsupported", "until": "2026-12-01"}}"#,
+    );
+    let f = support(&paths);
+    assert_eq!(f.outcome, Outcome::Warn);
+    assert!(
+        f.detail.contains("no supported version is offered"),
+        "{}",
+        f.detail
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

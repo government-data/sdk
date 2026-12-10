@@ -72,6 +72,8 @@ fn version(images: &[(&str, &str, &str)]) -> PlatformVersion {
         },
         modules,
         notes: String::new(),
+        supported_until: None,
+        withdrawn: None,
     }
 }
 
