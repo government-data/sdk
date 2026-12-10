@@ -83,6 +83,33 @@ impl DockerCompose {
         super::write_whole(&self.started_path(), &json, 0o600)
     }
 
+    /// After a settings sync (mail, time zone) rewrote `module`'s `.env`
+    /// or secrets and brought its running services up on them (Compose
+    /// recreates a running service whose configuration changed): its kept
+    /// fingerprint moves to the new one when it was `before`, the one of
+    /// the files the containers had been created from. Otherwise the next
+    /// start (an update that does not touch the module) would recreate it
+    /// for a change its containers already took. A kept fingerprint that
+    /// was already another (a start cut short, a changed package) is left
+    /// as it is: that change is still to be applied.
+    pub(super) fn follow_started(
+        &self,
+        module: &str,
+        before: Option<String>,
+    ) -> Result<(), String> {
+        let Some(before) = before else {
+            return Ok(());
+        };
+        if self.started().get(module) != Some(&before) {
+            return Ok(());
+        }
+        let now = self.fingerprint(module)?;
+        if now != before {
+            self.set_started(module, Some(&now))?;
+        }
+        Ok(())
+    }
+
     /// `module`'s fingerprint now; an error when a file cannot be read.
     pub(super) fn fingerprint(&self, module: &str) -> Result<String, String> {
         fingerprint(&self.install.join(module))

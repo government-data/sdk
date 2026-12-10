@@ -529,3 +529,37 @@ fn a_start_recreates_only_the_modules_whose_inputs_changed() {
     );
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn a_settings_sync_moves_the_kept_fingerprint_so_the_next_start_keeps_the_module() {
+    let r = root("follow");
+    let c = compose(&r, Fake::default());
+    let m = r.join("opt/quality-data/observability");
+    std::fs::create_dir_all(m.join("1.0.0")).unwrap();
+    std::os::unix::fs::symlink("1.0.0", m.join("current")).unwrap();
+    std::fs::write(m.join("1.0.0/compose.yml"), "services: {}\n").unwrap();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:1\n").unwrap();
+    let created = c.fingerprint("observability").unwrap();
+    c.set_started("observability", Some(&created)).unwrap();
+    // The mail written after the containers were created, and taken by them.
+    let before = c.fingerprint("observability").ok();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:1\nQD_MAIL_HOST=m\n").unwrap();
+    c.follow_started("observability", before).unwrap();
+    let now = c.fingerprint("observability").unwrap();
+    assert_ne!(now, created);
+    assert_eq!(c.started().get("observability"), Some(&now));
+    // A kept fingerprint that was already another one is left: its change
+    // (here a new image) is still to be applied by the next start.
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:2\nQD_MAIL_HOST=m\n").unwrap();
+    let before = c.fingerprint("observability").ok();
+    c.set_started("observability", Some(&now)).unwrap();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:2\nQD_MAIL_HOST=n\n").unwrap();
+    c.follow_started("observability", before).unwrap();
+    assert_eq!(c.started().get("observability"), Some(&now));
+    // No kept fingerprint (never started, or a start cut short): none set.
+    c.set_started("observability", None).unwrap();
+    let before = c.fingerprint("observability").ok();
+    c.follow_started("observability", before).unwrap();
+    assert_eq!(c.started().get("observability"), None);
+    std::fs::remove_dir_all(r).unwrap();
+}
