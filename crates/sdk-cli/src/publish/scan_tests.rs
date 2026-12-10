@@ -304,3 +304,23 @@ fn severities_and_modes_parse() {
     assert_eq!(Mode::parse("warn").unwrap(), Mode::Warn);
     assert!(Mode::parse("loud").is_err());
 }
+
+#[test]
+fn the_release_allowlist_parses_and_every_entry_ends_within_90_days_of_its_writing() {
+    // packaging/scan-allowlist.yaml, the release's exceptions: well formed,
+    // each id once, a statement each, and none further than 90 days past
+    // the day it was last reviewed (2026-12-10), so they come back.
+    let text = include_str!("../../../../packaging/scan-allowlist.yaml");
+    let reviewed = day("2026-12-10");
+    let a = Allowlist::parse(text, reviewed).unwrap();
+    assert!(a.expired.is_empty());
+    assert!(!a.entries.is_empty());
+    for e in &a.entries {
+        assert!(
+            (e.expired_at - reviewed).num_days() <= 90,
+            "{} expires {} (more than 90 days)",
+            e.id,
+            e.expired_at
+        );
+    }
+}

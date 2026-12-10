@@ -18,6 +18,8 @@ TOKEN=$(aws ecr get-authorization-token --query 'authorizationData[0].authorizat
 printf '%s' "${TOKEN#*:}" | docker login -u AWS --password-stdin "$REG" >/dev/null 2>&1
 TOML=$OUT/$VERSION.toml
 cp $REL/$VERSION.toml $TOML
+# The release's scan exceptions (sdk decision 0031), read beside the TOML.
+cp $G/sdk/packaging/scan-allowlist.yaml $OUT/scan-allowlist.yaml
 sed -i -E "s|^package = \"([^/\"][^\"]*)\"|package = \"$REL/\\1\"|" $TOML
 sed -i 's|^notes = .*|notes = "Load test: $VERSION made from the local-dev checkouts, disposable release path."|' $TOML
 
