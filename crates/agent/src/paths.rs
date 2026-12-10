@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 /// The agent's three roots and every path under them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
+    root: PathBuf,
     config: PathBuf,
     install: PathBuf,
     data: PathBuf,
@@ -33,12 +34,18 @@ impl Paths {
     /// The same layout under another root: for tests and development.
     pub fn under(root: &Path) -> Self {
         Self {
+            root: root.to_path_buf(),
             config: root.join("etc/quality-data"),
             install: root.join("opt/quality-data"),
             data: root.join("var/lib/quality-data"),
             docker_socket: root.join("var/run/docker.sock"),
             journal: root.join("var/log/journal"),
         }
+    }
+
+    /// Where the host's own files are: `/`, or the root of [`Paths::under`].
+    pub fn host_root(&self) -> &Path {
+        &self.root
     }
 
     /// `/etc/quality-data`.

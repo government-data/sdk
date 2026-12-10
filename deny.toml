@@ -1,0 +1,37 @@
+# cargo-deny configuration for the CI dependency audit (decision 0031).
+#
+# The CI `audit` job runs `cargo deny check advisories`: the whole
+# dependency tree against the RustSec advisory database, failing on a known
+# vulnerability. It runs when Cargo.lock or this file change and every week
+# (a vulnerability can be disclosed against an unchanged dependency).
+#
+# ## Temporary exceptions
+#
+# When a vulnerability has no fix yet and is assessed as not exploitable
+# here, add it to `ignore` with a justification and a review date:
+#
+#   ignore = [
+#     { id = "RUSTSEC-2025-0000", reason = "unreachable: ...; review by 2027-01-31" },
+#   ]
+#
+# cargo-deny does not expire an ignore itself: the weekly run is the
+# reminder. Keep the list empty when there is nothing to ignore.
+
+[advisories]
+version = 2
+# A vulnerability anywhere in the tree fails; "unmaintained" only for the
+# workspace's direct dependencies.
+unmaintained = "workspace"
+ignore = [
+  # crypto-bigint 0.5 timing variability: no 0.5 release fixes it, and
+  # elliptic-curve 0.13 (p256/ecdsa 0.13) pins ^0.5. Here p256 verifies the
+  # signed index (public data), and signs once per enrolment and per
+  # certificate on the operator's own machine: no remote party can time many
+  # private-key operations. Moving to p256 0.14 is its own change. Review by
+  # 2027-02-28.
+  { id = "RUSTSEC-2026-0387", reason = "no 0.5 fix; no remotely timed private-key use; p256 0.14 needs its own change; review by 2027-02-28" },
+  # chrono and chrono-tz unmaintained: not a vulnerability, no maintained
+  # drop-in (as the core's deny.toml). Review by 2027-02-28.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no vulnerability; replacement needs a decision; review by 2027-02-28" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, no vulnerability; replacement needs a decision; review by 2027-02-28" },
+]

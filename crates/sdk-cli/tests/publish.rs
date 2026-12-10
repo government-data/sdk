@@ -15,7 +15,8 @@ use p256::pkcs8::{EncodePublicKey, LineEnding};
 use common::dir;
 use sdk_cli::publish::images::Registry;
 use sdk_cli::publish::input::{parse, Release};
-use sdk_cli::publish::{publish, DigestSigner, Store};
+use sdk_cli::publish::scan::{Allowlist, Mode, Policy, Scanner, Severity, Vulnerability};
+use sdk_cli::publish::{publish, DigestSigner, Scanning, Store};
 
 /// The release bucket in memory. `race` is served as the index from the
 /// second read on, as if another publication came in between.
@@ -73,6 +74,46 @@ impl Registry for Ecr {
             .push((id.into(), repository.into(), digest.into()));
         Ok(!self.missing.iter().any(|d| d == digest))
     }
+}
+
+/// A scanner that finds the same vulnerabilities in every image.
+struct Findings(Vec<Vulnerability>);
+
+impl Scanner for Findings {
+    fn describe(&self) -> String {
+        "test".into()
+    }
+
+    fn scan(&self, _: &str) -> Result<Vec<Vulnerability>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+fn scanning(found: Vec<Vulnerability>, mode: Mode) -> Scanning<'static> {
+    Scanning {
+        scanner: Box::leak(Box::new(Findings(found))),
+        policy: Box::leak(Box::new(Policy {
+            mode,
+            threshold: Severity::Critical,
+            allowlist: Allowlist::default(),
+        })),
+        report_file: None,
+    }
+}
+
+/// A scan that finds nothing.
+fn clean() -> Scanning<'static> {
+    scanning(Vec::new(), Mode::Enforce)
+}
+
+fn critical() -> Vec<Vulnerability> {
+    vec![Vulnerability {
+        id: "CVE-2026-0001".into(),
+        severity: Severity::Critical,
+        package: "openssl".into(),
+        installed: "3.0.1".into(),
+        fixed: None,
+    }]
 }
 
 struct TestSigner(SigningKey);
@@ -142,6 +183,7 @@ fn the_first_publication_writes_sequence_1_that_an_agent_verifies() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -167,6 +209,7 @@ fn the_next_publication_adds_a_version_with_the_next_sequence() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -177,6 +220,7 @@ fn the_next_publication_adds_a_version_with_the_next_sequence() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.5.0", b"q"),
@@ -196,6 +240,7 @@ fn the_next_publication_adds_a_version_with_the_next_sequence() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.5.0", b"q"),
@@ -215,6 +260,7 @@ fn a_package_already_there_is_kept_and_other_bytes_under_its_key_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -230,6 +276,7 @@ fn a_package_already_there_is_kept_and_other_bytes_under_its_key_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -247,6 +294,7 @@ fn a_signature_that_does_not_verify_writes_no_index() {
         &m,
         &signer(2),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -264,6 +312,7 @@ fn a_published_index_that_does_not_verify_or_an_invalid_version_is_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -279,6 +328,7 @@ fn a_published_index_that_does_not_verify_or_an_invalid_version_is_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.5.0", b"q"),
@@ -297,6 +347,7 @@ fn a_published_index_that_does_not_verify_or_an_invalid_version_is_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         r,
@@ -314,6 +365,7 @@ fn a_publication_that_came_in_between_stops_this_one() {
         &other,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -330,6 +382,7 @@ fn a_publication_that_came_in_between_stops_this_one() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.5.0", b"q"),
@@ -351,6 +404,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
         &m,
         &signer(1),
         &ecr,
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -375,6 +429,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
         &m,
         &signer(1),
         &missing,
+        clean(),
         &key(1),
         Channel::Stable,
         release("1.4.0", b"p"),
@@ -400,6 +455,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         r,
@@ -445,6 +501,7 @@ fn publish_with(m: &Memory, manifest: &str, min_agent: Option<&str>) -> Vec<Stri
         m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         r,
@@ -538,6 +595,7 @@ fn a_requirer_mirroring_another_digest_of_its_provider_s_image_is_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         trino_release('a', 'b'),
@@ -553,6 +611,7 @@ fn a_requirer_mirroring_another_digest_of_its_provider_s_image_is_refused() {
         &m,
         &signer(1),
         &Ecr::default(),
+        clean(),
         &key(1),
         Channel::Stable,
         trino_release('a', 'a'),
@@ -560,4 +619,88 @@ fn a_requirer_mirroring_another_digest_of_its_provider_s_image_is_refused() {
     )
     .unwrap();
     assert_eq!(done.sequence, 1);
+}
+
+#[test]
+fn a_critical_finding_refuses_before_anything_is_written_and_a_clean_scan_is_reported() {
+    let m = Memory::default();
+    let err = publish(
+        &m,
+        &signer(1),
+        &Ecr::default(),
+        scanning(critical(), Mode::Enforce),
+        &key(1),
+        Channel::Stable,
+        release("1.4.0", b"p"),
+        at(0),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("image scan") && err.contains("core/api: CRITICAL CVE-2026-0001"),
+        "{err}"
+    );
+    assert!(
+        m.objects.borrow().is_empty(),
+        "nothing is uploaded or signed"
+    );
+
+    let done = publish(
+        &m,
+        &signer(1),
+        &Ecr::default(),
+        clean(),
+        &key(1),
+        Channel::Stable,
+        release("1.4.0", b"p"),
+        at(0),
+    )
+    .unwrap();
+    let report = done.scan.unwrap();
+    assert_eq!((report.blocking, report.images.len()), (0, 1));
+    let stored: serde_json::Value =
+        serde_json::from_slice(&m.objects.borrow()["reports/1.4.0/image-scan.json"]).unwrap();
+    assert_eq!(stored["images"][0]["name"], "api");
+    assert_eq!(stored["threshold"], "CRITICAL");
+}
+
+#[test]
+fn in_warn_mode_a_finding_is_a_warning_and_off_scans_nothing() {
+    let m = Memory::default();
+    let done = publish(
+        &m,
+        &signer(1),
+        &Ecr::default(),
+        scanning(critical(), Mode::Warn),
+        &key(1),
+        Channel::Stable,
+        release("1.4.0", b"p"),
+        at(0),
+    )
+    .unwrap();
+    assert!(
+        done.warnings
+            .iter()
+            .any(|w| w.starts_with("scan: core/api: CRITICAL")),
+        "{:?}",
+        done.warnings
+    );
+    assert_eq!(done.scan.unwrap().blocking, 1);
+
+    let m = Memory::default();
+    let done = publish(
+        &m,
+        &signer(1),
+        &Ecr::default(),
+        scanning(critical(), Mode::Off),
+        &key(1),
+        Channel::Stable,
+        release("1.4.0", b"p"),
+        at(0),
+    )
+    .unwrap();
+    assert!(done.scan.is_none());
+    assert!(!m
+        .objects
+        .borrow()
+        .contains_key("reports/1.4.0/image-scan.json"));
 }

@@ -37,7 +37,9 @@ commands:
             how to put it right: the domain and the machine name resolve,
             the web's certificate (public, the installation CA's, or
             self-signed), the internal certificate, the core answering the
-            installed version, the modules' health. Changes nothing; exit
+            installed version, the modules' health; and warns when this
+            server needs a reboot or has security updates waiting, or
+            they are not automatic (decision 0031). Changes nothing; exit
             status 1 when a check fails
   status    what is installed (the platform version and its modules), the
             update engine's phase and last outcome, and an install in

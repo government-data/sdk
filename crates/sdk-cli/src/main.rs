@@ -37,15 +37,33 @@ commands:
       installations), or update it.
       AWS credentials come from the environment (AWS_ACCESS_KEY_ID...).
   publish --channel stable|patch --bucket NAME --region REGION --kms-key KEY
-          [--index-key FILE] VERSION.toml
+          [--index-key FILE] [--scan-threshold SEVERITY] [--scan-allowlist FILE]
+          [--scan-report FILE] [--scan enforce|warn|off] VERSION.toml
       From CI (the publish role) or by a person: add the platform version in
       VERSION.toml to index/<channel>.json with the next sequence, once
       every image it names is in the installations' ECR registry by
-      digest (DescribeImages); upload
-      its modules' packages, sign the index with the KMS key (the SHA-256,
-      MessageType=DIGEST) and write it with its .sig once the signature
-      verifies with the index key (FILE, PEM, or else KMS's public key).
-      AWS credentials come from the environment.
+      digest (DescribeImages) and passes the vulnerability scan (decision
+      0029: Trivy, pinned, on every image; a finding at or above SEVERITY,
+      default CRITICAL, refuses it unless the allowlist FILE, default
+      scan-allowlist.yaml beside VERSION.toml when there is one, names it
+      with a statement and an unexpired expired_at; an expired entry
+      refuses it too); upload its modules' packages and the scan's report
+      (reports/<version>/image-scan.json, also written to --scan-report),
+      sign the index with the KMS key (the SHA-256, MessageType=DIGEST) and
+      write it with its .sig once the signature verifies with the index key
+      (FILE, PEM, or else KMS's public key). AWS credentials come from the
+      environment. --scan warn or off only in development mode.
+  scan [--scan-threshold SEVERITY] [--scan-allowlist FILE] [--scan-report FILE]
+       IMAGE...
+      The same vulnerability scan on images of this computer's Docker or a
+      registry it can read, before a release is made: each IMAGE's counts
+      by severity, what blocks; exit 1 when something does. No AWS.
+
+  Trivy runs as its pinned image under Docker (QSDK_TRIVY_IMAGE, by
+  digest, replaces it), its database cached in the volume qsdk-trivy-cache
+  (QSDK_TRIVY_CACHE: another volume or folder); QSDK_TRIVY=PATH runs a
+  Trivy binary instead. In development mode, QSDK_TRIVY_ADD_HOST=NAME:IP
+  lets its container resolve the emulator's registry.
 
   config pack [--repo DIR] [--out DIR] [--repository OWNER/NAME]
               [--platform RANGE] [--check]
@@ -90,9 +108,21 @@ fn main() -> ExitCode {
         .and_then(|a| revoke(&a)),
         "publish" => Args::parse(
             args,
-            &["channel", "bucket", "region", "kms-key", "index-key"],
+            &[
+                "channel",
+                "bucket",
+                "region",
+                "kms-key",
+                "index-key",
+                "scan",
+                "scan-threshold",
+                "scan-allowlist",
+                "scan-report",
+            ],
         )
         .and_then(|a| publish(&a)),
+        "scan" => Args::parse(args, &["scan-threshold", "scan-allowlist", "scan-report"])
+            .and_then(|a| scan_images(&a)),
         "config" => config(args.collect()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -317,13 +347,21 @@ fn publish(args: &Args) -> Result<(), String> {
     use aws_client::client::Bucket;
     use aws_client::kms::Kms;
     use index_model::{Channel, IndexKey};
+    use sdk_cli::publish::scan::Mode;
 
     let channel = match args.required("channel")? {
         "stable" => Channel::Stable,
         "patch" => Channel::Patch,
         other => return Err(format!("--channel {other:?}: stable or patch")),
     };
-    let release = sdk_cli::publish::input::read(Path::new(args.one("a platform version file")?))?;
+    let file = Path::new(args.one("a platform version file")?);
+    let release = sdk_cli::publish::input::read(file)?;
+    let dev = aws_client::dev::DevEndpoint::from_env()?;
+    let beside = file
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("scan-allowlist.yaml");
+    let policy = scan_policy(args, Some(beside), dev.is_some())?;
     let account = std::rc::Rc::new(dev_account(args.required("region")?)?);
     let kms = Kms::new(account.clone(), args.required("kms-key")?);
     let key = match args.get("index-key") {
@@ -335,19 +373,45 @@ fn publish(args: &Args) -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     let registry = aws_client::ecr::Ecr::new(account.clone());
+    let mut trivy = trivy(dev.is_some())?;
+    if policy.mode != Mode::Off {
+        // Trivy reads from the registry what the local Docker does not hold.
+        let auth = registry.authorization().map_err(|e| format!("ECR: {e}"))?;
+        let insecure = dev.as_ref().is_some_and(|d| d.url().starts_with("http://"));
+        trivy = trivy.with_registry(&auth.user, &auth.password, insecure);
+    } else {
+        eprintln!("warning   scan      off (development mode): no image is scanned");
+    }
     let bucket = Bucket::new(account, args.required("bucket")?);
     let version = release.version.version.to_string();
+    let report_file = args.get("scan-report").map(Path::new);
     let done = sdk_cli::publish::publish(
         &bucket,
         &kms,
         &registry,
+        sdk_cli::publish::Scanning {
+            scanner: &trivy,
+            policy: &policy,
+            report_file,
+        },
         &key,
         channel,
         release,
         chrono::Utc::now(),
-    )?;
+    );
+    if let Some(file) = report_file.filter(|f| f.exists()) {
+        eprintln!("scan      report in {}", file.display());
+    }
+    let done = done?;
     for w in &done.warnings {
         eprintln!("warning   {w}");
+    }
+    if let Some(report) = &done.scan {
+        print_scan(report);
+        eprintln!(
+            "scan      report {}",
+            sdk_cli::publish::scan::report_key(&version)
+        );
     }
     for p in &done.uploaded {
         eprintln!("package   {p} (uploaded)");
@@ -361,4 +425,161 @@ fn publish(args: &Args) -> Result<(), String> {
         done.index_key, done.sequence
     );
     Ok(())
+}
+
+/// The scan's policy from the options: `--scan` (enforce; warn and off
+/// only in development mode), `--scan-threshold` (CRITICAL) and
+/// `--scan-allowlist` (else `default_allowlist` when that file exists).
+fn scan_policy(
+    args: &Args,
+    default_allowlist: Option<PathBuf>,
+    dev: bool,
+) -> Result<sdk_cli::publish::scan::Policy, String> {
+    use sdk_cli::publish::scan::{Allowlist, Mode, Policy, Severity};
+    let mode = Mode::parse(args.get("scan").unwrap_or("enforce"))?;
+    if mode != Mode::Enforce && !dev {
+        return Err("--scan warn or off is for development mode only".into());
+    }
+    let threshold = Severity::parse(args.get("scan-threshold").unwrap_or("CRITICAL"))?;
+    let file = match args.get("scan-allowlist") {
+        Some(f) => Some(PathBuf::from(f)),
+        None => default_allowlist.filter(|f| f.is_file()),
+    };
+    let today = chrono::Utc::now().date_naive();
+    let allowlist = match &file {
+        Some(f) => {
+            let text = std::fs::read_to_string(f)
+                .map_err(|e| format!("could not read {}: {e}", f.display()))?;
+            Allowlist::parse(&text, today).map_err(|e| format!("{}: {e}", f.display()))?
+        }
+        None => Allowlist::default(),
+    };
+    if let Some(f) = &file {
+        eprintln!(
+            "scan      allowlist {} ({} in force, {} expired)",
+            f.display(),
+            allowlist.entries.len(),
+            allowlist.expired.len()
+        );
+    }
+    Ok(Policy {
+        mode,
+        threshold,
+        allowlist,
+    })
+}
+
+/// Trivy: the binary QSDK_TRIVY, or its pinned image under Docker
+/// (QSDK_TRIVY_IMAGE, by digest), its cache QSDK_TRIVY_CACHE. On the
+/// host's network in development mode (the emulator's registry).
+fn trivy(dev: bool) -> Result<sdk_cli::publish::scan::Trivy, String> {
+    use sdk_cli::publish::scan::{Trivy, CACHE_VOLUME, TRIVY_IMAGE};
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(program) = var("QSDK_TRIVY") {
+        return Ok(Trivy::binary(&program));
+    }
+    let image = var("QSDK_TRIVY_IMAGE").unwrap_or_else(|| TRIVY_IMAGE.into());
+    if !image.contains("@sha256:") {
+        return Err(format!(
+            "QSDK_TRIVY_IMAGE={image}: the scanner's image is named by digest (REPO@sha256:…)"
+        ));
+    }
+    let cache = var("QSDK_TRIVY_CACHE").unwrap_or_else(|| CACHE_VOLUME.into());
+    let socket = PathBuf::from("/var/run/docker.sock");
+    let socket = socket.exists().then_some(socket);
+    let trivy = Trivy::in_docker(&image, &cache, socket, dev);
+    Ok(match var("QSDK_TRIVY_ADD_HOST") {
+        Some(host) if dev => trivy.with_host(&host),
+        _ => trivy,
+    })
+}
+
+/// Each image's counts by severity, then what blocks or was let through.
+fn print_scan(report: &sdk_cli::publish::scan::Report) {
+    for i in &report.images {
+        let c = &i.counts;
+        eprintln!(
+            "scan      {}/{}: critical {} high {} medium {} low {} unknown {}{}",
+            i.module,
+            i.name,
+            c.critical,
+            c.high,
+            c.medium,
+            c.low,
+            c.unknown,
+            if i.error.is_some() {
+                " (not scanned)"
+            } else {
+                ""
+            }
+        );
+        for a in &i.allowed {
+            eprintln!(
+                "scan        allowed {} until {}: {}",
+                a.vulnerability.id, a.expired_at, a.statement
+            );
+        }
+    }
+    for r in report.refusals() {
+        eprintln!("scan      BLOCKS  {r}");
+    }
+}
+
+/// `qsdk scan IMAGE...`: the publication's scan on images given by name.
+fn scan_images(args: &Args) -> Result<(), String> {
+    use index_model::{Module, Package, PlatformVersion, Rollout};
+    if args.positional.is_empty() {
+        return Err("scan needs at least one IMAGE".into());
+    }
+    let policy = scan_policy(args, None, false)?;
+    let trivy = trivy(false)?;
+    // The images as one version's module `images`, so the report is the
+    // publication's own.
+    let images = args
+        .positional
+        .iter()
+        .map(|i| (i.clone(), i.clone()))
+        .collect();
+    let version = PlatformVersion {
+        version: semver::Version::new(0, 0, 0),
+        upgrade_from: semver::VersionReq::STAR,
+        reversible: true,
+        urgent: false,
+        paused: false,
+        rollout: Rollout {
+            pilots: Vec::new(),
+            percent: 0,
+        },
+        modules: [(
+            "images".to_string(),
+            Module {
+                version: semver::Version::new(0, 0, 0),
+                images,
+                package: Package {
+                    key: String::new(),
+                    sha256: String::new(),
+                },
+                provides: Vec::new(),
+                requires: Vec::new(),
+            },
+        )]
+        .into(),
+        notes: String::new(),
+    };
+    let report = sdk_cli::publish::scan::scan(&trivy, &policy, &version, chrono::Utc::now());
+    if let Some(file) = args.get("scan-report") {
+        let json = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
+        std::fs::write(file, json).map_err(|e| format!("could not write {file}: {e}"))?;
+    }
+    print_scan(&report);
+    let refusals = report.refusals();
+    if refusals.is_empty() {
+        eprintln!(
+            "scan      nothing at or above {} blocks",
+            policy.threshold.name()
+        );
+        Ok(())
+    } else {
+        Err(format!("{} finding(s) block", refusals.len()))
+    }
 }

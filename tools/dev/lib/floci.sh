@@ -190,9 +190,14 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   say "floci: pushing the version's images"
   floci_images "$toml"
   floci_env
-  "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
-    --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem" "$toml" 2>&1 | tee -a "$DEV/logs/floci" |
-    grep -E '^(index|warning|error)' || true
+  # The images' vulnerability scan (decision 0031) warns here and never
+  # stops a development version (QD_DEV_SCAN=enforce to see a release's
+  # refusal); its report is kept beside the version.
+  QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
+    "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
+    --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem" \
+    --scan "${QD_DEV_SCAN:-warn}" --scan-report "$rel/image-scan.json" "$toml" 2>&1 | tee -a "$DEV/logs/floci" |
+    grep -E '^(index|warning|error|scan .*BLOCKS)' || true
   floci_aws s3api head-object --bucket "$FLOCI_BUCKET" --key index/stable.json.sig >/dev/null 2>&1 ||
     die "qsdk publish did not write the signed index (see $DEV/logs/floci)"
 }

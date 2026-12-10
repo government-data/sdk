@@ -79,7 +79,7 @@ floci_module_section() {
 # public images its compose runs (PostgreSQL, Traefik) by digest; Dolt is
 # the quality module's (core decision 0107).
 floci_core_section() {
-  local core=$1 version tag pkg out ref name img
+  local core=$1 version tag pkg out name img
   version="$(tr -d '[:space:]' <"$core/version.txt")"
   out="$MADE/core-package"
   rm -rf "$out" && mkdir -p "$out"
@@ -96,11 +96,11 @@ floci_core_section() {
     echo "$name = \"local/core/$name@$FLOCI_LOCAL_DIGEST\"" >>"$TOML"
     echo "core/$name=$img" >>"$IMAGES"
   done
-  for name in postgres:postgres:16-alpine traefik:traefik:v3.6; do
-    img="${name#*:}" name="${name%%:*}"
+  # PostgreSQL and Traefik by the digests modules.sh pins, never a moving tag.
+  for name in "postgres=$PIN_POSTGRES" "traefik=$PIN_TRAEFIK"; do
+    img="${name#*=}" name="${name%%=*}"
     docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null || die "no $img"
-    ref="$(floci_pinned "$img")" || die "no registry digest for $img"
-    echo "$name = \"$ref\"" >>"$TOML"
+    echo "$name = \"$img\"" >>"$TOML"
   done
 }
 
