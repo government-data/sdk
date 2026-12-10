@@ -20,6 +20,7 @@
 //! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
 //! | `GET /updater/v1/machines/rollout` | whether each joined machine runs the installed version (`machines` of the engine's host) |
 //! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
+//! | `GET /updater/v1/lake/drbd` | the master's part of the lake's DRBD ([`crate::lake_tiebreaker`], core decision 0109) |
 
 use std::time::Duration;
 
@@ -114,6 +115,21 @@ impl UpdaterApi {
             .ok_or_else(|| format!("POST {PREFIX}/request: no `id` in its answer"))
     }
 
+    /// `GET {base}{path}` of the core's API as bytes (`/install/...`, the
+    /// files the core serves to anyone, which the caller checks).
+    pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let url = format!("{}{path}", self.base);
+        let r = self
+            .transport
+            .send(Request::new("GET", &url))
+            .map_err(|e| format!("GET {path}: {NO_ANSWER}: {e}"))?;
+        if (200..300).contains(&r.status) {
+            Ok(r.body)
+        } else {
+            Err(format!("GET {path}: quality-data answered {}", r.status))
+        }
+    }
+
     /// One call; its JSON answer (`null` when it has none).
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         let url = format!("{}{PREFIX}{path}", self.base);
@@ -166,6 +182,12 @@ impl UpdaterApi {
         Err(format!("{what}: quality-data answered {} {why}", r.status)
             .trim_end()
             .to_string())
+    }
+}
+
+impl crate::lake_tiebreaker::Fetch for UpdaterApi {
+    fn fetch(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.get_bytes(path)
     }
 }
 

@@ -369,6 +369,35 @@ pub fn sync_timezone(paths: &Paths) {
     }
 }
 
+/// The master's part of the lake's DRBD (core decision 0109) before each
+/// round: the tool, the kit and the arguments its root unit runs
+/// ([`crate::lake_tiebreaker`]); nothing from a core without it.
+pub fn sync_lake_tiebreaker(paths: &Paths) {
+    let answer = Config::load(&paths.config_file()).and_then(|config| {
+        let settings = config
+            .api
+            .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+        let api = UpdaterApi::from_settings(&settings, paths)?;
+        Ok(api.lake_drbd()?.map(|a| (a, api)))
+    });
+    let (answer, api) = match answer {
+        Ok(Some(found)) => found,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::debug!("the lake's DRBD was not asked: {err}");
+            return;
+        }
+    };
+    let dir = std::path::Path::new(crate::lake_tiebreaker::DIR);
+    match crate::lake_tiebreaker::look(&answer, &api, dir) {
+        Ok(crate::lake_tiebreaker::Done::Written) => {
+            tracing::info!("the master's part of the lake's DRBD was written: its unit applies it")
+        }
+        Ok(crate::lake_tiebreaker::Done::Nothing) => {}
+        Err(err) => tracing::warn!("the master's part of the lake's DRBD: {err}"),
+    }
+}
+
 /// The release origin's round (decision 0032): an announced move probed
 /// and taken while no update is under way. `true` when it switched: the
 /// service stops for its unit to start it on the new origin. After a

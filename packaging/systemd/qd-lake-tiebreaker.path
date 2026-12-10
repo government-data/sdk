@@ -1,0 +1,11 @@
+# Runs qd-lake-tiebreaker.service when the update agent writes new
+# arguments for the master's part of the lake's DRBD (core decision 0109).
+
+[Unit]
+Description=Quality Data: the master's part of the lake's DRBD, when it changes
+
+[Path]
+PathChanged=/var/lib/quality-data/lake-drbd/args
+
+[Install]
+WantedBy=multi-user.target
