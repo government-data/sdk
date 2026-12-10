@@ -79,6 +79,32 @@ impl OciRegistry {
         }
     }
 
+    /// Its TLS checked with the CA(s) of `pem` only (a private registry's).
+    pub fn with_ca(mut self, pem: &[u8]) -> Result<Self, String> {
+        use ureq::tls::{PemItem, RootCerts, TlsConfig};
+        let mut roots = Vec::new();
+        for item in ureq::tls::parse_pem(pem) {
+            if let PemItem::Certificate(c) = item.map_err(|e| e.to_string())? {
+                roots.push(c);
+            }
+        }
+        if roots.is_empty() {
+            return Err("the registry's CA file holds no PEM certificate".into());
+        }
+        self.agent = ureq::Agent::config_builder()
+            .tls_config(
+                TlsConfig::builder()
+                    .root_certs(RootCerts::new_with_certs(&roots))
+                    .build(),
+            )
+            .http_status_as_error(false)
+            .timeout_connect(Some(std::time::Duration::from_secs(20)))
+            .timeout_global(Some(std::time::Duration::from_secs(60)))
+            .build()
+            .into();
+        Ok(self)
+    }
+
     fn base(&self) -> String {
         format!(
             "{}://{}",

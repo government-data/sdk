@@ -18,7 +18,14 @@
 #   infra/dev-vm/release.sh agent               # sync the sdk to the master, build the agent there
 #                                               # (QD_DEV_AGENT_BUILD=TAG names the build); the next
 #                                               # publish ships it, the agents update themselves
-#   infra/dev-vm/release.sh master [VERSION]    # install.sh on the master (the enrolment signed here)
+#   infra/dev-vm/release.sh master [--https|--mtls] [VERSION]   # install.sh on the master (the
+#                                               # enrolment signed here); --https/--mtls: from the
+#                                               # https origin below instead of Floci (decision 0033)
+#   infra/dev-vm/release.sh https-up            # an origin over HTTPS (nginx) and a TLS registry
+#                                               # (registry:2) on the gateway, beside Floci; their
+#                                               # CA trusted by the guests' Docker (certs.d)
+#   infra/dev-vm/release.sh https-publish [VERSION]   # a version Floci has, published there too
+#   infra/dev-vm/release.sh https-move [--mtls] [--cancel]   # the move from Floci to it announced
 #   infra/dev-vm/release.sh status
 set -euo pipefail
 
@@ -73,6 +80,31 @@ cmd_move() {
   "$SDK/tools/dev/platform.sh" floci-move "$@"
 }
 
+# The https origin (decision 0033) on the gateway, where the guests reach it.
+https_env() { export QD_DEV_FLOCI_BIND="$GATEWAY" QD_DEV_HTTPS_HOST="$GATEWAY"; }
+
+cmd_https_up() {
+  https_env
+  "$SDK/tools/dev/platform.sh" https-origin-up
+  # Every guest's Docker trusts the registry's CA (joined machines pull the
+  # images their roles run through qd-node, which writes no certs.d).
+  local reg="$GATEWAY:${QD_DEV_HTTPS_REGISTRY_PORT:-5443}" h
+  for h in qd-master lake-1 trino-worker; do
+    on "$h" "sudo mkdir -p /etc/docker/certs.d/$reg && sudo tee /etc/docker/certs.d/$reg/ca.crt >/dev/null" \
+      <"$FD/https/ca.pem" || say "warning: $h: the registry's CA not written"
+  done
+}
+
+cmd_https_publish() {
+  https_env
+  "$SDK/tools/dev/platform.sh" https-origin-publish "$@"
+}
+
+cmd_https_move() {
+  https_env
+  "$SDK/tools/dev/platform.sh" https-origin-move "$@"
+}
+
 cmd_agent() {
   on "$MASTER" mkdir -p src
   # By content, without the files' times: a changed file gets a new time
@@ -93,6 +125,9 @@ target/qd-agent/quality-data-agent version"
 }
 
 cmd_master() {
+  local https=""
+  case "${1:-}" in --https | --mtls) https=$1; shift ;; esac
+  if [ -n "$https" ]; then cmd_master_https "$https" "$@"; return; fi
   local version="${1:-}" out="$FD/vm" code rc
   floci_env
   [ -n "$version" ] || version="$(newest)"
@@ -143,6 +178,41 @@ src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem
   say "the master installed $version from Floci's signed index: https://$DOMAIN"
 }
 
+# The master installed from the https origin: [origin] with its URL, auth
+# none or mtls (the enrolment certificate presented), the TLS registry,
+# the servers' CA as ca_file. No Roles Anywhere, no Floci.
+cmd_master_https() {
+  local how=$1 version="${2:-}" out="$FD/vm-https" url auth=none rc
+  https_env
+  url="https://$GATEWAY:${QD_DEV_HTTPS_PORT:-8543}/qd"
+  if [ "$how" = --mtls ]; then url="https://$GATEWAY:${QD_DEV_HTTPS_MTLS_PORT:-8544}/qd" auth=mtls; fi
+  [ -n "$version" ] || version="$(curl -sf --cacert "$FD/https/ca.pem" "https://127.0.0.1:${QD_DEV_HTTPS_PORT:-8543}/qd/index/stable.json" |
+    jq -r '.versions[]? | select(.withdrawn == null) | .version' | sort -V | tail -1)"
+  [ -n "$version" ] || die "nothing published at the https origin: release.sh https-publish first"
+  [ -x "$QSDK" ] || die "no qsdk at $QSDK"
+  mkdir -p "$out"
+  on "$MASTER" mkdir -p qd-install
+  scp -q -F "$HERE/.ssh/config" "$FD/index-key.pem" "$MASTER:qd-install/"
+  scp -q -F "$HERE/.ssh/config" "$FD/https/ca.pem" "$MASTER:qd-install/https-ca.pem"
+  local run="sudo src/sdk/packaging/install.sh --installation qd-dev-https --origin-url $url --origin-auth $auth \
+--registry $GATEWAY:${QD_DEV_HTTPS_REGISTRY_PORT:-5443} --origin-ca-file qd-install/https-ca.pem \
+--index-key qd-install/index-key.pem --domain $DOMAIN --machine-name $MASTER \
+--agent src/sdk/target/qd-agent/quality-data-agent --version $version --address 10.80.0.10"
+  rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
+  tail -15 "$out/install.log"
+  if [ "$rc" = 10 ]; then
+    on "$MASTER" sudo cat /etc/quality-data/enrolment/request.csr >"$out/request.csr"
+    [ -s "$FD/ca/ca.pem" ] || die "no enrolment CA at $FD/ca: release.sh https-up makes it"
+    "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
+      --out "$out/certificate.pem" "$out/request.csr" || die "sign-enrolment failed"
+    scp -q -F "$HERE/.ssh/config" "$out/certificate.pem" "$MASTER:qd-install/"
+    rc=0; on "$MASTER" "$run --certificate qd-install/certificate.pem" >>"$out/install.log" 2>&1 || rc=$?
+    tail -25 "$out/install.log"
+  fi
+  [ "$rc" = 0 ] || die "install.sh on $MASTER failed (exit $rc): $out/install.log"
+  say "the master installed $version from the https origin $url: https://$DOMAIN"
+}
+
 cmd_status() {
   on "$MASTER" 'sudo qd status 2>/dev/null || sudo docker ps --format "{{.Names}} {{.Status}}"'
 }
@@ -153,8 +223,11 @@ case "${1:-}" in
   support) shift; cmd_support "$@" ;;
   publish-second) shift; cmd_publish_second "$@" ;;
   move) shift; cmd_move "$@" ;;
+  https-up) cmd_https_up ;;
+  https-publish) shift; cmd_https_publish "$@" ;;
+  https-move) shift; cmd_https_move "$@" ;;
   agent) cmd_agent ;;
   master) shift; cmd_master "$@" ;;
   status) cmd_status ;;
-  *) sed -n '2,22p' "$0"; exit 2 ;;
+  *) sed -n '2,29p' "$0"; exit 2 ;;
 esac

@@ -38,15 +38,16 @@ commands:
       AWS credentials come from the environment (AWS_ACCESS_KEY_ID...).
   publish --channel stable|patch (--to s3://BUCKET[/PREFIX]|dir:PATH | --bucket NAME)
           [--endpoint URL] --region REGION --kms-key KEY [--index-key FILE]
-          [--registry HOST[:PORT][/PATH] [--registry-insecure yes]]
+          [--registry HOST[:PORT][/PATH] [--registry-insecure yes] [--registry-ca FILE]]
           [--scan-threshold SEVERITY] [--scan-allowlist FILE]
           [--scan-report FILE] [--scan enforce|warn|off] VERSION.toml
       From CI (the publish role) or by a person: add the platform version in
       VERSION.toml to index/<channel>.json with the next sequence, once
       every image it names is in the installations' registry by digest
       (ECR's DescribeImages, or with --registry a generic OCI registry's
-      manifest, QSDK_REGISTRY_USER and QSDK_REGISTRY_PASSWORD when it needs
-      a login; decision 0033) and passes the vulnerability scan (decision
+      manifest, its TLS checked with --registry-ca FILE when private,
+      QSDK_REGISTRY_USER and QSDK_REGISTRY_PASSWORD when it needs a
+      login; decision 0033) and passes the vulnerability scan (decision
       0031: Trivy, pinned, on every image; a finding at or above SEVERITY,
       default CRITICAL, refuses it unless the allowlist FILE, default
       scan-allowlist.yaml beside VERSION.toml when there is one, names it
@@ -179,6 +180,7 @@ fn main() -> ExitCode {
                 "index-key",
                 "registry",
                 "registry-insecure",
+                "registry-ca",
                 "scan",
                 "scan-threshold",
                 "scan-allowlist",
@@ -780,7 +782,11 @@ fn publish(args: &Args) -> Result<(), String> {
                 let (u, p) = login.clone().unwrap_or_default();
                 trivy = trivy.with_registry(&u, &p, insecure);
             }
-            Box::new(OciRegistry::new(r, login, insecure))
+            let registry = OciRegistry::new(r, login, insecure);
+            Box::new(match args.get("registry-ca") {
+                Some(f) => registry.with_ca(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?)?,
+                None => registry,
+            })
         }
         None => {
             let ecr = aws_client::ecr::Ecr::new(account.clone());
