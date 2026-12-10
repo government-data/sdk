@@ -218,6 +218,6 @@ done
 expect "6. no secret in the logs of the agent, the API, Traefik, PostgreSQL and the module" "" "$found"
 
 echo
-echo "$QD_API_IMAGE, $(docker compose version --short), traefik v3.6, postgres:16-alpine"
+echo "$QD_API_IMAGE, $(docker compose version --short), traefik v3.7, postgres:16-alpine"
 printf '%s\n' "${RESULTS[@]}" | grep -c '^PASS' | xargs printf 'passed: %s\n'
 exit "$FAILED"
