@@ -43,6 +43,11 @@ services:
       interval: 1s
       timeout: 3s
       retries: 60
+  # Stands for the core's API: stopped with the rest, started again after
+  # the switch (the update provisions with the core running).
+  api:
+    image: ${IMAGE_POSTGRES}
+    entrypoint: ["sleep", "infinity"]
 volumes:
   pgdata:
     name: ${QD_POSTGRES_VOLUME:-qdpgtest_pgdata}
@@ -69,6 +74,9 @@ GRANT CONNECT ON DATABASE quality TO quality;
 GRANT CONNECT ON DATABASE orchestrator TO orchestrator;
 GRANT CONNECT ON DATABASE bi_superset TO bi_superset;
 ALTER DATABASE orchestrator SET work_mem = '8MB';
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+GRANT CONNECT ON DATABASE postgres TO qd_metrics;
+ALTER DATABASE postgres SET idle_session_timeout = '1h';
 "#;
 
 const CORE_DATA: &str = r#"
@@ -171,6 +179,28 @@ impl Lab {
         )
         .unwrap();
         crate::pg_major::record::set_env(&self.env(), "IMAGE_POSTGRES", Some(image)).unwrap();
+    }
+
+    /// After an upgrade: the module's other services run again (not
+    /// recreated) for the update's provisioning, and the `postgres`
+    /// database's grants came across.
+    fn assert_others_up_and_grants_carried(&self) {
+        assert_eq!(
+            self.compose(&["ps", "--status", "running", "--services"])
+                .lines()
+                .filter(|l| l.trim() == "api")
+                .count(),
+            1,
+            "the module's other services started again"
+        );
+        assert!(
+            self.sql(
+                "postgres",
+                "SELECT has_database_privilege('qd_metrics', 'postgres', 'CONNECT') \
+                 AND NOT has_database_privilege('quality', 'postgres', 'CONNECT')"
+            ) == "t",
+            "the postgres database's grants carried"
+        );
     }
 
     fn compose(&self, args: &[&str]) -> String {
@@ -324,6 +354,7 @@ fn pg_major_docker_upgrade_then_go_back_then_again() {
         &lab.env(),
         "QD_POSTGRES_VOLUME=qdpgtest_pgdata_pg17"
     ));
+    lab.assert_others_up_and_grants_carried();
     // The service runs 17 on the new volume, through Compose, with the same data.
     assert!(lab
         .sql("postgres", "SHOW server_version")

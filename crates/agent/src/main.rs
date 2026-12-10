@@ -89,7 +89,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             other
                 if matches!(
                     a.command.as_deref(),
-                    Some("module" | "code" | "credentials" | "admin-link" | "restore")
+                    Some("module" | "code" | "credentials" | "admin-link" | "restore" | "postgres")
                 ) =>
             {
                 a.rest.push(other.to_string())
@@ -703,5 +703,29 @@ fn renew(paths: &Paths, force: bool) -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn rest(args: &[&str]) -> Vec<String> {
+        match parse(args.iter().map(|s| s.to_string())) {
+            Ok(a) => a.rest,
+            Err(code) => panic!("{args:?} refused: {code:?}"),
+        }
+    }
+
+    #[test]
+    fn the_commands_that_take_words_get_them() {
+        assert_eq!(rest(&["postgres", "drop-old"]), ["drop-old"]);
+        assert!(rest(&["postgres"]).is_empty());
+        assert_eq!(
+            rest(&["restore", "--from-remote", "B"]),
+            ["--from-remote", "B"]
+        );
+        assert_eq!(rest(&["backup", "key", "show"]), ["key", "show"]);
+        assert_eq!(rest(&["module", "add", "docs"]), ["add", "docs"]);
     }
 }
