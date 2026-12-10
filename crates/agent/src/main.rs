@@ -356,8 +356,10 @@ fn config(paths: &Paths) -> ExitCode {
         Ok(c) => {
             println!("installation: {}", c.installation);
             println!("channel:      {:?}", c.channel);
-            println!("region:       {}", c.aws.region);
-            println!("bucket:       {}", c.aws.bucket);
+            println!(
+                "origin:       {}",
+                agent::origin::describe_settings(&c, paths)
+            );
             println!("state file:   {}", paths.state_file().display());
             ExitCode::SUCCESS
         }

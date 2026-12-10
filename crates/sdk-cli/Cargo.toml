@@ -41,6 +41,8 @@ serde-saphyr.workspace = true
 # The OID of SHA-256, which names the signatures in certificates.
 sha2 = { workspace = true, features = ["oid"] }
 toml.workspace = true
+# A generic OCI registry's and an HTTPS origin's reads (decision 0033).
+ureq.workspace = true
 x509-cert.workspace = true
 
 [dev-dependencies]

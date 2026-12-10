@@ -40,10 +40,10 @@ fn offer(images: &[(&str, &str, String)]) -> Offer {
 #[derive(Default)]
 struct Recorder(RefCell<Vec<(String, Vec<String>)>>);
 impl ImagePuller for Recorder {
-    fn pull(&self, auth: &RegistryAuth, images: &[String]) -> Result<(), String> {
+    fn pull(&self, auth: &PullCredential, images: &[String]) -> Result<(), String> {
         self.0
             .borrow_mut()
-            .push((auth.host.clone(), images.to_vec()));
+            .push((auth.registry.clone(), images.to_vec()));
         Ok(())
     }
 }
@@ -62,7 +62,7 @@ fn every_image_is_pulled_once_from_the_registry() {
         ("orchestrator", "worker", api.clone()),
     ]);
     let r = Recorder::default();
-    pull_all(&o, &[], &r).unwrap();
+    pull_all(&o, &[], &auth(), &r).unwrap();
     assert_eq!(*r.0.borrow(), [(HOST.to_string(), vec![api, server])]);
 }
 
@@ -72,10 +72,10 @@ fn the_agent_s_own_images_are_pulled_with_the_version_s_from_the_registry_only()
     let helper = format!("{HOST}/quality-data/tools/busybox@sha256:{}", digest('c'));
     let o = offer(&[("core", "api", api.clone())]);
     let r = Recorder::default();
-    pull_all(&o, std::slice::from_ref(&helper), &r).unwrap();
+    pull_all(&o, std::slice::from_ref(&helper), &auth(), &r).unwrap();
     assert_eq!(*r.0.borrow(), [(HOST.to_string(), vec![api, helper])]);
     let outside = format!("docker.io/library/busybox@sha256:{}", digest('c'));
-    let err = pull_all(&o, &[outside], &Recorder::default()).unwrap_err();
+    let err = pull_all(&o, &[outside], &auth(), &Recorder::default()).unwrap_err();
     assert!(err.starts_with("the agent: docker.io"), "{err}");
 }
 
@@ -88,16 +88,43 @@ fn an_image_outside_the_registry_or_not_pinned_is_refused() {
         format!("{HOST}/core/x@sha256:abc"),
     ] {
         let r = Recorder::default();
-        let err = pull_all(&offer(&[("m", "i", image.clone())]), &[], &r).unwrap_err();
+        let err = pull_all(&offer(&[("m", "i", image.clone())]), &[], &auth(), &r).unwrap_err();
         assert!(
             err.contains("is not pinned in the installation's registry"),
             "{image}: {err}"
         );
         assert!(r.0.borrow().is_empty(), "nothing is pulled");
     }
-    let mut o = offer(&[]);
-    o.registry = None;
-    assert!(pull_all(&o, &[], &Recorder::default()).is_err());
+}
+
+/// A generic registry (decision 0033): its images under its path, pulled
+/// anonymously; one at the same host outside the path is refused.
+#[test]
+fn a_generic_registry_s_images_are_those_under_its_path() {
+    let reg = PullCredential::anonymous("registry.example:5000/qd");
+    let api = format!("registry.example:5000/qd/core/api@sha256:{}", digest('a'));
+    let r = Recorder::default();
+    pull_all(&offer(&[("core", "api", api.clone())]), &[], &reg, &r).unwrap();
+    assert_eq!(
+        *r.0.borrow(),
+        [("registry.example:5000/qd".to_string(), vec![api])]
+    );
+    for image in [
+        format!("registry.example:5000/other/api@sha256:{}", digest('a')),
+        format!("registry.example:5000/qdx/api@sha256:{}", digest('a')),
+    ] {
+        let err = pull_all(
+            &offer(&[("m", "i", image.clone())]),
+            &[],
+            &reg,
+            &Recorder::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("not pinned in the installation's registry"),
+            "{image}: {err}"
+        );
+    }
 }
 
 /// A fake `docker` that writes down its arguments and what came on stdin.
@@ -126,15 +153,60 @@ esac
     crate::fake_exec::write(&docker, &script);
     let scratch = dir.join("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
-    (dir, Docker { docker, scratch })
+    let certs_d = dir.join("certs.d");
+    (
+        dir,
+        Docker {
+            docker,
+            scratch,
+            certs_d,
+        },
+    )
 }
 
-fn auth() -> RegistryAuth {
-    RegistryAuth {
-        host: HOST.into(),
-        user: "AWS".into(),
-        password: "temporary".into(),
+fn auth() -> PullCredential {
+    PullCredential {
+        registry: HOST.into(),
+        login: Some(("AWS".into(), "temporary".into())),
+        expires_at: None,
+        client: None,
+        ca: None,
     }
+}
+
+#[test]
+fn an_anonymous_registry_is_pulled_without_login_and_mtls_puts_its_files() {
+    let (dir, docker) = fake_docker("anon", false);
+    let image = format!("registry.example:5000/qd/x@sha256:{}", digest('a'));
+    let cert = dir.join("cert.pem");
+    let key = dir.join("key.pem");
+    std::fs::write(&cert, "CERT").unwrap();
+    std::fs::write(&key, "KEY").unwrap();
+    let mut reg = PullCredential::anonymous("registry.example:5000/qd");
+    reg.client = Some((cert, key));
+    {
+        let _running = crate::fake_exec::running();
+        docker.pull(&reg, std::slice::from_ref(&image)).unwrap();
+    }
+    let log = std::fs::read_to_string(dir.join("log")).unwrap();
+    assert!(!log.contains("login"), "{log}");
+    assert!(log.contains(&format!("pull --quiet {image}")));
+    let tls = docker.certs_d.join("registry.example:5000");
+    assert_eq!(
+        std::fs::read_to_string(tls.join("client.cert")).unwrap(),
+        "CERT"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tls.join("client.key")).unwrap(),
+        "KEY"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(tls.join("client.key"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -36,13 +36,18 @@ commands:
       Roles Anywhere as the trust anchor's CRL NAME (default
       installations), or update it.
       AWS credentials come from the environment (AWS_ACCESS_KEY_ID...).
-  publish --channel stable|patch --bucket NAME --region REGION --kms-key KEY
-          [--index-key FILE] [--scan-threshold SEVERITY] [--scan-allowlist FILE]
+  publish --channel stable|patch (--to s3://BUCKET[/PREFIX]|dir:PATH | --bucket NAME)
+          [--endpoint URL] --region REGION --kms-key KEY [--index-key FILE]
+          [--registry HOST[:PORT][/PATH] [--registry-insecure yes] [--registry-ca FILE]]
+          [--scan-threshold SEVERITY] [--scan-allowlist FILE]
           [--scan-report FILE] [--scan enforce|warn|off] VERSION.toml
       From CI (the publish role) or by a person: add the platform version in
       VERSION.toml to index/<channel>.json with the next sequence, once
-      every image it names is in the installations' ECR registry by
-      digest (DescribeImages) and passes the vulnerability scan (decision
+      every image it names is in the installations' registry by digest
+      (ECR's DescribeImages, or with --registry a generic OCI registry's
+      manifest, its TLS checked with --registry-ca FILE when private,
+      QSDK_REGISTRY_USER and QSDK_REGISTRY_PASSWORD when it needs a
+      login; decision 0033) and passes the vulnerability scan (decision
       0031: Trivy, pinned, on every image; a finding at or above SEVERITY,
       default CRITICAL, refuses it unless the allowlist FILE, default
       scan-allowlist.yaml beside VERSION.toml when there is one, names it
@@ -51,11 +56,15 @@ commands:
       (reports/<version>/image-scan.json, also written to --scan-report),
       sign the index with the KMS key (the SHA-256, MessageType=DIGEST) and
       write it with its .sig once the signature verifies with the index key
-      (FILE, PEM, or else KMS's public key). AWS credentials come from the
-      environment. --scan warn or off only in development mode.
+      (FILE, PEM, or else KMS's public key). The origin written is an S3
+      bucket under PREFIX (at AWS, or at --endpoint, any S3-compatible
+      service, path style, with QSDK_STORE_ACCESS_KEY_ID and
+      QSDK_STORE_SECRET_ACCESS_KEY when set) or a directory tree a static
+      HTTPS server serves as it is (dir:PATH). AWS credentials (KMS) come
+      from the environment. --scan warn or off only in development mode.
       Refused for a version already in the index, withdrawn or not.
-  withdraw --channel stable|patch --bucket NAME --region REGION --kms-key KEY
-           [--index-key FILE] --reason TEXT [--purge] VERSION
+  withdraw --channel stable|patch (--to STORE | --bucket NAME) [--endpoint URL]
+           --region REGION --kms-key KEY [--index-key FILE] --reason TEXT [--purge] VERSION
       Take a published VERSION out of the channel (decision 0029): its
       entry stays, marked withdrawn with TEXT and paused, in the next
       signed index. No installation is offered it again, its number is
@@ -65,27 +74,47 @@ commands:
       automatic mode. With --purge, its packages that no version still
       offered names are deleted afterwards (run again on a withdrawn
       version, it only purges).
-  support --channel stable|patch --bucket NAME --region REGION --kms-key KEY
-          [--index-key FILE] --until YYYY-MM-DD|none VERSION
+  support --channel stable|patch (--to STORE | --bucket NAME) [--endpoint URL]
+          --region REGION --kms-key KEY [--index-key FILE] --until YYYY-MM-DD|none VERSION
       Set VERSION's last supported day (UTC), or clear it with none: from
       the next day installations running it are told it is unsupported
       and to update. It is still offered as a step to newer versions.
-  origin move --channel stable|patch --bucket NAME --region REGION --kms-key KEY
-              [--index-key FILE] --to-bucket NAME --to-region REGION
-              --to-trust-anchor-arn ARN --to-profile-arn ARN --to-role-arn ARN
-              [--to-index-key FILE] [--note TEXT] [--skip-probe]
+  origin move --channel stable|patch (--to STORE | --bucket NAME) [--endpoint URL]
+              --region REGION --kms-key KEY [--index-key FILE]
+              (--to-url s3://BUCKET[/PREFIX]|https://HOST[:PORT][/PATH]
+               [--to-auth roles-anywhere|access-key|mtls|none]
+               [--to-region R] [--to-endpoint URL]
+               [--to-registry HOST[:PORT][/PATH]] [--to-registry-auth ecr|basic|mtls|none]
+               [--to-registry-username USER]
+               | --to-bucket NAME --to-region REGION)
+              [--to-trust-anchor-arn ARN --to-profile-arn ARN --to-role-arn ARN]
+              [--to-index-key FILE] [--note TEXT] [--probe-from STORE|https://…]
+              [--skip-probe]
       Announce in the channel's signed index that the release origin moved
-      (decision 0032): installations probe the new origin (their
-      certificate traded there, its index verified with --to-index-key,
-      PEM, the new origin's key, or the current one) and switch to it,
-      keeping the old one to go back to. The new origin's index is read
-      first with this environment's credentials and must verify (versions
-      offered here and missing there are named); --skip-probe when those
-      credentials do not reach it. Keep this origin serving until every
-      installation has moved: an agent older than the move ignores it.
-  origin cancel --channel stable|patch --bucket NAME --region REGION --kms-key KEY
-                [--index-key FILE]
+      (decisions 0032, 0033): installations probe the new origin (reached
+      as --to-auth says, its index verified with --to-index-key, PEM, the
+      new origin's key, or the current one, its registry's login) and
+      switch to it, keeping the old one to go back to. A move of the AWS
+      form (an s3:// bucket without a prefix, Roles Anywhere, the account's
+      ECR) is written as moved_to, which every agent since 0032 follows;
+      any other as moved_to_origin, which agents before 0033 ignore (they
+      need an update first). The new origin's index is read first (from
+      --probe-from, else its URL: an S3 bucket with this environment's
+      credentials, an HTTPS origin anonymously) and must verify (versions
+      offered here and missing there are named); --skip-probe when that
+      cannot be read from here (an mTLS-only server). Keep this origin
+      serving until every installation has moved. STORE is
+      s3://BUCKET[/PREFIX] or dir:PATH, as for publish.
+  origin cancel --channel stable|patch (--to STORE | --bucket NAME) [--endpoint URL]
+                --region REGION --kms-key KEY [--index-key FILE]
       Take an announced move back. Installations that moved stay there.
+  push-images --registry HOST[:PORT][/PATH] IMAGE...
+      Push local images to a generic OCI registry under its path (decision
+      0033), logged in with QSDK_REGISTRY_USER and QSDK_REGISTRY_PASSWORD
+      when set (on standard input, in a configuration removed afterwards);
+      print each pinned by the digest the registry answered
+      (HOST/PATH/REPO@sha256:...), as VERSION.toml names images. A
+      plain-HTTP registry must be one the Docker daemon allows.
   scan [--scan-threshold SEVERITY] [--scan-allowlist FILE] [--scan-report FILE]
        IMAGE...
       The same vulnerability scan on images of this computer's Docker or a
@@ -144,9 +173,14 @@ fn main() -> ExitCode {
             &[
                 "channel",
                 "bucket",
+                "to",
+                "endpoint",
                 "region",
                 "kms-key",
                 "index-key",
+                "registry",
+                "registry-insecure",
+                "registry-ca",
                 "scan",
                 "scan-threshold",
                 "scan-allowlist",
@@ -165,6 +199,8 @@ fn main() -> ExitCode {
                 &[
                     "channel",
                     "bucket",
+                    "to",
+                    "endpoint",
                     "region",
                     "kms-key",
                     "index-key",
@@ -178,6 +214,8 @@ fn main() -> ExitCode {
             &[
                 "channel",
                 "bucket",
+                "to",
+                "endpoint",
                 "region",
                 "kms-key",
                 "index-key",
@@ -186,6 +224,7 @@ fn main() -> ExitCode {
         )
         .and_then(|a| support(&a)),
         "config" => config(args.collect()),
+        "push-images" => Args::parse(args, &["registry"]).and_then(|a| push_images(&a)),
         "origin" => origin(args.collect()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -448,14 +487,12 @@ fn version_arg(args: &Args) -> Result<semver::Version, String> {
 }
 
 fn withdraw(args: &Args, purge: bool) -> Result<(), String> {
-    use aws_client::client::Bucket;
-
     let version = version_arg(args)?;
     let reason = args.required("reason")?;
     let s = signing(args)?;
-    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    let store = store(args, &s.account)?;
     let done = sdk_cli::publish::withdraw::withdraw(
-        &bucket,
+        store.as_ref(),
         &s.kms,
         &s.key,
         s.channel,
@@ -493,22 +530,39 @@ fn origin(args: Vec<String>) -> Result<(), String> {
             &[
                 "channel",
                 "bucket",
+                "to",
+                "endpoint",
                 "region",
                 "kms-key",
                 "index-key",
+                "to-url",
+                "to-auth",
+                "to-registry",
+                "to-registry-auth",
+                "to-registry-username",
+                "to-endpoint",
                 "to-bucket",
                 "to-region",
                 "to-trust-anchor-arn",
                 "to-profile-arn",
                 "to-role-arn",
                 "to-index-key",
+                "probe-from",
                 "note",
             ],
         )
         .and_then(|a| origin_move(&a, skip)),
         Some("cancel") => Args::parse(
             rest,
-            &["channel", "bucket", "region", "kms-key", "index-key"],
+            &[
+                "channel",
+                "bucket",
+                "to",
+                "endpoint",
+                "region",
+                "kms-key",
+                "index-key",
+            ],
         )
         .and_then(|a| origin_cancel(&a)),
         _ => Err("origin needs move or cancel".into()),
@@ -516,12 +570,10 @@ fn origin(args: Vec<String>) -> Result<(), String> {
 }
 
 /// `origin move`: the release origin's move announced in the channel's
-/// index (decision 0032), once the new origin's index verifies.
+/// index (decisions 0032 and 0033), once the new origin's index verifies.
 fn origin_move(args: &Args, skip_probe: bool) -> Result<(), String> {
-    use aws_client::client::Bucket;
-
     let s = signing(args)?;
-    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    let store = store(args, &s.account)?;
     let index_key = match args.get("to-index-key") {
         Some(file) => {
             let pem = pki::read(Path::new(file))?;
@@ -530,31 +582,20 @@ fn origin_move(args: &Args, skip_probe: bool) -> Result<(), String> {
         }
         None => None,
     };
-    let origin = index_model::Origin {
-        region: args.required("to-region")?.into(),
-        bucket: args.required("to-bucket")?.into(),
-        trust_anchor_arn: args.required("to-trust-anchor-arn")?.into(),
-        profile_arn: args.required("to-profile-arn")?.into(),
-        role_arn: args.required("to-role-arn")?.into(),
-        index_key,
-        at: String::new(),
-        note: args.get("note").unwrap_or_default().trim().into(),
-    };
-    let new_account = std::rc::Rc::new(dev_account(&origin.region)?);
-    let new_bucket = Bucket::new(new_account, &origin.bucket);
-    let new_store: Option<&dyn sdk_cli::publish::Store> = if skip_probe {
+    let origin = new_origin(args, index_key)?;
+    let probe_store: Option<Box<dyn sdk_cli::publish::Store>> = if skip_probe {
         eprintln!("warning   --skip-probe: the new origin's index was not read");
         None
     } else {
-        Some(&new_bucket)
+        Some(probe_store(args, &origin)?)
     };
     let done = sdk_cli::publish::origin::announce(
-        &bucket,
+        store.as_ref(),
         &s.kms,
         &s.key,
         s.channel,
         origin,
-        new_store,
+        probe_store.as_deref(),
         chrono::Utc::now(),
     )?;
     if let Some(n) = done.new_sequence {
@@ -568,7 +609,7 @@ fn origin_move(args: &Args, skip_probe: bool) -> Result<(), String> {
     }
     match done.sequence {
         Some(n) => eprintln!(
-            "index     {} sequence {n}, moved_to {} announced, signed and verified",
+            "index     {} sequence {n}, move {} announced, signed and verified",
             done.index_key, done.fingerprint
         ),
         None => eprintln!(
@@ -579,14 +620,103 @@ fn origin_move(args: &Args, skip_probe: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The new origin `origin move` names: `--to-url` and its options, or the
+/// AWS form of decision 0032 (`--to-bucket`, `--to-region` and the three
+/// ARNs).
+fn new_origin(
+    args: &Args,
+    index_key: Option<String>,
+) -> Result<index_model::ReleaseOrigin, String> {
+    use index_model::{ReleaseOrigin, RolesAnywhere, AUTH_ROLES_ANYWHERE};
+    let url = match (args.get("to-url"), args.get("to-bucket")) {
+        (Some(u), None) => u.to_string(),
+        (None, Some(b)) => format!("s3://{b}"),
+        (Some(_), Some(_)) => return Err("--to-url or --to-bucket, not both".into()),
+        (None, None) => return Err("--to-url (or --to-bucket) is required".into()),
+    };
+    let arns = [
+        args.get("to-trust-anchor-arn"),
+        args.get("to-profile-arn"),
+        args.get("to-role-arn"),
+    ];
+    let auth = args.get("to-auth").map(str::to_string).unwrap_or_else(|| {
+        if arns.iter().any(Option::is_some) {
+            AUTH_ROLES_ANYWHERE.into()
+        } else {
+            "none".into()
+        }
+    });
+    let roles_anywhere = match arns {
+        [Some(t), Some(p), Some(r)] => Some(RolesAnywhere {
+            trust_anchor_arn: t.into(),
+            profile_arn: p.into(),
+            role_arn: r.into(),
+        }),
+        [None, None, None] => None,
+        _ => {
+            return Err(
+                "--to-trust-anchor-arn, --to-profile-arn and --to-role-arn go together".into(),
+            )
+        }
+    };
+    let origin = ReleaseOrigin {
+        url,
+        auth,
+        registry: args.get("to-registry").unwrap_or_default().into(),
+        registry_auth: args.get("to-registry-auth").unwrap_or_default().into(),
+        registry_username: args.get("to-registry-username").unwrap_or_default().into(),
+        region: args.get("to-region").map(str::to_string),
+        endpoint: args.get("to-endpoint").map(str::to_string),
+        roles_anywhere,
+        index_key,
+        at: String::new(),
+        note: args.get("note").unwrap_or_default().trim().into(),
+    };
+    origin
+        .validate()
+        .map_err(|e| format!("the new origin: {e}"))?;
+    Ok(origin)
+}
+
+/// Where the new origin's index is read before announcing it:
+/// `--probe-from` (s3://…, dir:…, https://…), else its URL (an S3 bucket
+/// with this environment's credentials, or an HTTPS origin read
+/// anonymously).
+fn probe_store(
+    args: &Args,
+    origin: &index_model::ReleaseOrigin,
+) -> Result<Box<dyn sdk_cli::publish::Store>, String> {
+    use sdk_cli::publish::stores::HttpsReader;
+    let from = args
+        .get("probe-from")
+        .map_or_else(|| origin.url.clone(), str::to_string);
+    if from.starts_with("https://") {
+        return Ok(Box::new(HttpsReader::new(&from)));
+    }
+    let region = origin
+        .region
+        .clone()
+        .or_else(|| args.get("region").map(str::to_string))
+        .unwrap_or_else(|| "us-east-1".into());
+    let endpoint = if args.get("probe-from").is_some() {
+        args.get("endpoint").map(str::to_string)
+    } else {
+        origin.endpoint.clone()
+    };
+    open_store(&from, endpoint.as_deref(), &region, None)
+}
+
 /// `origin cancel`: the announced move taken back.
 fn origin_cancel(args: &Args) -> Result<(), String> {
-    use aws_client::client::Bucket;
-
     let s = signing(args)?;
-    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
-    match sdk_cli::publish::origin::cancel(&bucket, &s.kms, &s.key, s.channel, chrono::Utc::now())?
-    {
+    let store = store(args, &s.account)?;
+    match sdk_cli::publish::origin::cancel(
+        store.as_ref(),
+        &s.kms,
+        &s.key,
+        s.channel,
+        chrono::Utc::now(),
+    )? {
         Some(n) => {
             eprintln!("index     sequence {n}, no move announced any more, signed and verified")
         }
@@ -596,17 +726,15 @@ fn origin_cancel(args: &Args) -> Result<(), String> {
 }
 
 fn support(args: &Args) -> Result<(), String> {
-    use aws_client::client::Bucket;
-
     let version = version_arg(args)?;
     let until = match args.required("until")? {
         "none" => None,
         day => Some(day),
     };
     let s = signing(args)?;
-    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    let store = store(args, &s.account)?;
     let done = sdk_cli::publish::withdraw::support(
-        &bucket,
+        store.as_ref(),
         &s.kms,
         &s.key,
         s.channel,
@@ -625,7 +753,7 @@ fn support(args: &Args) -> Result<(), String> {
 }
 
 fn publish(args: &Args) -> Result<(), String> {
-    use aws_client::client::Bucket;
+    use sdk_cli::publish::images::{OciRegistry, Registry};
     use sdk_cli::publish::scan::Mode;
 
     let file = Path::new(args.one("a platform version file")?);
@@ -642,23 +770,45 @@ fn publish(args: &Args) -> Result<(), String> {
         kms,
         key,
     } = signing(args)?;
-    let registry = aws_client::ecr::Ecr::new(account.clone());
     let mut trivy = trivy(dev.is_some())?;
-    if policy.mode != Mode::Off {
-        // Trivy reads from the registry what the local Docker does not hold.
-        let auth = registry.authorization().map_err(|e| format!("ECR: {e}"))?;
-        let insecure = dev.as_ref().is_some_and(|d| d.url().starts_with("http://"));
-        trivy = trivy.with_registry(&auth.user, &auth.password, insecure);
-    } else {
+    // The installations' registry: the account's ECR, or a generic OCI
+    // registry (decision 0033) with QSDK_REGISTRY_USER and
+    // QSDK_REGISTRY_PASSWORD when it needs a login.
+    let registry: Box<dyn Registry> = match args.get("registry") {
+        Some(r) => {
+            let insecure = yes(args.get("registry-insecure"))?;
+            let login = registry_login();
+            if policy.mode != Mode::Off {
+                let (u, p) = login.clone().unwrap_or_default();
+                trivy = trivy.with_registry(&u, &p, insecure);
+            }
+            let registry = OciRegistry::new(r, login, insecure);
+            Box::new(match args.get("registry-ca") {
+                Some(f) => registry.with_ca(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?)?,
+                None => registry,
+            })
+        }
+        None => {
+            let ecr = aws_client::ecr::Ecr::new(account.clone());
+            if policy.mode != Mode::Off {
+                // Trivy reads from the registry what the local Docker does not hold.
+                let auth = ecr.authorization().map_err(|e| format!("ECR: {e}"))?;
+                let insecure = dev.as_ref().is_some_and(|d| d.url().starts_with("http://"));
+                trivy = trivy.with_registry(&auth.user, &auth.password, insecure);
+            }
+            Box::new(ecr)
+        }
+    };
+    if policy.mode == Mode::Off {
         eprintln!("warning   scan      off (development mode): no image is scanned");
     }
-    let bucket = Bucket::new(account, args.required("bucket")?);
+    let bucket = store(args, &account)?;
     let version = release.version.version.to_string();
     let report_file = args.get("scan-report").map(Path::new);
     let done = sdk_cli::publish::publish(
-        &bucket,
+        bucket.as_ref(),
         &kms,
-        &registry,
+        registry.as_ref(),
         sdk_cli::publish::Scanning {
             scanner: &trivy,
             policy: &policy,
@@ -694,6 +844,124 @@ fn publish(args: &Args) -> Result<(), String> {
         "index     {} sequence {}, with {version}, signed and verified",
         done.index_key, done.sequence
     );
+    Ok(())
+}
+
+/// The store a command writes (decision 0033): `--to s3://bucket[/prefix]`
+/// or `--to dir:PATH`, or `--bucket NAME` (decision 0001). An S3 store is
+/// reached at `--endpoint` (any S3-compatible service, path style) with
+/// QSDK_STORE_ACCESS_KEY_ID and QSDK_STORE_SECRET_ACCESS_KEY when set,
+/// else the environment's AWS credentials; without it, as `account` (AWS,
+/// or the development mode's emulator).
+fn store(
+    args: &Args,
+    account: &std::rc::Rc<aws_client::client::Account>,
+) -> Result<Box<dyn sdk_cli::publish::Store>, String> {
+    let target = match (args.get("to"), args.get("bucket")) {
+        (Some(t), None) => t,
+        (None, Some(b)) => b,
+        (Some(_), Some(_)) => return Err("--to or --bucket, not both".into()),
+        (None, None) => return Err("--to (s3://bucket[/prefix] or dir:PATH) is required".into()),
+    };
+    let region = args.get("region").unwrap_or("us-east-1");
+    let shared = args.get("endpoint").is_none().then(|| account.clone());
+    open_store(target, args.get("endpoint"), region, shared)
+}
+
+/// A store target opened (see [`store`]); `shared` is the account to use
+/// when there is no endpoint (none: the environment's, AWS or the
+/// development mode's).
+fn open_store(
+    target: &str,
+    endpoint: Option<&str>,
+    region: &str,
+    shared: Option<std::rc::Rc<aws_client::client::Account>>,
+) -> Result<Box<dyn sdk_cli::publish::Store>, String> {
+    use aws_client::client::{Account, Bucket};
+    use sdk_cli::publish::stores::{DirStore, Prefixed, Target};
+    match Target::parse(target)? {
+        Target::Dir(path) => Ok(Box::new(DirStore::new(&path))),
+        Target::S3 { bucket, prefix } => {
+            let account = match (endpoint, shared) {
+                (Some(e), _) => {
+                    let endpoint = aws_client::dev::DevEndpoint::parse_named(e, "--endpoint")?;
+                    std::rc::Rc::new(
+                        Account::new(
+                            region,
+                            store_credentials(),
+                            Box::new(aws_client::http::Https::default()),
+                        )
+                        .with_endpoint(Some(endpoint)),
+                    )
+                }
+                (None, Some(a)) => a,
+                (None, None) => std::rc::Rc::new(dev_account(region)?),
+            };
+            Ok(Box::new(Prefixed::new(
+                Bucket::new(account, &bucket),
+                &prefix,
+            )))
+        }
+    }
+}
+
+/// An S3-compatible store's own credentials when given apart from AWS's.
+fn store_credentials() -> Box<dyn aws_client::credentials::CredentialSource> {
+    use aws_client::credentials::{Credentials, Environment, Static};
+    match (
+        std::env::var("QSDK_STORE_ACCESS_KEY_ID")
+            .ok()
+            .filter(|v| !v.is_empty()),
+        std::env::var("QSDK_STORE_SECRET_ACCESS_KEY")
+            .ok()
+            .filter(|v| !v.is_empty()),
+    ) {
+        (Some(id), Some(secret)) => Box::new(Static(Credentials {
+            access_key_id: id,
+            secret_access_key: secret,
+            session_token: None,
+            expiration: None,
+        })),
+        _ => Box::new(Environment),
+    }
+}
+
+/// A generic registry's login: QSDK_REGISTRY_USER and
+/// QSDK_REGISTRY_PASSWORD, or none (anonymous).
+fn registry_login() -> Option<(String, String)> {
+    let user = std::env::var("QSDK_REGISTRY_USER")
+        .ok()
+        .filter(|v| !v.is_empty())?;
+    let password = std::env::var("QSDK_REGISTRY_PASSWORD").unwrap_or_default();
+    Some((user, password))
+}
+
+fn yes(v: Option<&str>) -> Result<bool, String> {
+    match v {
+        None | Some("no" | "false") => Ok(false),
+        Some("yes" | "true") => Ok(true),
+        Some(other) => Err(format!("{other:?}: yes or no")),
+    }
+}
+
+/// `push-images`: local images pushed to a generic OCI registry (decision
+/// 0033), each printed pinned by the digest the registry answered, as a
+/// platform version's file names them.
+fn push_images(args: &Args) -> Result<(), String> {
+    let registry = args.required("registry")?;
+    if args.positional.is_empty() {
+        return Err("push-images needs at least one IMAGE".into());
+    }
+    let pushed = sdk_cli::publish::push::push(
+        &sdk_cli::publish::push::DockerCli::default(),
+        registry,
+        registry_login(),
+        &args.positional,
+    )?;
+    for (local, pinned) in pushed {
+        eprintln!("pushed    {local}");
+        println!("{pinned}");
+    }
     Ok(())
 }
 

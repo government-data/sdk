@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use updater::engine::OfferedPackage;
 
-use super::client::Bucket;
+use crate::source::store::OriginStore;
 
 /// Where a module's package at `version` is kept under `dir`
 /// (`/var/lib/quality-data/updater/packages`).
@@ -29,7 +29,7 @@ pub fn package_path(dir: &Path, module: &str, version: &str) -> Result<PathBuf, 
 /// and leave it whole (a temporary file renamed); a package that does not
 /// match is not kept.
 pub fn download(
-    bucket: &Bucket,
+    bucket: &dyn OriginStore,
     package: &OfferedPackage,
     version: &str,
     dir: &Path,
@@ -66,7 +66,7 @@ pub fn download(
 /// check it and leave it whole (0700: it is run); one already kept and
 /// whole is not downloaded again (gap 6).
 pub fn download_agent(
-    bucket: &Bucket,
+    bucket: &dyn OriginStore,
     agent: &updater::engine::OfferedAgent,
     dir: &Path,
 ) -> Result<PathBuf, String> {

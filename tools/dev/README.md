@@ -166,6 +166,22 @@ with the real `qsdk origin move` (`--cancel` takes it back). On the VMs:
 probe it and switch at their next index check; `qd origin show|revert` on
 the master. To see a probe fail, announce before `floci-publish-second`.
 
+An origin that is not AWS (decision 0033) runs beside Floci, which stays
+the default: `https-origin-up` starts a static HTTPS server (nginx,
+unprivileged, pinned; `qd-dev-origin-web`, port 8543, and 8544 asking for
+a client certificate of the enrolment CA) over `$QD_DEV_HOME/floci/https/tree`
+and a TLS registry (registry:2, pinned; `qd-dev-origin-registry`, port
+5443), their certificate from a CA of their own (`floci/https/ca.pem`).
+`https-origin-publish [VERSION]` copies a version Floci has published
+(its images by digest, the helper image) there and writes the tree with
+the real `qsdk publish --to dir:… --registry … --registry-ca …`, signed by
+Floci's KMS key; `https-origin-move [--mtls] [--cancel]` announces the move
+from Floci to it (`moved_to_origin`). On the VMs: `infra/dev-vm/release.sh
+https-up`, `https-publish`, `https-move`, and `release.sh master --https`
+(or `--mtls`) installs the master from it. `https-origin-down [--purge]`
+removes them. `tools/verify/generic-origin.sh` checks the same providers
+with throwaway containers and no Floci.
+
 ### Names, ports, memory, state
 
 - Containers, networks, volumes and images are `qd-dev-…` (`qd-dev/…` for

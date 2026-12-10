@@ -80,23 +80,24 @@ pub fn renew(renewer: &Renewer, now: chrono::DateTime<chrono::Utc>) {
     }
 }
 
-/// What hands the registry's token to quality-data (decision 0013): ECR
-/// with the installation's credentials, and `updater/v1`.
-pub fn registry(paths: &Paths) -> Result<(crate::aws::ecr::Ecr, UpdaterApi), String> {
+/// What hands the registry's token to quality-data (decision 0013): the
+/// origin's registry (ECR with the installation's credentials, or a
+/// generic registry's, decision 0033), and `updater/v1`.
+pub fn registry(paths: &Paths) -> Result<(crate::source::images::BoxedImages, UpdaterApi), String> {
     let config = Config::load(&paths.config_file())?;
     let settings = config
         .api
         .as_ref()
         .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
     let api = UpdaterApi::from_settings(settings, paths)?;
-    Ok((AwsCloud::from_config(&config, paths)?.ecr, api))
+    Ok((AwsCloud::from_config(&config, paths)?.images, api))
 }
 
 /// Hand the registry's token when due, and say what happened (never the
 /// token).
 pub fn supply_registry(
     supply: &crate::registry::Supply,
-    registry: &(crate::aws::ecr::Ecr, UpdaterApi),
+    registry: &(crate::source::images::BoxedImages, UpdaterApi),
     now: chrono::DateTime<chrono::Utc>,
 ) {
     use crate::registry::Supplied;
@@ -120,7 +121,7 @@ pub fn supply_registry(
 /// roles' secrets, kept in memory too, are handed again.
 pub fn registry_lost(
     supply: &crate::registry::Supply,
-    registry: &(crate::aws::ecr::Ecr, UpdaterApi),
+    registry: &(crate::source::images::BoxedImages, UpdaterApi),
     now: chrono::DateTime<chrono::Utc>,
 ) -> bool {
     let lost = supply.lost(now, &registry.1);
@@ -373,9 +374,10 @@ pub fn sync_timezone(paths: &Paths) {
 /// service stops for its unit to start it on the new origin. After a
 /// switch or a failure the state goes to the core again, with the origin.
 pub fn origin_round(paths: &Paths) -> bool {
-    use crate::origin::{probe::AwsProber, round, Round};
-    let prober = AwsProber {
+    use crate::origin::{probe::OriginProber, round, Given, Round};
+    let prober = OriginProber {
         paths: paths.clone(),
+        given: Given::default(),
     };
     let done = round(paths, &prober, chrono::Utc::now());
     let tell = || {

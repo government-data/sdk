@@ -1,6 +1,9 @@
-//! `qsdk origin move` and `qsdk origin cancel` (decision 0032): the
-//! release origin's move announced in the channel's signed index, or
-//! taken back.
+//! `qsdk origin move` and `qsdk origin cancel` (decisions 0032 and 0033):
+//! the release origin's move announced in the channel's signed index, or
+//! taken back. A move of the AWS form (an `s3://` bucket without a prefix,
+//! Roles Anywhere, the account's ECR) is written as `moved_to`, which
+//! agents of decision 0032 follow; any other as `moved_to_origin`, which
+//! only agents of 0033 follow (older ones keep reading this origin).
 //!
 //! Before announcing, the new origin's index is read with the publisher's
 //! own credentials and must verify with the key the move announces (or
@@ -10,7 +13,7 @@
 //! are named: installations moved there would not be offered them.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use index_model::{Channel, IndexKey, Origin};
+use index_model::{Channel, IndexKey, ReleaseOrigin};
 
 use super::withdraw::write_next;
 use super::{channel_key, published, DigestSigner, Store};
@@ -40,7 +43,7 @@ pub fn announce(
     signer: &dyn DigestSigner,
     key: &IndexKey,
     channel: Channel,
-    mut origin: Origin,
+    mut origin: ReleaseOrigin,
     new_store: Option<&dyn Store>,
     now: DateTime<Utc>,
 ) -> Result<Announced, String> {
@@ -72,7 +75,7 @@ pub fn announce(
         }
     };
     // The same place and key announced again: nothing to sign.
-    if let Some(m) = &index.moved_to {
+    if let Some(m) = &index.announced_move() {
         if m.same_place(&origin) && m.index_key == origin.index_key && m.note == origin.note {
             return Ok(Announced {
                 index_key: at,
@@ -86,7 +89,16 @@ pub fn announce(
     origin.at = now.to_rfc3339_opts(SecondsFormat::Secs, true);
     let fingerprint = origin.fingerprint();
     let mut next = index;
-    next.moved_to = Some(origin);
+    match origin.legacy() {
+        Some(legacy) => {
+            next.moved_to = Some(legacy);
+            next.moved_to_origin = None;
+        }
+        None => {
+            next.moved_to = None;
+            next.moved_to_origin = Some(origin);
+        }
+    }
     let sequence = write_next(store, signer, key, next, now)?;
     Ok(Announced {
         index_key: at,
@@ -97,7 +109,8 @@ pub fn announce(
     })
 }
 
-/// Take the announced move back: the next index without `moved_to`. None
+/// Take the announced move back: the next index without `moved_to` nor
+/// `moved_to_origin`. None
 /// when none was announced. Installations that moved already stay where
 /// they went (`qd origin revert` there).
 pub fn cancel(
@@ -109,7 +122,8 @@ pub fn cancel(
 ) -> Result<Option<u64>, String> {
     let at = channel_key(channel);
     let mut index = published(store, channel, key)?.ok_or(format!("{at} is not published yet"))?;
-    if index.moved_to.take().is_none() {
+    let had = index.moved_to.take().is_some() | index.moved_to_origin.take().is_some();
+    if !had {
         return Ok(None);
     }
     write_next(store, signer, key, index, now).map(Some)

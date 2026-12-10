@@ -142,20 +142,33 @@ commands:
             refused while an update is under way; nothing removes them by
             itself
   origin show
-            the release origin in use (bucket, region, registry, index
-            key's fingerprint; never an ARN), the last move, a move the
-            index announces and one that failed (decision 0032)
-  origin check [--bucket B] [--region R] [--trust-anchor-arn ARN]
-            [--profile-arn ARN] [--role-arn ARN] [--index-key FILE]
-            | --announced
+            the release origin in use (its URL, auth kind, registry and its
+            login kind, index key's fingerprint; never an ARN, password or
+            access key), the last move, a move the index announces and one
+            that failed (decisions 0032, 0033)
+  origin check [--url s3://BUCKET[/PREFIX]|https://HOST[:PORT][/PATH]]
+            [--auth roles-anywhere|access-key|mtls|none]
+            [--registry HOST[:PORT][/PATH]|ecr] [--registry-auth ecr|basic|mtls|none]
+            [--registry-username USER] [--registry-password-file FILE]
+            [--region R] [--endpoint http[s]://HOST[:PORT]|none]
+            [--access-key-file FILE] [--ca-file FILE|none]
+            [--trust-anchor-arn ARN] [--profile-arn ARN] [--role-arn ARN]
+            [--bucket B] [--index-key FILE] | --announced
             probe an origin (by default the one in use; each option given
-            replaces its value; --announced the move the index announces):
-            the certificate traded there, its index verified with the key
-            (FILE, PEM, or the pinned one), its registry, a report
-            written. Changes nothing
+            replaces its value; --auth other than roles-anywhere drops the
+            ARNs, an https:// URL the region and endpoint, --registry
+            without --registry-auth is anonymous; --announced the move the
+            index announces): its store reached as the auth says (Roles
+            Anywhere; an S3 access key, FILE as TOML access_key_id and
+            secret_access_key; the enrolment certificate presented; or
+            nothing), its index verified with the key (FILE, PEM, or the
+            pinned one), its registry's login, a report where the store
+            takes one. Changes nothing
   origin set (the options of check) | --announced
-            the same probe, then switch to that origin: agent.toml's [aws],
-            the pinned key and the index's sequence record copied to
+            the same probe, then switch to that origin: agent.toml (written
+            with [origin]), the pinned key, the index's sequence record and
+            the origin's secrets (origin/access-key, origin/registry-password,
+            0600, from the files given) copied to
             /etc/quality-data/origin/previous/ first; the helper image
             pulled from the new registry. Refused while the service runs
             (stop it first, start it after). The service takes an

@@ -27,8 +27,10 @@ pub mod images;
 pub mod input;
 pub mod logs;
 pub mod origin;
+pub mod push;
 pub mod scan;
 pub mod shared;
+pub mod stores;
 pub mod volumes;
 pub mod withdraw;
 
@@ -44,7 +46,8 @@ use sha2::{Digest, Sha256};
 use images::Registry;
 use input::Release;
 
-/// Where indexes and packages are read and written: the release bucket.
+/// Where indexes and packages are read and written: the release bucket
+/// (under a prefix), or a directory tree to serve ([`stores`]).
 pub trait Store {
     fn get_if_exists(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
     fn put(&self, key: &str, body: Vec<u8>, content_type: &str) -> Result<(), String>;
@@ -175,7 +178,8 @@ fn sign_and_write(
 /// Publish `release` on `channel` at `now`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "each is a separate collaborator the tests replace"
+    clippy::too_many_lines,
+    reason = "each is a separate collaborator the tests replace; one release's steps in order"
 )]
 pub fn publish(
     store: &dyn Store,
@@ -190,8 +194,10 @@ pub fn publish(
     let at = channel_key(channel);
     let current = published(store, channel, key)?;
     // A move announced stays announced (decision 0032).
-    let (sequence, mut versions, moved_to) =
-        current.map_or_else(Default::default, |i| (i.sequence, i.versions, i.moved_to));
+    let (sequence, mut versions, moved_to, moved_to_origin) = current
+        .map_or_else(Default::default, |i| {
+            (i.sequence, i.versions, i.moved_to, i.moved_to_origin)
+        });
     let version = release.version.version.clone();
     if let Some(there) = versions.iter().find(|v| v.version == version) {
         return Err(match &there.withdrawn {
@@ -211,6 +217,7 @@ pub fn publish(
         published_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
         versions,
         moved_to,
+        moved_to_origin,
     };
     let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
     Index::parse(&bytes).map_err(|e| format!("{version} cannot be published: {e}"))?;

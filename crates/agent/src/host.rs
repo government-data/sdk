@@ -84,7 +84,7 @@ pub struct AgentHost {
 /// The registry's token: when it is due, where it comes from and goes.
 pub struct KeptRegistry {
     pub supply: crate::registry::Supply,
-    pub pair: (crate::aws::ecr::Ecr, crate::api::UpdaterApi),
+    pub pair: (crate::source::images::BoxedImages, crate::api::UpdaterApi),
 }
 
 impl std::fmt::Debug for KeptRegistry {
@@ -115,7 +115,10 @@ impl AgentHost {
     }
 
     /// The service's host: it keeps the registry's token handed.
-    pub fn with_registry(mut self, pair: (crate::aws::ecr::Ecr, crate::api::UpdaterApi)) -> Self {
+    pub fn with_registry(
+        mut self,
+        pair: (crate::source::images::BoxedImages, crate::api::UpdaterApi),
+    ) -> Self {
         self.registry = Some(KeptRegistry {
             supply: crate::registry::Supply::default(),
             pair,

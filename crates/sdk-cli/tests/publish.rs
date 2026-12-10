@@ -738,7 +738,7 @@ web = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/docs/web@sha256:{DIGEST}"
     r
 }
 
-fn put(m: &Memory, r: Release, minute: u32) {
+fn put(m: &dyn Store, r: Release, minute: u32) {
     publish(
         m,
         &signer(1),
@@ -990,7 +990,11 @@ fn pem(seed: u8) -> String {
         .unwrap()
 }
 
-fn new_origin(key: Option<u8>) -> index_model::Origin {
+fn new_origin(key: Option<u8>) -> index_model::ReleaseOrigin {
+    index_model::ReleaseOrigin::from_legacy(&legacy_origin(key))
+}
+
+fn legacy_origin(key: Option<u8>) -> index_model::Origin {
     index_model::Origin {
         region: "eu-west-1".into(),
         bucket: "gd-releases-222222222222".into(),
@@ -1103,4 +1107,87 @@ fn a_move_is_announced_only_once_the_new_origin_verifies_with_its_key() {
     )
     .unwrap();
     assert_eq!((blind.sequence, blind.new_sequence), (Some(6), None));
+}
+
+/// A move to an HTTPS origin and a generic registry (decision 0033): written
+/// as `moved_to_origin` only (agents of 0032 keep reading this origin),
+/// carried by later publications, taken back by cancel.
+#[test]
+fn a_generic_move_is_written_in_its_own_field() {
+    use sdk_cli::publish::origin::{announce, cancel};
+    let old = Memory::default();
+    put(&old, with_docs("1.4.0", "0.8.0"), 0);
+    let new = Memory::default();
+    put(&new, with_docs("1.4.0", "0.8.0"), 0);
+    let target = index_model::ReleaseOrigin {
+        url: "https://releases.example.org/qd".into(),
+        auth: "none".into(),
+        registry: "registry.example.org:5000/qd".into(),
+        registry_auth: String::new(),
+        registry_username: String::new(),
+        region: None,
+        endpoint: None,
+        roles_anywhere: None,
+        index_key: None,
+        at: String::new(),
+        note: "off AWS".into(),
+    };
+    let done = announce(
+        &old,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        target.clone(),
+        Some(&new),
+        at(2),
+    )
+    .unwrap();
+    let index = stored_index(&old);
+    assert_eq!(index.moved_to, None);
+    let m = index.moved_to_origin.clone().unwrap();
+    assert!(m.same_place(&target));
+    assert_eq!(m.fingerprint(), done.fingerprint);
+    // An agent of decision 0032 reads this index (no moved_to for it).
+    let bytes = old
+        .objects
+        .borrow()
+        .get("index/stable.json")
+        .cloned()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(v.get("moved_to").is_none());
+    put(&old, with_docs("1.4.1", "0.8.0"), 3);
+    assert_eq!(stored_index(&old).moved_to_origin, Some(m));
+    // An unusable kind is refused before anything is signed.
+    let mut bad = target.clone();
+    bad.auth = "roles-anywhere".into();
+    assert!(announce(&old, &signer(1), &key(1), Channel::Stable, bad, None, at(5)).is_err());
+    assert_eq!(
+        cancel(&old, &signer(1), &key(1), Channel::Stable, at(6)).unwrap(),
+        Some(4)
+    );
+    let after = stored_index(&old);
+    assert_eq!((after.moved_to, after.moved_to_origin), (None, None));
+}
+
+/// A release published into a directory tree (`dir:`): the layout a static
+/// server serves, read back and verified as an agent does.
+#[test]
+fn a_release_published_into_a_directory_is_the_bucket_s_layout() {
+    use sdk_cli::publish::stores::{DirStore, Prefixed};
+    let root = std::env::temp_dir().join(format!("qsdk-dir-publish-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tree = Prefixed::new(DirStore::new(&root), "qd");
+    put(&tree, with_docs("1.4.0", "0.8.0"), 0);
+    let index = std::fs::read(root.join("qd/index/stable.json")).unwrap();
+    let sig = std::fs::read_to_string(root.join("qd/index/stable.json.sig")).unwrap();
+    let i = index_model::verify(&index, &sig, &key(1)).unwrap();
+    for m in i.versions[0].modules.values() {
+        assert!(
+            root.join("qd").join(&m.package.key).exists(),
+            "{}",
+            m.package.key
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
