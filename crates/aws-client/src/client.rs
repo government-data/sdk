@@ -187,6 +187,12 @@ impl Bucket {
         self.send(request).map(|_| ())
     }
 
+    /// `DeleteObject` (S3 answers 204 whether or not it was there).
+    pub fn delete(&self, key: &str) -> Result<(), AwsError> {
+        self.send(Request::new("DELETE", &self.url(key)))
+            .map(|_| ())
+    }
+
     /// `ListObjectsV2`: every key under `prefix`, page after page.
     pub fn list(&self, prefix: &str) -> Result<Vec<String>, AwsError> {
         let mut keys = Vec::new();
@@ -353,6 +359,16 @@ mod tests {
             .header("authorization")
             .unwrap()
             .contains("content-type;host;"));
+    }
+
+    #[test]
+    fn an_object_is_deleted_with_a_signed_request() {
+        let aws = FakeAws::default();
+        aws.answer("DELETE /backups/a/manifest.qdb", 204, b"");
+        bucket(&aws).delete("backups/a/manifest.qdb").unwrap();
+        let r = &aws.sent.borrow()[0];
+        assert_eq!(r.method, "DELETE");
+        assert!(r.header("authorization").is_some());
     }
 
     #[test]
