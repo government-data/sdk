@@ -70,6 +70,22 @@ commands:
       Set VERSION's last supported day (UTC), or clear it with none: from
       the next day installations running it are told it is unsupported
       and to update. It is still offered as a step to newer versions.
+  origin move --channel stable|patch --bucket NAME --region REGION --kms-key KEY
+              [--index-key FILE] --to-bucket NAME --to-region REGION
+              --to-trust-anchor-arn ARN --to-profile-arn ARN --to-role-arn ARN
+              [--to-index-key FILE] [--note TEXT] [--skip-probe]
+      Announce in the channel's signed index that the release origin moved
+      (decision 0032): installations probe the new origin (their
+      certificate traded there, its index verified with --to-index-key,
+      PEM, the new origin's key, or the current one) and switch to it,
+      keeping the old one to go back to. The new origin's index is read
+      first with this environment's credentials and must verify (versions
+      offered here and missing there are named); --skip-probe when those
+      credentials do not reach it. Keep this origin serving until every
+      installation has moved: an agent older than the move ignores it.
+  origin cancel --channel stable|patch --bucket NAME --region REGION --kms-key KEY
+                [--index-key FILE]
+      Take an announced move back. Installations that moved stay there.
   scan [--scan-threshold SEVERITY] [--scan-allowlist FILE] [--scan-report FILE]
        IMAGE...
       The same vulnerability scan on images of this computer's Docker or a
@@ -170,6 +186,7 @@ fn main() -> ExitCode {
         )
         .and_then(|a| support(&a)),
         "config" => config(args.collect()),
+        "origin" => origin(args.collect()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -462,6 +479,118 @@ fn withdraw(args: &Args, purge: bool) -> Result<(), String> {
     }
     if done.offered == 0 {
         eprintln!("warning   no version of the channel is offered now: publish one");
+    }
+    Ok(())
+}
+
+/// `origin move|cancel` (decision 0032).
+fn origin(args: Vec<String>) -> Result<(), String> {
+    let skip = args.iter().any(|a| a == "--skip-probe");
+    let mut rest = args.into_iter().filter(|a| a != "--skip-probe");
+    match rest.next().as_deref() {
+        Some("move") => Args::parse(
+            rest,
+            &[
+                "channel",
+                "bucket",
+                "region",
+                "kms-key",
+                "index-key",
+                "to-bucket",
+                "to-region",
+                "to-trust-anchor-arn",
+                "to-profile-arn",
+                "to-role-arn",
+                "to-index-key",
+                "note",
+            ],
+        )
+        .and_then(|a| origin_move(&a, skip)),
+        Some("cancel") => Args::parse(
+            rest,
+            &["channel", "bucket", "region", "kms-key", "index-key"],
+        )
+        .and_then(|a| origin_cancel(&a)),
+        _ => Err("origin needs move or cancel".into()),
+    }
+}
+
+/// `origin move`: the release origin's move announced in the channel's
+/// index (decision 0032), once the new origin's index verifies.
+fn origin_move(args: &Args, skip_probe: bool) -> Result<(), String> {
+    use aws_client::client::Bucket;
+
+    let s = signing(args)?;
+    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    let index_key = match args.get("to-index-key") {
+        Some(file) => {
+            let pem = pki::read(Path::new(file))?;
+            index_model::IndexKey::from_public_key_pem(&pem).map_err(|e| e.to_string())?;
+            Some(pem)
+        }
+        None => None,
+    };
+    let origin = index_model::Origin {
+        region: args.required("to-region")?.into(),
+        bucket: args.required("to-bucket")?.into(),
+        trust_anchor_arn: args.required("to-trust-anchor-arn")?.into(),
+        profile_arn: args.required("to-profile-arn")?.into(),
+        role_arn: args.required("to-role-arn")?.into(),
+        index_key,
+        at: String::new(),
+        note: args.get("note").unwrap_or_default().trim().into(),
+    };
+    let new_account = std::rc::Rc::new(dev_account(&origin.region)?);
+    let new_bucket = Bucket::new(new_account, &origin.bucket);
+    let new_store: Option<&dyn sdk_cli::publish::Store> = if skip_probe {
+        eprintln!("warning   --skip-probe: the new origin's index was not read");
+        None
+    } else {
+        Some(&new_bucket)
+    };
+    let done = sdk_cli::publish::origin::announce(
+        &bucket,
+        &s.kms,
+        &s.key,
+        s.channel,
+        origin,
+        new_store,
+        chrono::Utc::now(),
+    )?;
+    if let Some(n) = done.new_sequence {
+        eprintln!(
+            "new       {} sequence {n}, signature verified",
+            done.index_key
+        );
+    }
+    for v in &done.missing {
+        eprintln!("warning   {v} is offered here and not listed at the new origin");
+    }
+    match done.sequence {
+        Some(n) => eprintln!(
+            "index     {} sequence {n}, moved_to {} announced, signed and verified",
+            done.index_key, done.fingerprint
+        ),
+        None => eprintln!(
+            "index     the move {} was already announced: unchanged",
+            done.fingerprint
+        ),
+    }
+    Ok(())
+}
+
+/// `origin cancel`: the announced move taken back.
+fn origin_cancel(args: &Args) -> Result<(), String> {
+    use aws_client::client::Bucket;
+
+    let s = signing(args)?;
+    let bucket = Bucket::new(s.account.clone(), args.required("bucket")?);
+    match sdk_cli::publish::origin::cancel(&bucket, &s.kms, &s.key, s.channel, chrono::Utc::now())?
+    {
+        Some(n) => {
+            eprintln!("index     sequence {n}, no move announced any more, signed and verified")
+        }
+        None => eprintln!("index     no move was announced: unchanged"),
     }
     Ok(())
 }

@@ -979,3 +979,128 @@ x86_64 = "agent"
     assert_eq!(agent.binaries["x86_64"].key, key_of);
     assert_eq!(agent.binaries["x86_64"].sha256, sha);
 }
+
+// --- the release origin's move (decision 0032) ---
+
+fn pem(seed: u8) -> String {
+    signer(seed)
+        .0
+        .verifying_key()
+        .to_public_key_pem(LineEnding::LF)
+        .unwrap()
+}
+
+fn new_origin(key: Option<u8>) -> index_model::Origin {
+    index_model::Origin {
+        region: "eu-west-1".into(),
+        bucket: "gd-releases-222222222222".into(),
+        trust_anchor_arn: "arn:aws:rolesanywhere:eu-west-1:222222222222:trust-anchor/t".into(),
+        profile_arn: "arn:aws:rolesanywhere:eu-west-1:222222222222:profile/p".into(),
+        role_arn: "arn:aws:iam::222222222222:role/gd-installation".into(),
+        index_key: key.map(pem),
+        at: String::new(),
+        note: "new account".into(),
+    }
+}
+
+#[test]
+fn a_move_is_announced_only_once_the_new_origin_verifies_with_its_key() {
+    use sdk_cli::publish::origin::{announce, cancel};
+    let old = Memory::default();
+    put(&old, with_docs("1.4.0", "0.8.0"), 0);
+    put(&old, with_docs("1.4.1", "0.8.0"), 1);
+    // The new origin, signed by its own key (seed 2), lists 1.4.1 only.
+    let new = Memory::default();
+    publish(
+        &new,
+        &signer(2),
+        &Ecr::default(),
+        clean(),
+        &key(2),
+        Channel::Stable,
+        with_docs("1.4.1", "0.8.0"),
+        at(2),
+    )
+    .unwrap();
+    let empty = Memory::default();
+    let err = announce(
+        &old,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        new_origin(Some(2)),
+        Some(&empty),
+        at(3),
+    )
+    .unwrap_err();
+    assert!(err.contains("has no index/stable.json"), "{err}");
+    // Announced with the current key while it signs with another: refused.
+    let err = announce(
+        &old,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        new_origin(None),
+        Some(&new),
+        at(3),
+    )
+    .unwrap_err();
+    assert!(err.contains("the new origin"), "{err}");
+    assert_eq!(stored_index(&old).sequence, 2, "nothing written");
+
+    let done = announce(
+        &old,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        new_origin(Some(2)),
+        Some(&new),
+        at(3),
+    )
+    .unwrap();
+    assert_eq!(done.sequence, Some(3));
+    assert_eq!(done.new_sequence, Some(1));
+    assert_eq!(done.missing, vec!["1.4.0".to_string()]);
+    // Signed by the current key: what installations trust today.
+    let index = stored_index(&old);
+    let moved = index.moved_to.clone().unwrap();
+    assert_eq!(moved.bucket, "gd-releases-222222222222");
+    assert_eq!(moved.at, "2026-11-21T12:03:00Z");
+    assert_eq!(moved.fingerprint(), done.fingerprint);
+    // Again: unchanged. Publishing at the old origin keeps the move.
+    let again = announce(
+        &old,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        new_origin(Some(2)),
+        Some(&new),
+        at(4),
+    )
+    .unwrap();
+    assert_eq!(again.sequence, None);
+    put(&old, with_docs("1.4.2", "0.8.0"), 5);
+    assert_eq!(stored_index(&old).moved_to, Some(moved));
+    // Cancelled: the next index has none; cancelled twice: unchanged.
+    assert_eq!(
+        cancel(&old, &signer(1), &key(1), Channel::Stable, at(6)).unwrap(),
+        Some(5)
+    );
+    assert_eq!(stored_index(&old).moved_to, None);
+    assert_eq!(
+        cancel(&old, &signer(1), &key(1), Channel::Stable, at(7)).unwrap(),
+        None
+    );
+    // Without the probe (the publisher's credentials do not reach it).
+    let blind = announce(
+        &old,
+        &signer(1),
+        &key(1),
+        Channel::Stable,
+        new_origin(None),
+        None,
+        at(8),
+    )
+    .unwrap();
+    assert_eq!((blind.sequence, blind.new_sequence), (Some(6), None));
+}
