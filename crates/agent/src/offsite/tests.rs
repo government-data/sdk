@@ -442,6 +442,7 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
         at: now,
         fingerprint: kit::current_fingerprint(&paths).unwrap(),
         certificate_until: Some(now + chrono::Duration::days(300)),
+        certificate_serial: None,
     });
     st.save(&paths).unwrap();
     let f = doctor_with(&paths, now, &open);
@@ -610,4 +611,88 @@ fn a_new_servers_volumes_are_made_with_their_names_and_labels_then_filled() {
     assert!(lines.iter().any(
         |l| l.contains("--entrypoint find r/busybox@sha256:b /var/lib/grafana -mindepth 1 -delete")
     ));
+}
+
+#[test]
+fn the_copy_already_on_this_server_is_taken_once_checked_against_the_targets_manifest() {
+    let (paths, t, key) = installation("latest-here");
+    let store = Memory::default();
+    let name = "20261210T181205959Z";
+    let dir = paths.backups_dir().join(name);
+    backup(&dir);
+    let mut a = about();
+    a.installation = "inst-1".into();
+    copy::upload(&store, &key, &t.prefix, &dir, name, &a, 4096).unwrap();
+    // `latest` is that copy, and it is here: taken without reading it again.
+    let latest = remote_restore::resolve(&store, &t.prefix, "latest").unwrap();
+    assert_eq!(latest, name);
+    let parts_before = store.objects.borrow().len();
+    store
+        .objects
+        .borrow_mut()
+        .retain(|k, _| !k.contains("/data/"));
+    let (back, m) = remote_restore::fetch(&paths, &t, &key, &store, &latest, false).unwrap();
+    assert_eq!(back, dir);
+    assert_eq!(m.name, name);
+    assert!(
+        parts_before > store.objects.borrow().len(),
+        "no part was needed"
+    );
+    // A file here that is not the copy's: refused, nothing changed.
+    std::fs::write(dir.join("orchestrator.dump"), b"PGDMP other").unwrap();
+    let e = remote_restore::fetch(&paths, &t, &key, &store, name, false).unwrap_err();
+    assert!(
+        e.contains("not the target's copy") && e.contains("orchestrator.dump"),
+        "{e}"
+    );
+    // Another key cannot open the manifest: refused before anything.
+    let other = BackupKey::generate();
+    assert!(remote_restore::fetch(&paths, &t, &other, &store, name, false).is_err());
+}
+
+#[test]
+fn a_restore_on_another_address_asks_once_for_the_joined_machines_repoint() {
+    use super::remote_restore::{moved, Restoring};
+    let r = root("moved");
+    let paths = Paths::under(&r);
+    // No restore under way: nothing.
+    assert!(moved(&paths).unwrap().is_empty());
+    let state = Restoring {
+        name: "20261210T000000000Z".into(),
+        platform: "1.4.0".into(),
+        installation: "inst-1".into(),
+        from: "lake".into(),
+        step: "databases".into(),
+    };
+    std::fs::create_dir_all(Restoring::file(&paths).parent().unwrap()).unwrap();
+    std::fs::write(Restoring::file(&paths), serde_json::to_vec(&state).unwrap()).unwrap();
+    std::fs::write(
+        kit::imported_file(&paths),
+        br#"{"address":"10.80.0.10","machine_name":"qd-master"}"#,
+    )
+    .unwrap();
+    let env = paths.install_dir().join("core/.env");
+    std::fs::create_dir_all(env.parent().unwrap()).unwrap();
+    // The same address: nothing to do.
+    std::fs::write(
+        &env,
+        "INTERNAL_DOMAIN=qd-master\nQD_CORE_ADDRESS=10.80.0.10\n",
+    )
+    .unwrap();
+    assert!(moved(&paths).unwrap().is_empty());
+    // Another: the commands once (no agent.toml here, so no list: the
+    // command for every machine), then nothing.
+    std::fs::write(
+        &env,
+        "INTERNAL_DOMAIN=qd-master\nQD_CORE_ADDRESS=10.80.0.20\n",
+    )
+    .unwrap();
+    let lines = moved(&paths).unwrap();
+    assert!(lines[0].contains("this master is at 10.80.0.20, the lost one was at 10.80.0.10"));
+    assert!(
+        lines[1].contains("sudo qd-node repoint 10.80.0.20"),
+        "{lines:?}"
+    );
+    assert!(moved(&paths).unwrap().is_empty(), "asked once");
+    std::fs::remove_dir_all(r).unwrap();
 }

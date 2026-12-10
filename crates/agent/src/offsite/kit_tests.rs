@@ -154,3 +154,41 @@ fn an_altered_ca_or_no_target_is_not_a_kit() {
         .contains("no target"));
     assert!(Kit::parse("format = 1\n").is_err());
 }
+
+#[test]
+fn a_kit_whose_certificate_is_no_longer_the_agents_must_be_written_again() {
+    let (paths, _) = master("reissued");
+    let out = paths.config_dir().join("..").join("kit.toml");
+    export(&paths, &out.to_string_lossy()).unwrap();
+    let e = State::load(&paths).kit.unwrap();
+    let serial = e.certificate_serial.clone().unwrap();
+    assert_eq!(Some(serial.clone()), agent_serial(&paths));
+    let now = chrono::Utc::now();
+    assert_eq!(
+        super::super::doctor::kit_finding(&paths, now).outcome,
+        crate::doctor::Outcome::Pass
+    );
+    // The agent's certificate signed again (a restore from that kit).
+    let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
+    let key = KeyPair::generate().unwrap();
+    let leaf = CertificateParams::new(vec!["updater".to_string()])
+        .unwrap()
+        .signed_by(&key, &ca)
+        .unwrap();
+    std::fs::write(paths.internal_certificate(), leaf.pem()).unwrap();
+    let f = super::super::doctor::kit_finding(&paths, now);
+    assert_eq!(f.outcome, crate::doctor::Outcome::Warn);
+    assert!(
+        f.detail.contains(&serial) && f.detail.contains("qd backup kit --out"),
+        "{f:?}"
+    );
+    // The summary a new server keeps names the kit's certificate.
+    let new = Paths::under(&root("reissued-new"));
+    std::fs::create_dir_all(new.config_dir()).unwrap();
+    import(&new, &out.to_string_lossy(), false).unwrap();
+    let summary: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(imported_file(&new)).unwrap()).unwrap();
+    assert_eq!(summary["certificate_serial"], serial.as_str());
+}

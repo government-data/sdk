@@ -6,7 +6,7 @@
 locals {
   enabled = { for k, m in var.machines : k => m if m.enabled }
   ip = {
-    master       = cidrhost(var.cidr, 10)
+    master       = cidrhost(var.cidr, var.master_host)
     lake         = cidrhost(var.cidr, 11)
     trino-worker = cidrhost(var.cidr, 12)
     lake-2       = cidrhost(var.cidr, 13)

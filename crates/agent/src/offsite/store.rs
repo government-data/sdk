@@ -18,6 +18,11 @@ pub trait Store {
     /// Every key under `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<String>, String>;
     fn delete(&self, key: &str) -> Result<(), String>;
+    /// The bucket's default retention under object lock: its mode and
+    /// days; `None` without one.
+    fn lock(&self) -> Result<Option<(String, u32)>, String> {
+        Ok(None)
+    }
 }
 
 /// The three files of a target's `tls_dir`.
@@ -94,6 +99,9 @@ impl Store for S3 {
     fn delete(&self, key: &str) -> Result<(), String> {
         self.bucket.delete(key).map_err(|e| e.to_string())
     }
+    fn lock(&self) -> Result<Option<(String, u32)>, String> {
+        self.bucket.object_lock().map_err(|e| e.to_string())
+    }
 }
 
 /// A store in memory, for tests.
@@ -103,6 +111,8 @@ pub struct Memory {
     pub objects: std::cell::RefCell<std::collections::BTreeMap<String, Vec<u8>>>,
     /// Every call fails with this, when set.
     pub down: std::cell::RefCell<Option<String>>,
+    /// The bucket's default retention.
+    pub lock: std::cell::RefCell<Option<(String, u32)>>,
 }
 
 #[cfg(test)]
@@ -140,5 +150,9 @@ impl Store for Memory {
         self.up()?;
         self.objects.borrow_mut().remove(key);
         Ok(())
+    }
+    fn lock(&self) -> Result<Option<(String, u32)>, String> {
+        self.up()?;
+        Ok(self.lock.borrow().clone())
     }
 }

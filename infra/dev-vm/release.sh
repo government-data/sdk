@@ -159,7 +159,7 @@ AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
 QD_SIGNING_HELPER_SHA256=\$(sha256sum qd-install/aws_signing_helper | cut -d' ' -f1) \
 src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem --machine-name $MASTER \
 --agent src/sdk/target/qd-agent/quality-data-agent --signing-helper qd-install/aws_signing_helper \
---version $version --address 10.80.0.10${QD_DEV_MASTER_ARGS:+ $QD_DEV_MASTER_ARGS}"
+--version $version --address ${QD_DEV_MASTER_ADDRESS:-10.80.0.10}${QD_DEV_MASTER_ARGS:+ $QD_DEV_MASTER_ARGS}"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"
   if [ "$rc" = 10 ]; then
@@ -199,7 +199,7 @@ cmd_master_https() {
   local run="sudo src/sdk/packaging/install.sh --installation qd-dev-https --origin-url $url --origin-auth $auth \
 --registry $GATEWAY:${QD_DEV_HTTPS_REGISTRY_PORT:-5443} --origin-ca-file qd-install/https-ca.pem \
 --index-key qd-install/index-key.pem --domain $DOMAIN --machine-name $MASTER \
---agent src/sdk/target/qd-agent/quality-data-agent --version $version --address 10.80.0.10"
+--agent src/sdk/target/qd-agent/quality-data-agent --version $version --address ${QD_DEV_MASTER_ADDRESS:-10.80.0.10}"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"
   if [ "$rc" = 10 ]; then

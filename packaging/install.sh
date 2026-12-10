@@ -602,15 +602,22 @@ rm -f "$ETC/agent.toml.before"
 # the roles and the databases are restored (`--databases`) before the core
 # first starts; once installed, `--finish`. The joined machines (the lake,
 # the workers) then reach a core with the CA and the records they know: this
-# server must have the lost one's machine name, domain and address.
+# server must have the lost one's machine name and domain. Its address is
+# the copy's unless --address gives another: once the core runs and before
+# the modules are provisioned, `--moved` prints, for each joined machine,
+# the `qd-node repoint ADDRESS` to run there, and the install stops (exit
+# 12) until it is run again. The
+# agent's certificate is signed again by the restored CA; the kit's (the
+# lost master's) is revoked (`updater-certificate --revoke`), and the
+# backups' lake secret made anew: the kit must be exported again.
 RESTORING="$VAR/offsite/restoring.json"
 RESTORED=""
+kit_value() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$VAR/offsite/kit.json" 2>/dev/null | head -1; }
 if [[ -n "${A[restore-from]:-}" && ! -f "$RESTORING" ]]; then
   [[ ! -f "$VAR/updater/installed.json" ]] ||
     die "--restore-from is for a new server: this one is installed (qd restore --from-remote NAME restores it)"
   say "the recovery kit: the backup key, the lake's target and the certificate it is reached with"
   "${AGENT[@]}" backup kit import "${A[restore-from]}" || die "the recovery kit was refused (see above)"
-  kit_value() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$VAR/offsite/kit.json" | head -1; }
   [[ "$(kit_value machine_name)" == "${A[machine-name]}" ]] ||
     die "the kit is of the machine $(kit_value machine_name), not --machine-name ${A[machine-name]}: the joined machines know the master by that name"
   [[ "$(kit_value domain)" == "${A[domain]}" ]] ||
@@ -841,8 +848,30 @@ web_certificate() {
 }
 certificates() {
   say "updater-certificate"
-  oneshot updater-certificate --name "${A[updater-name]}" --dir /run/qd-updater
+  local revoke=()
+  # A restore: the lost master's agent certificate (the kit's) revoked.
+  if [[ -n "$RESTORED" ]]; then
+    local old
+    old="$(kit_value certificate_serial)"
+    [[ -z "$old" ]] || revoke=(--revoke "$old")
+  fi
+  oneshot updater-certificate --name "${A[updater-name]}" --dir /run/qd-updater "${revoke[@]}"
   internal_files
+  ask_repoint
+}
+# A restore on another address: the joined machines pointed at it before
+# the modules are provisioned (the lake's services reach the core by the
+# master's names). Asked once, when the agent's certificate is there (right
+# after it is issued, or on a run that resumes); the next run goes on.
+ask_repoint() {
+  [[ -n "$RESTORED" && -s "$ETC/internal/certificate.pem" ]] || return 0
+  local moved
+  moved="$("${AGENT[@]}" restore --from-remote --moved)" ||
+    fail "the joined machines could not be listed (see above); run this again to resume"
+  [[ -n "$moved" ]] || return 0
+  printf '%s\n' "$moved"
+  say "run that on each joined machine, then run this install again: it resumes where it stopped"
+  exit 12
 }
 internal_files() {
   local f
@@ -884,6 +913,7 @@ if [[ -f "$VAR/updater/installed.json" && ! -f "$VAR/updater/install.json" ]]; t
   fi
 else
   catch_up
+  ask_repoint
   args=(install)
   [[ -z "${A[version]:-}" ]] || args+=(--version "${A[version]}")
   for _ in 1 2 3 4; do
