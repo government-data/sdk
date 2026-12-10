@@ -18,7 +18,11 @@
 //! Asked again (the store made again with the same keys: nothing changes)
 //! once a day, or an hour after a failed copy, or when the lake's machine
 //! or address changed; the kit's copy of the TLS files (a server restored
-//! from a kit) is replaced by the agent's own as soon as the core answers.
+//! from a kit) is replaced by the agent's own as soon as the core answers,
+//! and then the bucket user's secret is made anew (sdk decision 0034,
+//! amendment of 2026-12-10): the kit that restored the server carries the
+//! old one, and must not reach the copies any more (`qd doctor` asks for a
+//! new kit).
 
 use std::collections::BTreeMap;
 
@@ -62,6 +66,20 @@ fn random(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     rand_core::OsRng.fill_bytes(&mut buf);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+}
+
+/// The bucket user's keys to give: the target's own, a new secret for the
+/// same user when the target is the recovery kit's (`kit_tls`: a server
+/// restored from it), new ones without a target of this bucket.
+fn keys(old: Option<&Target>, kit_tls: &std::path::Path) -> (String, String) {
+    match old {
+        Some(t) if t.bucket == BUCKET && t.tls_dir.as_deref() == Some(kit_tls) => {
+            tracing::info!("restored from a recovery kit: the backups' lake secret is made anew");
+            (t.access_key_id.clone(), random(32))
+        }
+        Some(t) if t.bucket == BUCKET => (t.access_key_id.clone(), t.secret_access_key.clone()),
+        _ => (random(16), random(32)),
+    }
 }
 
 /// What the core says of the lake: its machine's name, port and address.
@@ -149,10 +167,7 @@ fn ensure(paths: &Paths, old: Option<&Target>) -> Result<Option<(Target, bool)>,
     let Some(lake) = ask_lake(&api)? else {
         return Ok(None);
     };
-    let (id, secret) = match old {
-        Some(t) if t.bucket == BUCKET => (t.access_key_id.clone(), t.secret_access_key.clone()),
-        _ => (random(16), random(32)),
-    };
+    let (id, secret) = keys(old, &super::kit::tls_dir(paths));
     let mut stores = BTreeMap::new();
     stores.insert(
         STORE.to_string(),
@@ -273,6 +288,21 @@ mod tests {
         assert_eq!(t.connect.as_deref(), Some("[fd00::11]:8443"));
         assert_eq!(t.keep, 3);
         t.check().unwrap();
+    }
+
+    #[test]
+    fn a_kits_target_gets_a_new_secret_for_the_same_user() {
+        let own = std::path::Path::new("/etc/quality-data/internal");
+        let kit = std::path::Path::new("/etc/quality-data/offsite/kit-tls");
+        let mut t = target(&lake(), BUCKET, None, ("id-1", "old-secret"), own);
+        assert_eq!(keys(Some(&t), kit), ("id-1".into(), "old-secret".into()));
+        t.tls_dir = Some(kit.to_path_buf());
+        let (id, secret) = keys(Some(&t), kit);
+        assert_eq!(id, "id-1");
+        assert_ne!(secret, "old-secret");
+        assert!(secret.len() >= 40);
+        let (id, _) = keys(None, kit);
+        assert_ne!(id, "id-1");
     }
 
     #[test]

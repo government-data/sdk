@@ -195,6 +195,32 @@ impl Bucket {
             .map(|_| ())
     }
 
+    /// `GetObjectLockConfiguration`: the bucket's default retention, its
+    /// mode and days (`None` when the bucket has no lock or no default
+    /// rule).
+    pub fn object_lock(&self) -> Result<Option<(String, u32)>, AwsError> {
+        let request = Request::new("GET", &format!("{}?object-lock=", self.url("")));
+        let (what, request) = self.prepare(request);
+        let r = self.account.send_unchecked("s3", request, &what)?;
+        if r.status == 404 {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&check(&what, r)?.body).into_owned();
+        let mode = elements(&text, "Mode").into_iter().next();
+        let days = elements(&text, "Days")
+            .into_iter()
+            .next()
+            .and_then(|d| d.parse().ok())
+            .or_else(|| {
+                elements(&text, "Years")
+                    .into_iter()
+                    .next()
+                    .and_then(|y| y.parse::<u32>().ok())
+                    .map(|y| y * 365)
+            });
+        Ok(mode.zip(days))
+    }
+
     /// `ListObjectsV2`: every key under `prefix`, page after page.
     pub fn list(&self, prefix: &str) -> Result<Vec<String>, AwsError> {
         let mut keys = Vec::new();

@@ -146,3 +146,79 @@ fn without_crl_the_file_is_beside_the_ca_key() {
         .contains("--crl"));
     assert!(sdk_cli::revoke::default_crl(Some(OsStr::new(""))).is_err());
 }
+
+// Roles Anywhere as AWS answers it (Floci 2.6.0 has no Roles Anywhere: its
+// 404 is why these shapes are only checked here; sdk decision 0034, amendment
+// of 2026-12-10). A CrlDetail carries crlArn, crlData (base64), createdAt and
+// updatedAt beside what the CLI reads; errors are REST JSON, `{"message"}`
+// with the type in the x-amzn-ErrorType header, so only the status says it.
+const DETAIL: &str = r#"{"crl":{"crlArn":"arn:aws:rolesanywhere:us-east-1:1:crl/c-9","crlData":"LS0tLS1CRUdJTiBYNTA5IENSTC0tLS0t","crlId":"c-9","createdAt":"2026-12-10T12:00:00.000Z","enabled":true,"name":"installations","trustAnchorArn":"arn:aws:rolesanywhere:us-east-1:1:trust-anchor/t","updatedAt":"2026-12-10T12:00:00.000Z"}}"#;
+
+#[test]
+fn awss_full_crl_detail_is_read_and_its_crl_found_on_a_later_page() {
+    let aws = FakeAws::default();
+    let second = format!(
+        r#"{{"crls":[{{"crlArn":"arn:x","crlId":"c-9","name":"installations","enabled":true,"trustAnchorArn":"{ANCHOR}","createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z"}}]}}"#
+    );
+    aws.answer("GET /crls?nextToken=p2", 200, second.as_bytes());
+    aws.answer(
+        "GET /crls",
+        200,
+        br#"{"crls":[{"crlArn":"arn:y","crlId":"c-0","name":"other","enabled":true,"trustAnchorArn":"arn:other"}],"nextToken":"p2"}"#,
+    );
+    aws.answer("PATCH /crl/c-9", 200, DETAIL.as_bytes());
+    let ra = RolesAnywhere::new(account(&aws));
+    let done = upload(&ra, "installations", ANCHOR, "pem").unwrap();
+    assert_eq!(done, Uploaded::Updated("c-9".into()));
+    let sent: Vec<_> = aws
+        .sent
+        .borrow()
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.url.rsplit_once(".com").unwrap().1))
+        .collect();
+    assert_eq!(
+        sent,
+        ["GET /crls", "GET /crls?nextToken=p2", "PATCH /crl/c-9"],
+        "an enabled CRL is not enabled again"
+    );
+}
+
+#[test]
+fn import_answered_201_with_the_detail_is_imported() {
+    let aws = FakeAws::default();
+    aws.answer("GET /crls", 200, br#"{"crls":[]}"#);
+    aws.answer("POST /crls", 201, DETAIL.as_bytes());
+    let ra = RolesAnywhere::new(account(&aws));
+    let done = upload(&ra, "installations", ANCHOR, "pem").unwrap();
+    assert_eq!(done, Uploaded::Imported("c-9".into()));
+    assert_eq!(aws.sent.borrow().len(), 2, "imported enabled: no EnableCrl");
+}
+
+#[test]
+fn awss_errors_are_told_apart_by_status() {
+    use aws_client::client::AwsError;
+    let cases: [(u16, &[u8]); 5] = [
+        (400, br#"{"message":"Invalid CRL data"}"#),
+        (
+            403,
+            br#"{"message":"User is not authorized to perform: rolesanywhere:ImportCrl"}"#,
+        ),
+        (404, br#"{"message":"Trust anchor not found"}"#),
+        (429, br#"{"message":"Rate exceeded"}"#),
+        (500, br#"{"message":"Internal error"}"#),
+    ];
+    for (status, body) in cases {
+        let aws = FakeAws::default();
+        aws.answer("GET /crls", 200, br#"{"crls":[]}"#);
+        aws.answer("POST /crls", status, body);
+        let ra = RolesAnywhere::new(account(&aws));
+        let e = upload(&ra, "installations", ANCHOR, "pem").unwrap_err();
+        let fits = match status {
+            403 => matches!(e, AwsError::Denied(_)),
+            429 | 500 => matches!(e, AwsError::Unavailable(_)),
+            _ => matches!(e, AwsError::Failed(_)),
+        };
+        assert!(fits, "{status}: {e:?}");
+        assert!(format!("{e:?}").contains("ImportCrl"), "{e:?}");
+    }
+}

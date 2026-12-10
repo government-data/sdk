@@ -45,6 +45,31 @@ pub struct Exported {
     pub fingerprint: String,
     /// When its certificate ends.
     pub certificate_until: Option<DateTime<Utc>>,
+    /// Its certificate's serial (lowercase hex): a kit whose certificate is
+    /// no longer this server's (signed again, the old one revoked by a
+    /// restore) must be written again.
+    #[serde(default)]
+    pub certificate_serial: Option<String>,
+}
+
+/// A PEM certificate's serial, lowercase hex of whole bytes without a
+/// leading zero byte (as the core keeps them).
+pub fn certificate_serial(pem: &str) -> Option<String> {
+    use x509_cert::der::DecodePem;
+    let c = x509_cert::Certificate::from_pem(pem.as_bytes()).ok()?;
+    let bytes = c.tbs_certificate.serial_number.as_bytes();
+    let start = bytes
+        .iter()
+        .position(|b| *b != 0)
+        .unwrap_or(bytes.len().saturating_sub(1));
+    Some(hex::encode(&bytes[start..]))
+}
+
+/// The agent's own certificate's serial now.
+pub fn agent_serial(paths: &Paths) -> Option<String> {
+    std::fs::read_to_string(paths.internal_certificate())
+        .ok()
+        .and_then(|pem| certificate_serial(&pem))
 }
 
 /// The kit, as written.
@@ -256,6 +281,7 @@ pub fn export(paths: &Paths, out: &str) -> Result<Vec<String>, String> {
         at: kit.exported,
         fingerprint: current_fingerprint(paths)?,
         certificate_until: until,
+        certificate_serial: certificate_serial(&kit.certificate),
     });
     state.key_shown = Some(kit.exported);
     state.save(paths)?;
@@ -353,6 +379,7 @@ pub fn import(paths: &Paths, file: &str, replace: bool) -> Result<Vec<String>, S
         at: kit.exported,
         fingerprint: current_fingerprint(paths)?,
         certificate_until: crate::api::internal_files::not_after(kit.certificate.as_bytes()).ok(),
+        certificate_serial: certificate_serial(&kit.certificate),
     });
     state.save(paths)?;
     write_secret(&imported_file(paths), kit_summary(&kit).as_bytes())?;
@@ -377,6 +404,7 @@ fn kit_summary(k: &Kit) -> String {
         "address": k.address,
         "platform": k.platform,
         "enrolment_serial": k.enrolment_serial,
+        "certificate_serial": certificate_serial(&k.certificate),
         "exported": k.exported,
     })
     .to_string()

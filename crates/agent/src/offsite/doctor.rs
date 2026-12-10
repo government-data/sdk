@@ -107,7 +107,9 @@ fn target_finding(
         Which::Remote => "off-host backups",
     };
     let warn_after = target.warn_after_hours;
-    let remotes = match open(target).and_then(|s| retention::remotes(s.as_ref(), &target.prefix)) {
+    let store = open(target);
+    let lock = store.as_ref().ok().map(|s| s.lock());
+    let remotes = match store.and_then(|s| retention::remotes(s.as_ref(), &target.prefix)) {
         Ok(r) => r,
         Err(e) => {
             return finding(
@@ -145,21 +147,40 @@ fn target_finding(
                     .map_or_else(String::new, |f| format!("; last failure: {}", f.why)),
             ),
         ),
-        Some(r) => finding(
-            check,
-            Outcome::Pass,
-            format!(
+        Some(r) => {
+            let text = format!(
                 "{whole} whole copies at {}, the newest {}, key {}",
                 target.describe(),
                 r.name,
                 key.id()
-            ),
-        ),
+            );
+            match (which, lock) {
+                (_, Some(Ok(Some((mode, days))))) => finding(
+                    check,
+                    Outcome::Pass,
+                    format!("{text}; object lock {mode} {days} days"),
+                ),
+                (Which::Lake, Some(Ok(None))) => finding(
+                    check,
+                    Outcome::Warn,
+                    format!(
+                        "{text}; no object lock on the bucket: a lake administrator could \
+                         delete the copies (the lake module sets it, sdk decision 0034)"
+                    ),
+                ),
+                (_, Some(Err(e))) => finding(
+                    check,
+                    Outcome::Pass,
+                    format!("{text}; object lock not read: {e}"),
+                ),
+                _ => finding(check, Outcome::Pass, text),
+            }
+        }
     }
 }
 
 /// Whether a recovery kit that still reaches the copies was written.
-fn kit_finding(paths: &Paths, now: DateTime<Utc>) -> Finding {
+pub(super) fn kit_finding(paths: &Paths, now: DateTime<Utc>) -> Finding {
     let state = State::load(paths);
     let Some(kit) = state.kit else {
         return finding(
@@ -171,6 +192,20 @@ fn kit_finding(paths: &Paths, now: DateTime<Utc>) -> Finding {
         );
     };
     let written = kit.at.format("%Y-%m-%d %H:%M UTC");
+    let now_serial = super::kit::agent_serial(paths);
+    if let (Some(theirs), Some(ours)) = (&kit.certificate_serial, &now_serial) {
+        if theirs != ours {
+            return finding(
+                "recovery kit",
+                Outcome::Warn,
+                format!(
+                    "the one written {written} carries the agent certificate {theirs}, no \
+                     longer this server's (signed again: a server restored from that kit \
+                     revokes it, and the gates refuse it): qd backup kit --out FILE again"
+                ),
+            );
+        }
+    }
     match super::kit::current_fingerprint(paths) {
         Ok(f) if f != kit.fingerprint => {
             return finding(
