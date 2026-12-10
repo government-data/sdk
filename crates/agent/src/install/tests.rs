@@ -90,6 +90,7 @@ impl Installer for Fake {
             ],
             notes: String::new(),
             registry: None,
+            agent: None,
             urgent: false,
             support: None,
         })

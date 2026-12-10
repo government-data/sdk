@@ -120,6 +120,7 @@ impl ModuleHost for Fake {
                 .collect(),
             notes: String::new(),
             registry: None,
+            agent: None,
             urgent: false,
             support: None,
         })

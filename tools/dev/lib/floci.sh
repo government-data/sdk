@@ -190,6 +190,8 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   cp "$FLOCI_RELEASE" "$toml"
   # Packages stay where they are: their paths made absolute.
   sed -i -E "s|^package = \"([^/\"][^\"]*)\"|package = \"$(dirname "$FLOCI_RELEASE")/\\1\"|" "$toml"
+  # The agent's binaries too ([agent.binaries]: an architecture's file).
+  sed -i -E "s|^(x86_64\|aarch64) = \"([^/\"][^\"]*)\"|\\1 = \"$(dirname "$FLOCI_RELEASE")/\\2\"|" "$toml"
   say "floci: pushing the version's images"
   floci_images "$toml"
   floci_env

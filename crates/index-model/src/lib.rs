@@ -17,8 +17,8 @@ mod signature;
 
 pub use error::IndexError;
 pub use index::{
-    is_date, Channel, Index, Module, Package, PlatformVersion, Rollout, Withdrawal, FORMAT,
-    RESERVED_MODULE_NAMES,
+    is_date, Agent, Binary, Channel, Index, Module, Package, PlatformVersion, Rollout, Withdrawal,
+    FORMAT, RESERVED_MODULE_NAMES,
 };
 pub use rollout::{bucket, installation_hash, Support};
 pub use signature::{verify, IndexKey};

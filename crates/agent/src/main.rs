@@ -82,7 +82,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             "-V" | "--version" => {
-                println!("quality-data-agent {}", env!("CARGO_PKG_VERSION"));
+                println!("{}", agent::self_update::version_line());
                 return Err(ExitCode::SUCCESS);
             }
             other if a.command.is_none() => a.command = Some(other.to_string()),
@@ -131,6 +131,10 @@ fn main() -> ExitCode {
         Some("doctor") => doctor(paths),
         Some("admin-link") => admin_link(paths, &a.rest, a.force),
         Some("code") => code(&a.rest),
+        Some("version") => {
+            println!("{}", agent::self_update::version_line());
+            ExitCode::SUCCESS
+        }
         Some("credentials") => credentials(paths, &a.rest),
         Some("postgres") => postgres(paths, &a.rest),
         Some(other) => usage(&format!("unknown command {other:?}")),
@@ -405,6 +409,16 @@ fn logs() {
 /// The agent as a service: its lock, the real host, rounds until stopped.
 fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     logs();
+    // What runs, a fall back the unit's guard made, and whether this start
+    // is a new binary's trial (gap 6).
+    let me = agent::self_update::SelfUpdate::current(paths);
+    let trial = match &me {
+        Ok(me) => me.starting(),
+        Err(err) => {
+            tracing::warn!("the agent cannot tell its own binary, so it keeps itself: {err}");
+            false
+        }
+    };
     let started = agent::service::lock(paths).and_then(|lock| {
         let host = agent::service::assemble(paths)?;
         let renewer = agent::service::renewer(paths)?;
@@ -418,8 +432,19 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Its start went well: a trial is over; systemd is told it is ready.
+    let host = match me {
+        Ok(me) => {
+            me.ready(trial);
+            host.with_self_update(me)
+        }
+        Err(_) => {
+            agent::self_update::notify_ready();
+            host
+        }
+    };
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        version = %agent::self_update::version(),
         every_secs = every.as_secs(),
         "quality-data-agent runs"
     );
@@ -447,7 +472,12 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::configuration_round(paths);
         agent::offsite::round(paths);
     };
-    agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before);
+    if agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before) {
+        tracing::info!(
+            "the agent stops: its service starts the release's agent it put in its place"
+        );
+        return ExitCode::from(agent::self_update::EXIT_RESTART);
+    }
     ExitCode::SUCCESS
 }
 

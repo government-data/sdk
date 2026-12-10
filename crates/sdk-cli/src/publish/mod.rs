@@ -8,8 +8,9 @@
 //!    rules before anything is written, and every image it names must be
 //!    in the installations' ECR registry by digest ([`images`]) and pass
 //!    the vulnerability scan ([`scan`], decision 0031).
-//! 3. Each module's package is uploaded, or kept when the same bytes are
-//!    there; other bytes under its key are refused.
+//! 3. Each module's package, and the agent's binaries it ships, are
+//!    uploaded, or kept when the same bytes are there; other bytes under
+//!    a key are refused.
 //!    The scan's report goes beside them, `reports/<version>/image-scan.json`.
 //! 4. KMS signs the SHA-256 of the index (`MessageType=DIGEST`); the
 //!    signature must verify with the index key.
@@ -255,12 +256,17 @@ pub fn publish(
     };
 
     let (mut uploaded, mut kept) = (Vec::new(), Vec::new());
-    for p in release.packages {
+    let packages = release
+        .packages
+        .into_iter()
+        .map(|p| (p, "application/gzip"));
+    let binaries = (release.agent_binaries.into_iter()).map(|p| (p, "application/octet-stream"));
+    for (p, content_type) in packages.chain(binaries) {
         match store.get_if_exists(&p.key)? {
             Some(there) if hex::encode(Sha256::digest(&there)) == p.sha256 => kept.push(p.key),
             Some(_) => return Err(format!("{} already holds another package", p.key)),
             None => {
-                store.put(&p.key, p.bytes, "application/gzip")?;
+                store.put(&p.key, p.bytes, content_type)?;
                 uploaded.push(p.key);
             }
         }

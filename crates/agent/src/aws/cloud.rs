@@ -28,6 +28,8 @@ pub struct AwsCloud {
     pub ecr: Ecr,
     pub index: IndexReader,
     pub packages_dir: PathBuf,
+    /// Where the release's agents are kept (gap 6).
+    pub agents_dir: PathBuf,
     pub puller: Box<dyn ImagePuller>,
     /// The images the agent itself runs, pulled with every version's: the
     /// helper image that empties a volume before a restore.
@@ -82,6 +84,7 @@ impl AwsCloud {
                 seen: paths.index_seen(),
             },
             packages_dir: paths.packages_dir(),
+            agents_dir: paths.agents_dir(),
             puller: Box::new(Docker::default()),
             tools: vec![config.helper_image_in(dev.as_ref())],
         })
@@ -212,6 +215,10 @@ impl Cloud for AwsCloud {
 
     fn pull_images(&self, o: &Offer) -> Result<(), String> {
         pull_all(o, &self.tools, self.puller.as_ref())
+    }
+
+    fn download_agent(&self, a: &updater::engine::OfferedAgent) -> Result<PathBuf, String> {
+        super::packages::download_agent(&self.bucket, a, &self.agents_dir)
     }
 }
 

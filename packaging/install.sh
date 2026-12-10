@@ -53,7 +53,11 @@
 #    also the distribution's docker.io, containerd, runc), and needrestart
 #    told not to restart Docker, containerd or the agent. `qd doctor` warns
 #    when a reboot or a security update is pending (host-updates.sh).
-# 3. The binaries in /usr/local/bin; aws_signing_helper checked by SHA-256;
+# 3. The binaries: the agent in /var/lib/quality-data/agent (where it
+#    replaces itself with the agent a platform version ships, its unit's
+#    guard in /usr/local/lib/quality-data putting the previous one back when
+#    a new one does not start), linked from /usr/local/bin; aws_signing_helper
+#    in /usr/local/bin checked by SHA-256;
 #    qd, the short name a person types, a link to quality-data-agent. Any
 #    other qd already there is refused (exit 2) before anything changes.
 # 4. The enrolment: the agent (`qd enrol`) makes the key and the request;
@@ -100,7 +104,8 @@
 #    the agent's install.json says the version is prepared, every one-shot
 #    whose output is missing (ca/ca.crt, machine/machine.pem, internal/'s
 #    two files once the updater's certificate is there) runs, in order.
-# 8. The agent's systemd unit, enabled.
+# 8. The agent's systemd unit, enabled; restarted when it or the agent
+#    given with --agent changed.
 # 9. With --admin-email, once installed (this run or an earlier one): the
 #    core's `server admin-access` (core decision 0086) creates that first
 #    administrator, pending, and its one-time link to choose the password
@@ -377,7 +382,35 @@ put_bin() { # put_bin SOURCE NAME
   fi
   [[ -x "$BIN/$2" ]] || die "$2 is not installed: give --${3:-$2}"
 }
-put_bin "${A[agent]:-}" quality-data-agent agent
+# The agent runs from /var/lib/quality-data/agent, where it can replace
+# itself with the agent a platform version ships (gap 6);
+# /usr/local/bin/quality-data-agent is a link to it. An agent installed
+# before (a file in /usr/local/bin) is moved there. Its unit's guard puts
+# the previous agent back when a new one does not start.
+put_agent() {
+  local home="$VAR/agent" link="$BIN/quality-data-agent" src="${A[agent]:-}"
+  mkdir -p "$home" && chmod 0755 "$home"
+  if [[ -z "$src" && -f "$link" && ! -L "$link" ]]; then src="$link"; fi
+  if [[ -n "$src" ]]; then
+    [[ -f "$src" ]] || die "$src does not exist"
+    if ! cmp -s "$src" "$home/quality-data-agent"; then
+      # Another agent where one ran (here or, before, in /usr/local/bin):
+      # the running service is restarted into it.
+      if [[ -n "${A[agent]:-}" ]] && [[ -e "$home/quality-data-agent" || -f "$link" && ! -L "$link" ]]; then
+        AGENT_CHANGED=yes
+      fi
+      install -m 0755 "$src" "$home/quality-data-agent.new" && mv -f "$home/quality-data-agent.new" "$home/quality-data-agent"
+    fi
+    # Put by hand: a release agent's trial in course is over.
+    rm -f "$home/pending"
+  fi
+  [[ -x "$home/quality-data-agent" ]] || die "quality-data-agent is not installed: give --agent"
+  if [[ "$(readlink "$link" 2>/dev/null)" != ../../../var/lib/quality-data/agent/quality-data-agent ]]; then
+    ln -sfn ../../../var/lib/quality-data/agent/quality-data-agent "$link.new" && mv -Tf "$link.new" "$link"
+  fi
+  install -D -m 0755 "$HERE/systemd/quality-data-agent-guard" "$ROOT/usr/local/lib/quality-data/quality-data-agent-guard"
+}
+put_agent
 for old in qsdk quality-sdk; do
   [[ ! -e "$BIN/$old" ]] || say "$BIN/$old is no longer used on a server (the agent enrols it): it may be deleted"
 done
@@ -703,7 +736,12 @@ fi
 
 # --- 8. The agent's unit -------------------------------------------------------------
 
-install -m 0644 "$HERE/systemd/quality-data-agent.service" "$ROOT/etc/systemd/system/quality-data-agent.service"
+UNIT="$ROOT/etc/systemd/system/quality-data-agent.service"
+# A new unit or a new agent binary given here: the running agent is
+# restarted into them.
+if [[ -f "$UNIT" ]] && ! cmp -s "$HERE/systemd/quality-data-agent.service" "$UNIT"; then AGENT_CHANGED=yes; fi
+install -m 0644 "$HERE/systemd/quality-data-agent.service" "$UNIT"
+[[ -z "${AGENT_CHANGED:-}" ]] || RESTART_AGENT="${RESTART_AGENT:-yes}"
 if [[ -n "$ROOT" ]]; then
   say "under --root: systemctl enable --now quality-data-agent not run"
   [[ -z "${RESTART_AGENT:-}" ]] || say "under --root: systemctl restart quality-data-agent not run"

@@ -17,7 +17,9 @@
 //!   minutes (the core itself may just have restarted), it fails;
 //! - `legacy`: its qd-node is older than this core and does not report: it
 //!   takes the version at its round of hours. It is not waited for; the
-//!   outcome says so.
+//!   outcome says so. A qd-node that reports and replaces itself (gap 6)
+//!   but does not run the qd-node the core offers yet is `updating`; one
+//!   whose replacement did not take over there is `failed`.
 //!
 //! A machine that is not required (draining: being taken out) never blocks;
 //! what is wrong with it is told. A core that does not say (no
@@ -142,7 +144,8 @@ pub(super) fn wait_machines(
                 }
                 (MachineState::Legacy, _) => told.push(format!(
                     "{who} runs a qd-node that does not report: it takes the version at its \
-                     next round (up to 6 h); replace its qd-node"
+                     next round (up to 6 h); replace its qd-node by hand once, from then on it \
+                     replaces itself"
                 )),
                 (MachineState::Offline, true) => {
                     return Err(format!(

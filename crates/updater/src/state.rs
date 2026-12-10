@@ -74,6 +74,17 @@ pub struct Target {
     pub packages: Vec<ModulePackage>,
     #[serde(default)]
     pub notes: String,
+    /// The update agent the version ships for this machine, downloaded and
+    /// checked (gap 6): the agent takes it before the version is applied.
+    pub agent: Option<TargetAgent>,
+}
+
+/// The release's agent binary, kept where its SHA-256 was checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetAgent {
+    pub version: String,
+    pub sha256: String,
+    pub path: PathBuf,
 }
 
 /// The version installed before applying: to go back to it.
@@ -407,6 +418,7 @@ mod tests {
                 path: "/var/lib/quality-data/updater/packages/1.3.0.tar.gz".into(),
             }],
             notes: String::new(),
+            agent: None,
         }
     }
 

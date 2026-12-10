@@ -3,7 +3,10 @@
 # a minute apart; it asks the AWS side once an hour. It opens no port.
 #
 # Installed as /etc/systemd/system/quality-data-agent.service, with the
-# binary at /usr/local/bin/quality-data-agent, aws_signing_helper at
+# binary at /var/lib/quality-data/agent/quality-data-agent (linked from
+# /usr/local/bin/quality-data-agent, the command a person types; the agent
+# replaces it with the agent a platform version ships, gap 6), its guard at
+# /usr/local/lib/quality-data/quality-data-agent-guard, aws_signing_helper at
 # /usr/local/bin/aws_signing_helper and the settings at
 # /etc/quality-data/agent.toml (with [api]); then
 #
@@ -35,10 +38,23 @@ After=network-online.target docker.service
 Requires=docker.service
 
 [Service]
-Type=simple
-ExecStart=/usr/local/bin/quality-data-agent run
+# It says READY=1 once its start went well: a new binary that does not,
+# within TimeoutStartSec, counts as a failed start (gap 6).
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=300
+# The binary the agent can replace (install.sh links /usr/local/bin's to it).
+ExecStart=/var/lib/quality-data/agent/quality-data-agent run
+# The fall back to the previous agent when a release's agent does not start
+# (quality-data-agent-guard); a guard that fails never stops the start.
+ExecStartPre=-/usr/local/lib/quality-data/quality-data-agent-guard start
+ExecStopPost=-/usr/local/lib/quality-data/quality-data-agent-guard stop
 Restart=on-failure
-RestartSec=60
+RestartSec=20
+# 75: it put a release's agent in its place and stops to be started again
+# as that binary; not a failure.
+SuccessExitStatus=75
+RestartForceExitStatus=75
 # A step in progress (a dump, `docker compose up --wait`) may take minutes;
 # a step stopped half way runs again from the state file.
 TimeoutStopSec=120

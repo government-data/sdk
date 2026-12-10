@@ -708,6 +708,7 @@ fn scan_images(args: &Args) -> Result<(), String> {
         notes: String::new(),
         supported_until: None,
         withdrawn: None,
+        agent: None,
     };
     let report = sdk_cli::publish::scan::scan(&trivy, &policy, &version, chrono::Utc::now());
     if let Some(file) = args.get("scan-report") {

@@ -168,8 +168,24 @@ EOF
     cp "$pkg" "$MADE/$m-$(basename "$pkg")"
     floci_module_section "$m" "$MADE/$m-$(basename "$pkg")"
   done
+  floci_agent_section
   say "floci: version $version made: $TOML" >&2
   echo "$TOML"
+}
+
+# The agent the version ships (gap 6: the installed agents replace
+# themselves with it): QD_DEV_AGENT_BINARY, or the one `release.sh agent`
+# built on the master ($FD/agent/x86_64/quality-data-agent, a Linux build
+# for the guests). None: the version ships no agent.
+floci_agent_section() {
+  local bin="${QD_DEV_AGENT_BINARY:-$FD/agent/x86_64/quality-data-agent}" v
+  if [ ! -s "$bin" ]; then
+    say "floci: no agent at $bin: the version ships none (release.sh agent builds one)" >&2
+    return
+  fi
+  v="$(sed -n 's/^version = "\(.*\)"/\1/p' "$SDK/crates/agent/Cargo.toml" | head -1)"
+  cp "$bin" "$MADE/quality-data-agent-x86_64"
+  printf '\n[agent]\nversion = "%s"\n\n[agent.binaries]\nx86_64 = "quality-data-agent-x86_64"\n' "$v" >>"$TOML"
 }
 
 # cmd_floci_publish [VERSION]: the version made from the checkouts (made now

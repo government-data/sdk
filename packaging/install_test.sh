@@ -304,6 +304,12 @@ check "the unit is installed, not enabled under --root" bash -c \
   "test -f '$ROOT/etc/systemd/system/quality-data-agent.service' && grep -q 'not run' '$WORK/out'"
 check "qd is a link to quality-data-agent beside it" \
   test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
+check "the agent runs from /var/lib/quality-data/agent, linked from /usr/local/bin, its guard beside the unit" bash -c \
+  "cmp -s '$FAKES/quality-data-agent' '$ROOT/var/lib/quality-data/agent/quality-data-agent' &&
+   test \$(readlink '$ROOT/usr/local/bin/quality-data-agent') = ../../../var/lib/quality-data/agent/quality-data-agent &&
+   test -x '$ROOT/usr/local/lib/quality-data/quality-data-agent-guard' &&
+   grep -q '^ExecStart=/var/lib/quality-data/agent/quality-data-agent run' '$ROOT/etc/systemd/system/quality-data-agent.service' &&
+   grep -q '^ExecStartPre=-/usr/local/lib/quality-data/quality-data-agent-guard start' '$ROOT/etc/systemd/system/quality-data-agent.service'"
 JOURNALD="$ROOT/etc/systemd/journald.conf.d/qd.conf"
 check "the journal is capped at 200 MB (0644, its folder 0755)" bash -c \
   "grep -qx '\[Journal\]' '$JOURNALD' && grep -qx 'SystemMaxUse=200M' '$JOURNALD' &&

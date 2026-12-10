@@ -449,23 +449,30 @@ pub fn run(host: &dyn Host, state_file: &Path, every: Duration, rounds: Option<u
     run_with(host, state_file, every, rounds, &mut || ());
 }
 
-/// [`run`], doing `before` ahead of each round (the certificate's renewal).
+/// [`run`], doing `before` ahead of each round (the certificate's renewal);
+/// `true` when it stopped for its service to start the release's agent it
+/// put in its place.
 pub fn run_with(
     host: &dyn Host,
     state_file: &Path,
     every: Duration,
     rounds: Option<u64>,
     before: &mut dyn FnMut(),
-) {
+) -> bool {
     let mut done = 0;
     loop {
         before();
         if let Err(err) = round(host, state_file) {
             tracing::error!("the round failed: {err}");
         }
+        // It put the release's agent in its place (gap 6): it stops, and
+        // its service starts the new binary.
+        if host.restart_requested() {
+            return true;
+        }
         done += 1;
         if rounds.is_some_and(|n| done >= n) {
-            return;
+            return false;
         }
         host.wait(every);
     }
