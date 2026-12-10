@@ -69,6 +69,9 @@ GRANT CONNECT ON DATABASE quality TO quality;
 GRANT CONNECT ON DATABASE orchestrator TO orchestrator;
 GRANT CONNECT ON DATABASE bi_superset TO bi_superset;
 ALTER DATABASE orchestrator SET work_mem = '8MB';
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+GRANT CONNECT ON DATABASE postgres TO qd_metrics;
+ALTER DATABASE postgres SET idle_session_timeout = '1h';
 "#;
 
 const CORE_DATA: &str = r#"

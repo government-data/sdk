@@ -62,8 +62,15 @@ pub(super) fn create_superuser_line(superuser: &str) -> String {
     }
 }
 
-/// The dump, compressed, as the old server's own `pg_dumpall` writes it.
-const DUMP: &str = r#"set -o pipefail; pg_dumpall -U "$1" | gzip -1"#;
+/// The dump, compressed, as the old server's own `pg_dumpall` writes it,
+/// then the properties of the two databases it does not create
+/// (`postgres` and `template1`: their contents only, since the new cluster
+/// has them): their grants, settings and comment, as `pg_dump --create`
+/// writes them. The core revokes CONNECT on `postgres` from PUBLIC and
+/// grants it to its metrics role; without these lines the new server had
+/// PUBLIC back and the metrics role out, and the check refused the upgrade
+/// (VM update test of 2026-12-09).
+const DUMP: &str = r#"set -o pipefail; { pg_dumpall -U "$1"; for d in postgres template1; do printf '\\connect %s\n' "$d"; pg_dump -U "$1" -d "$d" --create --schema-only | { grep -E '^(GRANT|REVOKE) .* ON DATABASE |^ALTER DATABASE .* SET |^COMMENT ON DATABASE ' || true; }; done; } | gzip -1"#;
 /// The dump loaded into the new server, its superuser's `CREATE ROLE`
 /// (`$2`) skipped once among the roles (before the first `\connect`); the
 /// first error stops it.
