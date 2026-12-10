@@ -684,7 +684,7 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
                     Outcome::Warn,
                     format!(
                         "{}; the announced move to bucket {} in {} failed ({}): {}. It is tried \
-                         again every hour; `qd origin check` probes it now",
+                         again every hour; `qd origin check --announced` probes it now",
                         describe(&current),
                         f.target.bucket,
                         f.target.region,
