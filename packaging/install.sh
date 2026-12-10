@@ -15,7 +15,7 @@
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
 #     [--install-docker] [--admin-email ADDRESS [--admin-link]] [--timezone ZONE] [--root DIR] \
-#     [--address IP] [--helper-image REPO@sha256:DIGEST]
+#     [--address IP] [--helper-image REPO@sha256:DIGEST] [--security-updates on|off]
 #
 # --helper-image REPO@sha256:DIGEST names, in agent.toml, the image the agent
 # runs to empty a module's volume before a restore and to write the other
@@ -37,13 +37,22 @@
 #    29.4.1 and Compose 5.1.3, or it refuses. With --install-docker and no
 #    Docker, on Ubuntu 24.04 or 22.04 or Debian 12, it installs Docker from
 #    Docker's own apt repository (its key checked by fingerprint) at the
-#    versions pinned in docker-apt.sh; a Docker already there is never
-#    changed (decision 0007 point 1).
+#    versions pinned in docker-apt.sh, held there (apt-mark hold); a Docker
+#    already there is never changed (decision 0007 point 1).
 # 2. /etc/quality-data, /opt/quality-data, /var/lib/quality-data; and a cap
 #    of 200 MB on the systemd journal, /etc/systemd/journald.conf.d/qd.conf
 #    (decision 0027): the agent and the qd-* units log to journald, which is
 #    only a buffer until the observability module's Alloy ships the lines to
 #    the lake's Loki. Written, and journald restarted, only when it differs.
+# 2b. The server's own security updates (decision 0031), unless
+#    --security-updates off (a server patched by the customer's own tools):
+#    on Debian and Ubuntu, unattended-upgrades installed and set in
+#    /etc/apt/apt.conf.d/52quality-data-security-updates to the
+#    distribution's security origin only, daily, never rebooting by itself,
+#    never upgrading Docker's packages (engine, CLI, containerd, Compose;
+#    also the distribution's docker.io, containerd, runc), and needrestart
+#    told not to restart Docker, containerd or the agent. `qd doctor` warns
+#    when a reboot or a security update is pending (host-updates.sh).
 # 3. The binaries: the agent in /var/lib/quality-data/agent (where it
 #    replaces itself with the agent a platform version ships, its unit's
 #    guard in /usr/local/lib/quality-data putting the previous one back when
@@ -154,11 +163,12 @@ for k in "${!A[@]}"; do
   case "$k" in
   code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
-    version | updater-name | address | helper-image | \
+    version | updater-name | address | helper-image | security-updates | \
     install-docker | admin-email | admin-link | timezone | root) ;;
   *) die "unknown option --$k" ;;
   esac
 done
+[[ "${A[security-updates]:-on}" =~ ^(on|off)$ ]] || die "--security-updates is on or off"
 [[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
   die "--helper-image must be REPO@sha256:<64 hex>"
 # The installation code: the agent decodes it (one parser, in Rust), and
@@ -351,6 +361,16 @@ if [[ ! -f "$JOURNALD_CONF" || "$(<"$JOURNALD_CONF")" != "$journald_text" ]]; th
     systemctl restart systemd-journald
     say "the journal is capped at 200 MB ($JOURNALD_CONF)"
   fi
+fi
+
+# --- 2b. The server's own security updates ---------------------------------------------
+
+# shellcheck source=packaging/host-updates.sh
+. "$HERE/host-updates.sh"
+if [[ "${A[security-updates]:-on}" == on ]]; then
+  host_updates "$ROOT"
+else
+  say "--security-updates off: this server's security updates are its operator's (qd doctor still warns about pending ones)"
 fi
 
 # --- 3. The binaries ---------------------------------------------------------------

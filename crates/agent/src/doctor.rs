@@ -1,9 +1,10 @@
 //! `qd doctor`: what an installation needs that a person can check on the
 //! master, each with how to put it right (decision 0025): the names the
 //! machines and the browser reach, the web's certificate, the core's answer
-//! and version, the internal certificate, and the modules' health. Reads
-//! the installation's files and asks the core; changes nothing. Never prints
-//! a secret.
+//! and version, the internal certificate, the modules' health, and the
+//! server's own patches (decision 0031: a reboot or a security update
+//! pending). Reads the installation's files, asks the core and simulates
+//! apt's upgrade; changes nothing. Never prints a secret.
 
 use std::net::ToSocketAddrs;
 use std::path::Path;
@@ -158,6 +159,99 @@ pub fn core_and_modules(paths: &Paths) -> Vec<Finding> {
     host.doctor()
 }
 
+/// The apt configuration install.sh (and the core's join.sh) writes for
+/// the server's automatic security updates.
+pub const SECURITY_UPDATES_CONF: &str = "etc/apt/apt.conf.d/52quality-data-security-updates";
+
+/// How many of the upgrades in `apt-get -s upgrade`'s output come from a
+/// security origin (`Inst libc6 [2.36-9] (2.36-9+deb12u4
+/// Debian-Security:12/stable-security [amd64])`, Ubuntu's
+/// `…/noble-security`).
+pub fn security_upgrades(simulation: &str) -> usize {
+    simulation
+        .lines()
+        .filter(|l| l.starts_with("Inst "))
+        .filter(|l| l.contains("-security") || l.contains("Debian-Security"))
+        .count()
+}
+
+/// The security upgrades waiting on this server, from apt's simulation of
+/// an upgrade with the package lists it has; `None` when the server has no
+/// apt or apt could not tell.
+fn pending_security_upgrades() -> Option<usize> {
+    let out = std::process::Command::new("apt-get")
+        .args(["-s", "-o", "Debug::NoLocking=1", "upgrade"])
+        .env("LC_ALL", "C")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| security_upgrades(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// The server's own patches under `root` (decision 0031): a reboot an
+/// update asked for (`/var/run/reboot-required`, with the packages that
+/// asked), security upgrades waiting (`pending`, `None` when not known),
+/// and whether install.sh set up the automatic ones.
+pub fn host_updates(root: &Path, pending: Option<usize>) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let flag = root.join("var/run/reboot-required");
+    if flag.exists() {
+        let pkgs =
+            std::fs::read_to_string(root.join("var/run/reboot-required.pkgs")).unwrap_or_default();
+        let mut pkgs: Vec<&str> = pkgs.split_whitespace().collect();
+        pkgs.sort_unstable();
+        pkgs.dedup();
+        let by = if pkgs.is_empty() {
+            String::new()
+        } else {
+            format!(" (asked by {})", pkgs.join(", "))
+        };
+        out.push(finding(
+            "reboot",
+            Outcome::Warn,
+            format!(
+                "an update needs this server restarted{by}: reboot it in a maintenance window \
+                 (its modules come back by themselves)"
+            ),
+        ));
+    } else {
+        out.push(finding("reboot", Outcome::Pass, "none pending"));
+    }
+    let automatic = root.join(SECURITY_UPDATES_CONF).exists();
+    out.push(match pending {
+        None => finding(
+            "security updates",
+            Outcome::Pass,
+            "no apt on this server: not checked (keep its security updates yourself)",
+        ),
+        Some(n) if n > 0 => finding(
+            "security updates",
+            Outcome::Warn,
+            format!(
+                "{n} waiting: {} or apply them now (apt-get update && apt-get upgrade)",
+                if automatic {
+                    "unattended-upgrades applies them within a day"
+                } else {
+                    "they are not automatic here (install.sh --security-updates on sets that up)"
+                }
+            ),
+        ),
+        Some(_) if !automatic => finding(
+            "security updates",
+            Outcome::Warn,
+            "none waiting, but they are not automatic here: run install.sh again \
+             (--security-updates on), or keep them with your own tools",
+        ),
+        Some(_) => finding(
+            "security updates",
+            Outcome::Pass,
+            "none waiting; automatic (security origin only, no automatic reboot)",
+        ),
+    });
+    out
+}
+
 /// Whether the installed version is still supported, as the index said at
 /// the service's last check (decision 0029; the state file, no call):
 /// withdrawn or past its support → WARN, with the version to update to.
@@ -194,6 +288,7 @@ pub fn run(paths: &Paths) -> Vec<Finding> {
     out.push(web_certificate(paths.install_dir()));
     out.push(internal_certificate(paths));
     out.extend(core_and_modules(paths));
+    out.extend(host_updates(paths.host_root(), pending_security_upgrades()));
     out.push(support(paths));
     out.extend(crate::offsite::doctor(paths));
     out

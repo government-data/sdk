@@ -75,6 +75,65 @@ fn the_report_is_a_line_a_finding() {
 }
 
 #[test]
+fn security_upgrades_are_counted_from_apts_simulation() {
+    let sim = "NOTE: This is only a simulation!\n\
+Inst libc6 [2.36-9+deb12u3] (2.36-9+deb12u4 Debian-Security:12/stable-security [amd64])\n\
+Inst tzdata [2024a-0+deb12u1] (2025b-0+deb12u1 Debian:12.11/stable [all])\n\
+Inst openssl [3.0.13-0ubuntu3] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\n\
+Conf libc6 (2.36-9+deb12u4 Debian-Security:12/stable-security [amd64])\n";
+    assert_eq!(security_upgrades(sim), 2);
+    assert_eq!(security_upgrades(""), 0);
+}
+
+#[test]
+fn a_pending_reboot_or_security_update_warns() {
+    let root = std::env::temp_dir().join(format!("agent-doctor-host-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("var/run")).unwrap();
+    std::fs::create_dir_all(root.join("etc/apt/apt.conf.d")).unwrap();
+    std::fs::write(root.join(SECURITY_UPDATES_CONF), "x").unwrap();
+
+    let f = host_updates(&root, Some(0));
+    assert_eq!(
+        (f[0].outcome, f[1].outcome),
+        (Outcome::Pass, Outcome::Pass),
+        "{f:?}"
+    );
+
+    std::fs::write(
+        root.join("var/run/reboot-required"),
+        "*** System restart required ***\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("var/run/reboot-required.pkgs"),
+        "linux-image-6.8.0-50-generic\nlibc6\nlibc6\n",
+    )
+    .unwrap();
+    let f = host_updates(&root, Some(3));
+    assert_eq!(f[0].outcome, Outcome::Warn);
+    assert!(
+        f[0].detail.contains("libc6, linux-image-6.8.0-50-generic"),
+        "{}",
+        f[0].detail
+    );
+    assert_eq!(f[1].outcome, Outcome::Warn);
+    assert!(
+        f[1].detail.starts_with("3 waiting: unattended-upgrades"),
+        "{}",
+        f[1].detail
+    );
+
+    std::fs::remove_file(root.join(SECURITY_UPDATES_CONF)).unwrap();
+    let f = host_updates(&root, Some(0));
+    assert_eq!(f[1].outcome, Outcome::Warn);
+    assert!(f[1].detail.contains("not automatic"), "{}", f[1].detail);
+    let f = host_updates(&root, None);
+    assert_eq!(f[1].outcome, Outcome::Pass);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_withdrawn_or_unsupported_version_warns_with_where_to_go() {
     let root = install("support");
     let paths = Paths::under(&root);

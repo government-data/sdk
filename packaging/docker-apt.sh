@@ -80,10 +80,22 @@ docker_apt_repository() (
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
 )
 
-# docker_apt_install [--dry-run] PACKAGE=VERSION...: install them.
+# docker_apt_install [--dry-run] PACKAGE=VERSION...: install them, then hold them
+# (apt-mark hold): neither an upgrade nor unattended-upgrades moves the
+# engine under the agent's services (decision 0031); a new pin here is
+# installed with --allow-change-held-packages.
 docker_apt_install() (
   umask 022
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@"
+  local p names=() dry=""
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends --allow-change-held-packages "$@"
+  for p in "$@"; do
+    case $p in
+    --dry-run) dry=1 ;;
+    -*) ;;
+    *) names+=("${p%%=*}") ;;
+    esac
+  done
+  [[ -n "$dry" ]] || apt-mark hold "${names[@]}" >/dev/null
 )
 
 # docker_version_at_least HAVE FLOOR: whether version HAVE >= FLOOR

@@ -6,10 +6,12 @@
 //!    yet is sequence 0); the version must not be in it.
 //! 2. The next index (sequence + 1) is built and checked by the index's own
 //!    rules before anything is written, and every image it names must be
-//!    in the installations' ECR registry by digest ([`images`]).
+//!    in the installations' ECR registry by digest ([`images`]) and pass
+//!    the vulnerability scan ([`scan`], decision 0031).
 //! 3. Each module's package, and the agent's binaries it ships, are
 //!    uploaded, or kept when the same bytes are there; other bytes under
 //!    a key are refused.
+//!    The scan's report goes beside them, `reports/<version>/image-scan.json`.
 //! 4. KMS signs the SHA-256 of the index (`MessageType=DIGEST`); the
 //!    signature must verify with the index key.
 //! 5. The index is read again: if another publication came in between, it
@@ -24,6 +26,7 @@ pub mod agents;
 pub mod images;
 pub mod input;
 pub mod logs;
+pub mod scan;
 pub mod shared;
 pub mod volumes;
 pub mod withdraw;
@@ -79,6 +82,25 @@ impl DigestSigner for Kms {
     }
 }
 
+/// The vulnerability scan a publication runs: the scanner and the policy
+/// (decision 0031). [`scan::Mode::Off`] scans nothing.
+#[derive(Clone, Copy)]
+pub struct Scanning<'a> {
+    pub scanner: &'a dyn scan::Scanner,
+    pub policy: &'a scan::Policy,
+    /// Where the report is also written on this computer, refused or not.
+    pub report_file: Option<&'a std::path::Path>,
+}
+
+impl std::fmt::Debug for Scanning<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scanning")
+            .field("scanner", &self.scanner.describe())
+            .field("policy", self.policy)
+            .finish()
+    }
+}
+
 /// What a publication wrote.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Published {
@@ -90,6 +112,8 @@ pub struct Published {
     /// Packages whose manifest needs a newer agent than the channel's
     /// oldest ([`agents`]).
     pub warnings: Vec<String>,
+    /// The images' scan, as written into the release (none when off).
+    pub scan: Option<scan::Report>,
 }
 
 pub fn channel_key(channel: Channel) -> String {
@@ -148,10 +172,15 @@ fn sign_and_write(
 }
 
 /// Publish `release` on `channel` at `now`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a separate collaborator the tests replace"
+)]
 pub fn publish(
     store: &dyn Store,
     signer: &dyn DigestSigner,
     registry: &dyn Registry,
+    scanning: Scanning<'_>,
     key: &IndexKey,
     channel: Channel,
     release: Release,
@@ -200,7 +229,31 @@ pub fn publish(
     images::check(registry, added)?;
 
     let reported = agents::oldest_reported(store, channel)?;
-    let warnings = agents::warnings(&release.packages, reported, release.min_agent.as_ref())?;
+    let mut warnings = agents::warnings(&release.packages, reported, release.min_agent.as_ref())?;
+
+    let report = match scanning.policy.mode {
+        scan::Mode::Off => None,
+        mode => {
+            let report = scan::scan(scanning.scanner, scanning.policy, added, now);
+            if let Some(file) = scanning.report_file {
+                let json = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
+                std::fs::write(file, json)
+                    .map_err(|e| format!("could not write {}: {e}", file.display()))?;
+            }
+            let refusals = report.refusals();
+            if !refusals.is_empty() {
+                if mode == scan::Mode::Enforce {
+                    return Err(format!(
+                        "{version} cannot be published: the image scan (threshold {}) refuses it: {}",
+                        scanning.policy.threshold.name(),
+                        refusals.join("; ")
+                    ));
+                }
+                warnings.extend(refusals.into_iter().map(|r| format!("scan: {r}")));
+            }
+            Some(report)
+        }
+    };
 
     let (mut uploaded, mut kept) = (Vec::new(), Vec::new());
     let packages = release
@@ -219,6 +272,15 @@ pub fn publish(
         }
     }
 
+    if let Some(report) = &report {
+        let json = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
+        store.put(
+            &scan::report_key(&version.to_string()),
+            json,
+            "application/json",
+        )?;
+    }
+
     sign_and_write(store, signer, key, channel, &next, bytes)?;
     Ok(Published {
         index_key: at,
@@ -226,5 +288,6 @@ pub fn publish(
         uploaded,
         kept,
         warnings,
+        scan: report,
     })
 }

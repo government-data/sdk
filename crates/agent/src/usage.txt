@@ -39,10 +39,12 @@ commands:
             how to put it right: the domain and the machine name resolve,
             the web's certificate (public, the installation CA's, or
             self-signed), the internal certificate, the core answering the
-            installed version, the modules' health, and whether the
-            installed version is still supported (WARN when its publisher
-            withdrew it or its support ended, with the version to update
-            to). Changes nothing; exit status 1 when a check fails
+            installed version, the modules' health, whether the installed
+            version is still supported (WARN when its publisher withdrew
+            it or its support ended, with the version to update to); and
+            warns when this server needs a reboot or has security updates
+            waiting, or they are not automatic (decision 0031). Changes
+            nothing; exit status 1 when a check fails
   status    what is installed (the platform version and its modules), the
             update engine's phase and last outcome, the installed
             version's support (withdrawn, unsupported) and an urgent
