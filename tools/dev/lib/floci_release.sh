@@ -141,6 +141,8 @@ cmd_floci_release() {
   MADE="$FD/made/$version" TOML="$FD/made/$version/$version.toml" IMAGES="$FD/made/$version/images.txt"
   rm -rf "$MADE" && mkdir -p "$MADE"
   : >"$IMAGES"
+  # The release's scan exceptions (decision 0031), beside the version.
+  cp "$SDK/packaging/scan-allowlist.yaml" "$MADE/scan-allowlist.yaml"
   cat >"$TOML" <<EOF
 # Made by platform.sh floci-release from the checkouts on $(date -u +%FT%TZ):
 # core $(git -C "$core" rev-parse --short=12 HEAD), the modules' working trees.

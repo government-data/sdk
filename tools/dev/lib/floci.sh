@@ -188,6 +188,13 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   mkdir -p "$rel"
   toml="$rel/$(basename "$FLOCI_RELEASE")"
   cp "$FLOCI_RELEASE" "$toml"
+  # The scan's exceptions beside the version (qsdk publish's default): the
+  # made version's own, else the sdk's (packaging/scan-allowlist.yaml).
+  if [ -f "$(dirname "$FLOCI_RELEASE")/scan-allowlist.yaml" ]; then
+    cp "$(dirname "$FLOCI_RELEASE")/scan-allowlist.yaml" "$rel/scan-allowlist.yaml"
+  else
+    cp "$SDK/packaging/scan-allowlist.yaml" "$rel/scan-allowlist.yaml"
+  fi
   # Packages stay where they are: their paths made absolute.
   sed -i -E "s|^package = \"([^/\"][^\"]*)\"|package = \"$(dirname "$FLOCI_RELEASE")/\\1\"|" "$toml"
   # The agent's binaries too ([agent.binaries]: an architecture's file).

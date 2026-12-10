@@ -1,0 +1,41 @@
+# The platform release's exceptions to the image scan (sdk decision 0031):
+# `qsdk publish` reads scan-allowlist.yaml beside VERSION.toml (the dev
+# release path, tools/dev/lib/floci*.sh, and tools/loadtest copy this one
+# there). Trivy's .trivyignore.yaml shape; every entry an id (once: it
+# covers every image of the release that carries it), why it does not reach
+# us and what will fix it (statement), and an expiry (expired_at, an
+# unquoted date, at most 90 days ahead) so it comes back for review. An
+# expired entry refuses the release. The same entries live in the owning
+# repo's .trivyignore.yaml (its CI scan).
+#
+# User's ruling 2026-12-10: upgrade every image whose CRITICAL findings have
+# a fix; accept the rest here, dated.
+vulnerabilities:
+  # core/postgres (core .trivyignore.yaml)
+  - id: CVE-2025-68121
+    statement: "Go stdlib 1.24.6 in gosu 1.20 inside postgres:16-alpine (core/postgres; the newest 16-alpine, 16.16 on Alpine 3.25, still carries it): a crypto/tls flaw, and gosu only switches user and execs postgres, with no TLS or network code; no postgres:16 image with a rebuilt gosu yet. Review with the next postgres:16-alpine."
+    expired_at: 2027-03-10
+  # quality/dolt (quality .trivyignore.yaml) and bi-superset/superset
+  # (superset .trivyignore.yaml)
+  - id: CVE-2023-45853
+    statement: "zlib1g of Debian 12 in quality/dolt (dolthub/dolt-sql-server 2.6.1; 2.8.2 has it too) and bi-superset/superset (apache/superset 6.1.0): the flaw is in minizip's zipOpenNewFileInZip4_64, which Debian's zlib1g does not build or ship (Dolt is a Go binary that does not link it); Debian has no fix (no-dsa). Review on the next Dolt or Superset base."
+    expired_at: 2027-03-10
+  # bi-superset/superset (superset .trivyignore.yaml)
+  - id: CVE-2025-7458
+    statement: "libsqlite3-0 3.40.1 (Debian 12, base image apache/superset 6.1.0); needs an attacker's SELECT on an SQLite database, and Superset keeps its metadata in PostgreSQL and refuses sqlite: connections (PREVENT_UNSAFE_DB_CONNECTIONS, default on); Debian has no fix (no-dsa)."
+    expired_at: 2027-03-10
+  - id: CVE-2026-112393
+    statement: "pillow 12.3.0 (Superset 6.1.0's venv, raised from 11.3.0); fixed in Pillow 13, which needs Python 3.11 while the image is Python 3.10 and Superset 6.1.0 requires Pillow<13. Pillow only opens the PNG screenshots of Superset's own headless browser (reports and thumbnails are off: ALERT_REPORTS false, THUMBNAILS unset); no image a person uploads is decoded. Review with the next Superset release. This one: saving TIFF, which Superset never does."
+    expired_at: 2027-03-10
+  - id: CVE-2026-112398
+    statement: "pillow 12.3.0 (Superset 6.1.0's venv, raised from 11.3.0); fixed in Pillow 13, which needs Python 3.11 while the image is Python 3.10 and Superset 6.1.0 requires Pillow<13. Pillow only opens the PNG screenshots of Superset's own headless browser (reports and thumbnails are off: ALERT_REPORTS false, THUMBNAILS unset); no image a person uploads is decoded. Review with the next Superset release. This one: FlashPix decoding (needs olefile, not installed)."
+    expired_at: 2027-03-10
+  - id: CVE-2026-112403
+    statement: "pillow 12.3.0 (Superset 6.1.0's venv, raised from 11.3.0); fixed in Pillow 13, which needs Python 3.11 while the image is Python 3.10 and Superset 6.1.0 requires Pillow<13. Pillow only opens the PNG screenshots of Superset's own headless browser (reports and thumbnails are off: ALERT_REPORTS false, THUMBNAILS unset); no image a person uploads is decoded. Review with the next Superset release. This one: JPEG decoding; no JPEG is opened."
+    expired_at: 2027-03-10
+  - id: CVE-2026-112900
+    statement: "pillow 12.3.0 (Superset 6.1.0's venv, raised from 11.3.0); fixed in Pillow 13, which needs Python 3.11 while the image is Python 3.10 and Superset 6.1.0 requires Pillow<13. Pillow only opens the PNG screenshots of Superset's own headless browser (reports and thumbnails are off: ALERT_REPORTS false, THUMBNAILS unset); no image a person uploads is decoded. Review with the next Superset release. This one: the EPS loader's Ghostscript call; Ghostscript is not in the image."
+    expired_at: 2027-03-10
+  - id: CVE-2026-96639
+    statement: "pillow 12.3.0 (Superset 6.1.0's venv, raised from 11.3.0); fixed in Pillow 13, which needs Python 3.11 while the image is Python 3.10 and Superset 6.1.0 requires Pillow<13. Pillow only opens the PNG screenshots of Superset's own headless browser (reports and thumbnails are off: ALERT_REPORTS false, THUMBNAILS unset); no image a person uploads is decoded. Review with the next Superset release. This one: multi-frame loaders (GIF/TIFF/APNG), never fed here."
+    expired_at: 2027-03-10
