@@ -281,11 +281,19 @@ fn revert_goes_back_and_the_service_does_not_take_the_move_again() {
         r#"{"stable":41}"#,
         "the old origin's sequence record is back"
     );
-    // The old index still announces it: declined.
+    // The old index still announces it: noted as declined, not taken.
     announce(&paths, &t);
-    assert_eq!(OriginFiles::new(&paths).load().unwrap().announced, None);
+    let state = OriginFiles::new(&paths).load().unwrap();
+    assert_eq!(state.pending(), None);
+    assert!(state.declined_announced().is_some_and(|a| a.same_place(&t)));
     assert_eq!(round(&paths, &prober, Utc::now()), Round::Nothing);
     assert_eq!(prober.probed.borrow().len(), 1);
+    assert!(status_lines(&paths).contains("declined (`qd origin set --announced` takes it)"));
+    assert!(report(&paths).is_some_and(|r| r.get("pending").is_none()));
+    assert_eq!(doctor(&paths).outcome, crate::doctor::Outcome::Pass);
+    // `qd origin set --announced` names it.
+    let named = super::cli::target(&paths, &["--announced".to_string()]).unwrap();
+    assert!(named.same_place(&t));
     // A second revert goes forward again.
     revert(&paths).unwrap();
     assert!(current(&paths).unwrap().1.same_place(&t));

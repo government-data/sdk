@@ -214,19 +214,26 @@ fn now() -> String {
 }
 
 /// What a verified index says of the origin, noted for the service's next
-/// round: its move (a new one replaces the one noted; a person's revert
-/// declined it, it is ignored), or none (the publisher cancelled it).
+/// round: its move (a new one replaces the one noted; one a person's revert
+/// declined is noted too, for `qd origin set --announced`, and the round
+/// leaves it), or none (the publisher cancelled it).
 pub fn note_index(paths: &Paths, index: &Index) {
     let files = OriginFiles::new(paths);
     let done = files.load().and_then(|mut state| {
-        let announced = index.moved_to.clone().filter(|o| {
-            !state.declined.contains(&o.fingerprint())
-                && !current(paths).is_ok_and(|(_, c)| c.same_place(o))
-        });
+        let announced = index
+            .moved_to
+            .clone()
+            .filter(|o| !current(paths).is_ok_and(|(_, c)| c.same_place(o)));
         if state.announced == announced {
             return Ok(());
         }
         match &announced {
+            Some(o) if state.declined.contains(&o.fingerprint()) => tracing::info!(
+                origin = %o.fingerprint(),
+                "the index announces a move of the release origin gone back from (declined; \
+                 `qd origin set --announced` takes it): {}",
+                describe(o)
+            ),
             Some(o) => tracing::info!(
                 origin = %o.fingerprint(),
                 "the index announces that the release origin moved: {}",
@@ -248,6 +255,22 @@ pub fn note_index(paths: &Paths, index: &Index) {
     });
     if let Err(e) = done {
         tracing::warn!("the release origin's move could not be noted: {e}");
+    }
+}
+
+impl OriginState {
+    /// The move announced, unless a person's revert declined it.
+    pub fn pending(&self) -> Option<&Origin> {
+        self.announced
+            .as_ref()
+            .filter(|a| !self.declined.contains(&a.fingerprint()))
+    }
+
+    /// The move announced and declined by a person's revert.
+    pub fn declined_announced(&self) -> Option<&Origin> {
+        self.announced
+            .as_ref()
+            .filter(|a| self.declined.contains(&a.fingerprint()))
     }
 }
 
@@ -630,7 +653,7 @@ pub fn report(paths: &Paths) -> Option<serde_json::Value> {
             "at": m.at, "how": m.how, "from": brief(&m.from), "fingerprint": m.fingerprint,
         });
     }
-    if let Some(a) = &state.announced {
+    if let Some(a) = state.pending() {
         v["pending"] = serde_json::json!({
             "to": brief(a), "at": a.at, "note": a.note, "fingerprint": a.fingerprint(),
         });
@@ -656,9 +679,15 @@ pub fn status_lines(paths: &Paths) -> String {
             m.how, m.at, m.from.bucket, m.from.region
         ));
     }
-    if let Some(a) = &state.announced {
+    if let Some(a) = state.pending() {
         out.push_str(&format!(
             "          a move is announced to bucket {} in {}\n",
+            a.bucket, a.region
+        ));
+    }
+    if let Some(a) = state.declined_announced() {
+        out.push_str(&format!(
+            "          a move to bucket {} in {} is announced, declined (`qd origin set --announced` takes it)\n",
             a.bucket, a.region
         ));
     }
@@ -679,7 +708,7 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
         Err(e) => (Outcome::Fail, e),
         Ok((_, current)) => {
             let state = OriginFiles::new(paths).load().unwrap_or_default();
-            match (&state.failed, &state.announced) {
+            match (&state.failed, state.pending()) {
                 (Some(f), _) => (
                     Outcome::Warn,
                     format!(
@@ -701,7 +730,19 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
                         a.region
                     ),
                 ),
-                (None, None) => (Outcome::Pass, describe(&current)),
+                (None, None) => match state.declined_announced() {
+                    Some(a) => (
+                        Outcome::Pass,
+                        format!(
+                            "{}; the announced move to bucket {} in {} was gone back from \
+                             (declined; `qd origin set --announced` takes it)",
+                            describe(&current),
+                            a.bucket,
+                            a.region
+                        ),
+                    ),
+                    None => (Outcome::Pass, describe(&current)),
+                },
             }
         }
     };
