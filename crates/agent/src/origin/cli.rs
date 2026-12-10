@@ -118,9 +118,14 @@ pub fn show(paths: &Paths) -> Result<String, String> {
     }
     if let Some(a) = &state.announced {
         out.push_str(&format!(
-            "announced {} ({}){}\n",
+            "announced {} ({}{}){}\n",
             describe(a),
             a.fingerprint(),
+            if state.declined.contains(&a.fingerprint()) {
+                ", declined"
+            } else {
+                ""
+            },
             if a.note.trim().is_empty() {
                 String::new()
             } else {
@@ -151,7 +156,7 @@ pub fn show(paths: &Paths) -> Result<String, String> {
 /// The origin `args` name: `--announced` (the move the index announces,
 /// even one declined), or the current one with each option given
 /// replacing its value (`--index-key FILE`, a PEM, replaces the key).
-fn target(paths: &Paths, args: &[String]) -> Result<Origin, String> {
+pub(super) fn target(paths: &Paths, args: &[String]) -> Result<Origin, String> {
     let (_, current) = current(paths)?;
     if args == ["--announced"] {
         let state = OriginFiles::new(paths).load()?;
