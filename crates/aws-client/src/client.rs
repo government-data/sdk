@@ -364,6 +364,16 @@ mod tests {
     }
 
     #[test]
+    fn an_object_is_deleted_with_a_signed_request() {
+        let aws = FakeAws::default();
+        aws.answer("DELETE /backups/a/manifest.qdb", 204, b"");
+        bucket(&aws).delete("backups/a/manifest.qdb").unwrap();
+        let r = &aws.sent.borrow()[0];
+        assert_eq!(r.method, "DELETE");
+        assert!(r.header("authorization").is_some());
+    }
+
+    #[test]
     fn answers_become_errors_by_status() {
         let aws = FakeAws::default();
         let denied = b"<Error><Code>AccessDenied</Code><Message>no</Message></Error>";

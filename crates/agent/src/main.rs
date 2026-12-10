@@ -44,7 +44,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
     };
     while let Some(arg) = args.next() {
         // `config init|apply|status` take their own options.
-        if a.command.as_deref() == Some("config") && !matches!(arg.as_str(), "-h" | "--help") {
+        if matches!(a.command.as_deref(), Some("config" | "backup"))
+            && !matches!(arg.as_str(), "-h" | "--help")
+        {
             a.rest.push(arg);
             continue;
         }
@@ -122,6 +124,7 @@ fn main() -> ExitCode {
         Some("run") => run(paths, a.every, a.once),
         Some("update") => update(paths, a.wait),
         Some("restore") => restore(paths, &a.rest),
+        Some("backup") => backup(paths, &a.rest),
         Some("renew") => renew(paths, a.force),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
@@ -413,6 +416,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::sync_mail(paths);
         agent::service::sync_timezone(paths);
         agent::service::configuration_round(paths);
+        agent::offsite::round(paths);
     };
     agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before);
     ExitCode::SUCCESS
@@ -466,6 +470,11 @@ fn update(paths: &Paths, wait: bool) -> ExitCode {
 /// service stopped): the previous version put back and the backup
 /// restored; exit status 1 unless it ended restored.
 fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
+    if let [flag, name] = rest {
+        if flag == "--from-remote" {
+            return restore_from_remote(paths, name);
+        }
+    }
     let arg = match rest {
         [] => None,
         [backup] => Some(backup.as_str()),
@@ -490,6 +499,52 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
         Ok(o) => {
             eprintln!("{:?}: {}", o.kind, o.detail);
             ExitCode::FAILURE
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `restore --from-remote NAME` (decision 0029): an off-host copy put
+/// back, under the agent's lock.
+fn restore_from_remote(paths: &Paths, name: &str) -> ExitCode {
+    logs();
+    let done = agent::service::lock(paths)
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .and_then(|lock| {
+            let lines = agent::offsite::remote_restore::run(paths, name);
+            drop(lock);
+            lines
+        });
+    match done {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            println!("restored: start the service again: systemctl start quality-data-agent");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `backup …` (decision 0029): a backup now, its off-host copies, their
+/// target and key.
+fn backup(paths: &Paths, rest: &[String]) -> ExitCode {
+    if !matches!(rest.first().map(String::as_str), Some("status" | "list")) {
+        logs();
+    }
+    match agent::offsite::cli::run(paths, rest) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
         }
         Err(err) => {
             eprintln!("error: {err}");

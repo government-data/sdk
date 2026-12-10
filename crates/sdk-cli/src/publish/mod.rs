@@ -24,6 +24,7 @@ pub mod images;
 pub mod input;
 pub mod logs;
 pub mod shared;
+pub mod volumes;
 pub mod withdraw;
 
 use std::collections::BTreeMap;
@@ -194,6 +195,7 @@ pub fn publish(
         .collect();
     shared::check(&version.to_string(), &shared_images, &manifests)?;
     logs::check(&release.packages)?;
+    volumes::check(&release.packages, &manifests)?;
     images::check(registry, added)?;
 
     let reported = agents::oldest_reported(store, channel)?;

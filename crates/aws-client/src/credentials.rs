@@ -42,6 +42,23 @@ impl CredentialSource for Environment {
     }
 }
 
+/// Long-lived credentials given by a person (an access key of an
+/// S3-compatible service): always the same, never printed.
+#[derive(Clone)]
+pub struct Static(pub Credentials);
+
+impl std::fmt::Debug for Static {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Static").finish_non_exhaustive()
+    }
+}
+
+impl CredentialSource for Static {
+    fn credentials(&self) -> Result<Credentials, String> {
+        Ok(self.0.clone())
+    }
+}
+
 /// Credentials from variables, by name.
 fn from_variables(var: impl Fn(&str) -> Option<String>) -> Result<Credentials, String> {
     let get = |name: &str| var(name).filter(|v| !v.trim().is_empty());
