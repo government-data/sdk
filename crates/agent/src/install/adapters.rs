@@ -131,7 +131,13 @@ impl Installer for Adapters {
     }
     fn healthy(&self, version: &str) -> Result<(), CallError> {
         let host = crate::service::assemble(&self.paths).map_err(CallError::Failed)?;
-        host.healthy(Some(version)).map_err(call_error)
+        // The core answers its module's version, which a platform version
+        // need not share (as the update engine checks it).
+        let modules = DockerCompose::installed(&self.compose)
+            .map(|i| i.modules)
+            .unwrap_or_default();
+        let expected = updater::state::core_version(version, &modules);
+        host.healthy(Some(expected)).map_err(call_error)
     }
     fn tell_modules(&self) -> Result<(), CallError> {
         let host = crate::service::assemble(&self.paths).map_err(CallError::Failed)?;
