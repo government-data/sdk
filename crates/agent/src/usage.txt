@@ -130,6 +130,13 @@ commands:
             print the backup key, to keep off the server; or take one from
             standard input (another server's), --replace keeping the old
             one beside it
+  postgres [drop-old]
+            the PostgreSQL volume in use and, after a major upgrade (dump
+            and reload when a release changes the core's PostgreSQL
+            major), the old major's volume kept untouched to go back to.
+            drop-old removes the kept volumes (never the one in use),
+            refused while an update is under way; nothing removes them by
+            itself
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,

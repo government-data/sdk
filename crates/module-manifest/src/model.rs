@@ -6,7 +6,7 @@ use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::configuration::Configuration;
-pub use crate::data::{Backup, Data, Database, Key, Volume};
+pub use crate::data::{Backup, Data, Database, Key, PostgresServer, Volume};
 use crate::events::{Consumes, ProvidedEvent};
 use crate::internal_hosts::InternalHost;
 use crate::oidc::Oidc;
