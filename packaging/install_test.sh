@@ -13,7 +13,10 @@
 # code's fields, an option that differs, an index key that is not the
 # code's, a code the agent refuses, another installation's agent.toml;
 # the server's address (--address, or the default route's source address)
-# and a run that changes the .env recreating the core's services.
+# and a run that changes the .env recreating the core's services; the
+# generic release origin (decision 0033): its options and refusals, agent.toml's
+# [origin] (read by the agent built here when there is one), the secrets'
+# files, and a moved origin kept.
 #
 #   packaging/install_test.sh
 set -euo pipefail
@@ -24,7 +27,10 @@ trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 
 check() { # check NAME COMMAND...
-  if "${@:2}" >/dev/null 2>&1; then echo "PASS  $1"; else echo "FAIL  $1"; FAILED=1; fi
+  if "${@:2}" >/dev/null 2>&1; then echo "PASS  $1"; else
+    echo "FAIL  $1"; FAILED=1
+    if [[ -n "${QD_TEST_DEBUG:-}" ]]; then sed 's/^/    | /' "$WORK/out"; fi
+  fi
 }
 mode() { stat -c %a "$1"; }
 
@@ -59,6 +65,10 @@ echo "agent $*" >>"$QD_TEST_LOG"
 if [[ "$1" == code ]]; then # code show CODE: QD_TEST_CODE's lines for qdc1-good
   [[ "$2 $3" == "show qdc1-good" ]] && exec cat "$QD_TEST_CODE"
   echo "error: not an installation code" >&2; exit 2
+fi
+if [[ "$*" == *config ]]; then # config: the real agent reads agent.toml when there is one
+  if [[ -n "${QD_TEST_REAL_AGENT:-}" ]]; then exec "$QD_TEST_REAL_AGENT" --root "$QD_TEST_ROOT" config; fi
+  exit "${QD_TEST_CONFIG_RC:-0}"
 fi
 if [[ "$*" == *" enrol --installation "* ]]; then
   d="$QD_TEST_ROOT/etc/quality-data/enrolment"
@@ -340,8 +350,8 @@ cp "$MOD/secrets/oidc-signing-key" "$WORK/oidc.before"
 : >"$WORK/log"
 run "${ARGS[@]}"
 check "run again it finishes (0)" test "$rc" = 0
-check "run again it neither installs nor runs a command" \
-  bash -c "! grep -Eq '^agent|ca-init|up --detach|run --rm' '$WORK/log'"
+check "run again it neither installs nor runs a command (the agent reads agent.toml only)" \
+  bash -c "! grep -v ' config\$' '$WORK/log' | grep -Eq '^agent|ca-init|up --detach|run --rm'"
 check "run again the .env and its passwords are kept" cmp -s "$WORK/env.before" "$MOD/.env"
 check "run again the OIDC signing key is kept" cmp -s "$WORK/oidc.before" "$MOD/secrets/oidc-signing-key"
 check "run again qd is still the link to quality-data-agent" \
@@ -590,5 +600,108 @@ cp "$ROOT/etc/quality-data/agent.toml" "$WORK/toml.old"
 run "${CARGS[@]}"
 check "--code on another installation's server: refused (2), agent.toml kept" bash -c \
   "test $rc = 2 && grep -q 'reinstall this server' '$WORK/out' && cmp -s '$WORK/toml.old' '$ROOT/etc/quality-data/agent.toml'"
+
+# --- the generic release origin (decision 0033) ---------------------------------------
+
+# The agent built from this tree reads agent.toml when it is there
+# (cargo build --bin quality-data-agent); else the fake accepts it.
+REAL_AGENT="$HERE/../target/debug/quality-data-agent"
+[[ -x "$REAL_AGENT" ]] || REAL_AGENT=
+echo "s3cret-registry-password" >"$WORK/registry-password"
+printf 'access_key_id = "AKTEST"\nsecret_access_key = "s3cret-key"\n' >"$WORK/access-key"
+generic_args() { # GARGS: an https origin, anonymous, a registry with a login
+  GARGS=(--installation inst-0001 --origin-url https://releases.example.org/qd --origin-auth none
+    --registry registry.example.org:5000/qd --registry-auth basic --registry-username puller
+    --registry-password-file "$WORK/registry-password" --origin-ca-file "$WORK/web.crt"
+    --index-key "$WORK/index-key.pem" --domain quality.example --machine-name app.internal
+    --agent "$FAKES/quality-data-agent" --root "$ROOT")
+}
+generic_refused() { # generic_refused NAME TEXT ARGS...: exit 2 saying TEXT, nothing laid out
+  run "${GARGS[@]}" "${@:3}"
+  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
+}
+new_root generic-refused && generic_args
+generic_refused "--origin-url with --bucket: refused" "name the origin twice" --bucket releases
+generic_refused "--origin-url without --origin-auth: refused" "needs --origin-auth" \
+  --origin-url https://r.example/qd --origin-auth ""
+generic_refused "an https origin read with an access key: refused" "mtls or none" --origin-auth access-key
+generic_refused "an origin url of another scheme: refused" "s3://BUCKET" --origin-url ftp://r.example/qd
+generic_refused "an ARN with an origin not read by Roles Anywhere: refused" "roles-anywhere only" \
+  --role-arn arn:aws:iam::1:role/r
+generic_refused "--signing-helper with an origin not read by Roles Anywhere: refused" "roles-anywhere only" \
+  --signing-helper "$FAKES/aws_signing_helper"
+generic_refused "--registry-auth basic without its password file: refused" "needs --registry-username" \
+  --registry-password-file ""
+generic_refused "--origin-auth access-key without its file: refused" "needs --access-key-file" \
+  --origin-url s3://releases/qd --origin-auth access-key
+generic_refused "a registry holding a quote: refused" "quote" --registry 'r.example/"x'
+run "${ARGS[@]}" --registry registry.example.org
+check "--registry without --origin-url: refused (2)" bash -c "test $rc = 2 && grep -q 'goes with --origin-url' '$WORK/out'"
+
+new_root generic && generic_args
+toml="$ROOT/etc/quality-data/agent.toml"
+QD_TEST_REAL_AGENT="$REAL_AGENT" run "${GARGS[@]}" --certificate "$WORK/certificate.pem"
+check "an https origin and a generic registry: installed (0)" test "$rc" = 0
+check "  agent.toml's [origin] names them, no [aws], no secret" bash -c \
+  "grep -qx 'url = \"https://releases.example.org/qd\"' '$toml' && grep -qx 'auth = \"none\"' '$toml' &&
+   grep -qx 'registry = \"registry.example.org:5000/qd\"' '$toml' && grep -qx 'registry_auth = \"basic\"' '$toml' &&
+   grep -qx 'registry_username = \"puller\"' '$toml' && grep -qx \"ca_file = \\\"$ROOT/etc/quality-data/origin/ca.pem\\\"\" '$toml' &&
+   ! grep -q '^\[aws\]' '$toml' && ! grep -q '^region' '$toml' && ! grep -q s3cret '$toml'"
+check "  the registry's password 0600 in origin/, the CA beside it" bash -c \
+  "test \$(stat -c %a '$ROOT/etc/quality-data/origin/registry-password') = 600 &&
+   grep -qx s3cret-registry-password '$ROOT/etc/quality-data/origin/registry-password' &&
+   test \$(stat -c %a '$ROOT/etc/quality-data/origin') = 700 && cmp -s '$WORK/web.crt' '$ROOT/etc/quality-data/origin/ca.pem'"
+check "  no aws_signing_helper installed" bash -c "! test -e '$ROOT/usr/local/bin/aws_signing_helper'"
+check "  the agent read agent.toml" grep -q "agent --root $ROOT config" "$WORK/log"
+check "  no secret in install.sh's output" bash -c "! grep -q s3cret '$WORK/out'"
+if [[ -n "$REAL_AGENT" ]]; then
+  check "  the real agent reads that agent.toml" "$REAL_AGENT" --root "$ROOT" config
+fi
+cp "$toml" "$WORK/toml.generic"
+QD_TEST_CONFIG_RC=1 run "${GARGS[@]}" --registry other.example.org/qd
+check "agent.toml the agent refuses: refused (2), the one there kept" bash -c \
+  "test $rc = 2 && grep -q 'refuses the agent.toml' '$WORK/out' && cmp -s '$WORK/toml.generic' '$toml'"
+
+new_root generic-s3 && generic_args
+toml="$ROOT/etc/quality-data/agent.toml"
+run "${GARGS[@]}" --origin-url s3://releases/quality-data/stable --origin-auth roles-anywhere --region eu-west-1 \
+  --registry "" --registry-auth "" --registry-username "" --registry-password-file "" --origin-ca-file "" \
+  --trust-anchor-arn arn:aws:rolesanywhere:eu-west-1:210987654321:trust-anchor/a \
+  --profile-arn arn:aws:rolesanywhere:eu-west-1:210987654321:profile/p \
+  --role-arn arn:aws:iam::210987654321:role/qd-installation \
+  --signing-helper "$FAKES/aws_signing_helper" --certificate "$WORK/certificate.pem"
+check "an s3 origin under a prefix, Roles Anywhere, the account's ECR: installed (0)" test "$rc" = 0
+check "  [origin] with its [origin.roles_anywhere], aws_signing_helper installed" bash -c \
+  "grep -qx 'url = \"s3://releases/quality-data/stable\"' '$toml' && grep -qx 'region = \"eu-west-1\"' '$toml' &&
+   grep -qx '\[origin.roles_anywhere\]' '$toml' && grep -qx 'role_arn = \"arn:aws:iam::210987654321:role/qd-installation\"' '$toml' &&
+   ! grep -q '^registry' '$toml' && test -x '$ROOT/usr/local/bin/aws_signing_helper'"
+if [[ -n "$REAL_AGENT" ]]; then
+  check "  the real agent reads that agent.toml" "$REAL_AGENT" --root "$ROOT" config
+fi
+
+# A server whose origin moved (decision 0032) keeps the agent's origin,
+# whichever form, over the options of a run again.
+new_root moved
+toml="$ROOT/etc/quality-data/agent.toml"
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
+generic_args
+moved_origin='[origin]
+url = "https://moved.example.org/qd"
+auth = "mtls"
+registry = "registry.moved.example:5000/qd"
+registry_auth = "mtls"'
+awk -v o="$moved_origin" '/^\[aws\]/ { print o; skip = 1; next } /^\[/ { skip = 0 } !skip' "$toml" >"$WORK/toml.moved"
+cp "$WORK/toml.moved" "$toml"
+echo '{ "moved": { "to": "x" } }' >"$ROOT/etc/quality-data/origin/state.json" 2>/dev/null ||
+  { mkdir -p "$ROOT/etc/quality-data/origin" && echo '{ "moved": { "to": "x" } }' >"$ROOT/etc/quality-data/origin/state.json"; }
+run "${ARGS[@]}"
+check "a moved origin: run again with the [aws] options, the agent's [origin] kept (0)" bash -c \
+  "test $rc = 0 && grep -q 'origin moved since the install' '$WORK/out' &&
+   grep -qx 'url = \"https://moved.example.org/qd\"' '$toml' && grep -qx 'registry_auth = \"mtls\"' '$toml' &&
+   ! grep -q '^\[aws\]' '$toml' && grep -qx 'url = \"https://app.internal/api\"' '$toml'"
+run "${GARGS[@]}" --registry other.example.org/qd
+check "  and with other --origin-url options too: kept, its secret files untouched" bash -c \
+  "test $rc = 0 && grep -qx 'url = \"https://moved.example.org/qd\"' '$toml' &&
+   ! grep -q other.example.org '$toml' && ! test -e '$ROOT/etc/quality-data/origin/registry-password'"
 
 exit "$FAILED"

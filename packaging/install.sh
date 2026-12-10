@@ -17,6 +17,29 @@
 #     [--install-docker] [--admin-email ADDRESS [--admin-link]] [--timezone ZONE] [--root DIR] \
 #     [--address IP] [--helper-image REPO@sha256:DIGEST] [--security-updates on|off]
 #
+#   sudo packaging/install.sh --installation ID \
+#     --origin-url https://releases.example.org/qd --origin-auth none|mtls \
+#     --registry registry.example.org:5000/qd [--registry-auth basic|mtls|none \
+#     --registry-username NAME --registry-password-file FILE] \
+#     --index-key index-key.pem --domain APP_DOMAIN --machine-name NAME \
+#     --agent ./quality-data-agent [--certificate signed.pem] [...]
+#
+# The release origin (decision 0033): --bucket and the three ARNs name an S3
+# bucket at AWS read with Roles Anywhere, and its account's ECR (agent.toml
+# [aws], as before). --origin-url names any origin, written as [origin]:
+# s3://bucket[/prefix] (--origin-auth roles-anywhere with the three ARNs
+# and --region, access-key with --access-key-file, none; --origin-endpoint
+# for an S3-compatible service) or https://host[:port]/path (--origin-auth
+# mtls, the enrolment certificate presented, or none); --registry
+# host[:port][/path] any OCI registry (optional with roles-anywhere: the
+# account's ECR), --registry-auth basic|mtls|none (default none, ecr for
+# the account's ECR); --origin-ca-file a private CA both are checked with.
+# Secrets go only to 0600 files under /etc/quality-data/origin/ (an access
+# key file holds TOML access_key_id and secret_access_key; a registry
+# password file its one line), never in agent.toml. aws_signing_helper is
+# installed only for roles-anywhere. The trust is the same whatever the
+# transport: the signed index, the packages' SHA-256, digest-pinned images.
+#
 # --helper-image REPO@sha256:DIGEST names, in agent.toml, the image the agent
 # runs to empty a module's volume before a restore and to write the other
 # machines' names into running containers (and that prepare pulls), when the
@@ -164,7 +187,9 @@ for k in "${!A[@]}"; do
   code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
     version | updater-name | address | helper-image | security-updates | \
-    install-docker | admin-email | admin-link | timezone | root) ;;
+    install-docker | admin-email | admin-link | timezone | root | \
+    origin-url | origin-auth | origin-endpoint | origin-ca-file | access-key-file | \
+    registry | registry-auth | registry-username | registry-password-file) ;;
   *) die "unknown option --$k" ;;
   esac
 done
@@ -192,7 +217,46 @@ if [[ -n "${A[code]:-}" ]]; then
   done <<<"$lines"
   [[ -n "${CODE[index_key_sha256]:-}" ]] || die "the agent read no index key from --code"
 fi
-for k in installation bucket trust-anchor-arn profile-arn role-arn domain machine-name; do
+# The origin: [aws] (--bucket and the ARNs) or [origin] (--origin-url).
+if [[ -n "${A[origin-url]:-}" ]]; then
+  [[ -z "${A[bucket]:-}" ]] || die "--bucket and --origin-url name the origin twice: give one (s3://BUCKET[/prefix])"
+  [[ -n "${A[origin-auth]:-}" ]] || die "--origin-url needs --origin-auth (--help)"
+  case "${A[origin-url]}" in
+  s3://*) [[ "${A[origin-auth]}" =~ ^(roles-anywhere|access-key|none)$ ]] ||
+    die "--origin-auth of an s3:// origin is roles-anywhere, access-key or none" ;;
+  https://*) [[ "${A[origin-auth]}" =~ ^(mtls|none)$ ]] ||
+    die "--origin-auth of an https:// origin is mtls or none" ;;
+  *) die "--origin-url is s3://BUCKET[/prefix] or https://HOST[:PORT]/PATH" ;;
+  esac
+  if [[ "${A[origin-auth]}" == roles-anywhere ]]; then
+    ORIGIN_REQUIRED=(trust-anchor-arn profile-arn role-arn)
+  else
+    for k in trust-anchor-arn profile-arn role-arn; do
+      [[ -z "${A[$k]:-}" ]] || die "--$k is for --origin-auth roles-anywhere only"
+    done
+    ORIGIN_REQUIRED=(registry)
+  fi
+  [[ "${A[origin-auth]}" == roles-anywhere || -z "${A[signing-helper]:-}" ]] ||
+    die "--signing-helper is for --origin-auth roles-anywhere only"
+  [[ "${A[origin-auth]}" != access-key || -n "${A[access-key-file]:-}" ]] ||
+    die "--origin-auth access-key needs --access-key-file"
+  if [[ "${A[registry-auth]:-}" == basic ]]; then
+    [[ -n "${A[registry-username]:-}" && -n "${A[registry-password-file]:-}" ]] ||
+      die "--registry-auth basic needs --registry-username and --registry-password-file"
+  fi
+  for k in access-key-file registry-password-file origin-ca-file; do
+    [[ -z "${A[$k]:-}" || -f "${A[$k]}" ]] || die "--$k ${A[$k]} does not exist"
+  done
+  for k in origin-url origin-endpoint registry registry-auth registry-username region; do
+    [[ "${A[$k]:-}" != *[\"\\]* ]] || die "--$k holds a quote or a backslash"
+  done
+else
+  for k in origin-auth origin-endpoint origin-ca-file access-key-file registry registry-auth registry-username registry-password-file; do
+    [[ -z "${A[$k]:-}" ]] || die "--$k goes with --origin-url (--help)"
+  done
+  ORIGIN_REQUIRED=(bucket trust-anchor-arn profile-arn role-arn)
+fi
+for k in installation "${ORIGIN_REQUIRED[@]}" domain machine-name; do
   [[ -n "${A[$k]:-}" ]] || die "--$k is required (--help)"
 done
 [[ "${A[channel]}" =~ ^(stable|patch)$ ]] || die "--channel is stable or patch"
@@ -416,7 +480,13 @@ for old in qsdk quality-sdk; do
 done
 [[ -L "$BIN/qd" ]] || ln -s quality-data-agent "$BIN/qd"
 helper="${A[signing-helper]:-}"
-if [[ -z "$helper" && ! -x "$BIN/aws_signing_helper" ]]; then
+# Roles Anywhere's helper: for an origin read with it only (an [aws] one, or
+# --origin-auth roles-anywhere; one already installed is kept).
+ROLES_ANYWHERE=yes
+[[ -z "${A[origin-url]:-}" || "${A[origin-auth]}" == roles-anywhere ]] || ROLES_ANYWHERE=
+if [[ -z "$ROLES_ANYWHERE" ]]; then
+  [[ -z "$helper" ]] || die "--signing-helper is for --origin-auth roles-anywhere only"
+elif [[ -z "$helper" && ! -x "$BIN/aws_signing_helper" ]]; then
   helper="$(mktemp)"
   curl -fsSL --proto '=https' "$HELPER_URL" -o "$helper" || fail "could not download aws_signing_helper"
 fi
@@ -429,12 +499,13 @@ fi
 # --- 4. The enrolment ---------------------------------------------------------------
 
 # The release origin moved since the install (decision 0032: the agent
-# followed a signed move, or `qd origin set`): agent.toml's [aws] and the
-# pinned key are the agent's now, kept over what this run was given.
+# followed a signed move, or `qd origin set`): agent.toml's origin ([aws],
+# or [origin] and its subtables), its secrets' files and the pinned key are
+# the agent's now, kept over what this run was given.
 ORIGIN_MOVED=
 if [[ -f "$ETC/origin/state.json" && -f "$ETC/agent.toml" ]] && grep -q '"moved": {' "$ETC/origin/state.json"; then
   ORIGIN_MOVED=yes
-  echo "note: the release origin moved since the install (qd origin show): agent.toml's [aws] and the pinned index key are kept" >&2
+  echo "note: the release origin moved since the install (qd origin show): agent.toml's origin and the pinned index key are kept" >&2
 fi
 if [[ -n "${A[index-key]:-}" && -z "$ORIGIN_MOVED" ]]; then
   [[ -f "${A[index-key]}" ]] || die "${A[index-key]} does not exist"
@@ -457,31 +528,50 @@ fi
 
 # --- 5. agent.toml ---------------------------------------------------------------
 
+# The origin's tables: [aws] as decision 0003 wrote it, or [origin].
+origin_tables() {
+  if [[ -z "${A[origin-url]:-}" ]]; then
+    printf '[aws]\nregion = "%s"\nbucket = "%s"\ntrust_anchor_arn = "%s"\nprofile_arn = "%s"\nrole_arn = "%s"\n' \
+      "${A[region]}" "${A[bucket]}" "${A[trust-anchor-arn]}" "${A[profile-arn]}" "${A[role-arn]}"
+    return
+  fi
+  printf '[origin]\nurl = "%s"\nauth = "%s"\n' "${A[origin-url]}" "${A[origin-auth]}"
+  [[ -z "${A[registry]:-}" ]] || printf 'registry = "%s"\n' "${A[registry]}"
+  [[ -z "${A[registry-auth]:-}" ]] || printf 'registry_auth = "%s"\n' "${A[registry-auth]}"
+  [[ -z "${A[registry-username]:-}" ]] || printf 'registry_username = "%s"\n' "${A[registry-username]}"
+  if [[ "${A[origin-url]}" == s3://* ]]; then
+    printf 'region = "%s"\n' "${A[region]}"
+    [[ -z "${A[origin-endpoint]:-}" ]] || printf 'endpoint = "%s"\n' "${A[origin-endpoint]}"
+  fi
+  [[ -z "${A[origin-ca-file]:-}" ]] || printf 'ca_file = "%s"\n' "$ETC/origin/ca.pem"
+  if [[ "${A[origin-auth]}" == roles-anywhere ]]; then
+    printf '\n[origin.roles_anywhere]\ntrust_anchor_arn = "%s"\nprofile_arn = "%s"\nrole_arn = "%s"\n' \
+      "${A[trust-anchor-arn]}" "${A[profile-arn]}" "${A[role-arn]}"
+  fi
+}
+if [[ -n "$ORIGIN_MOVED" ]]; then
+  # The origin the agent wrote: every line of [aws], [origin], [origin.*].
+  origin_text="$(awk '/^\[/ { keep = ($0 ~ /^\[(aws|origin)\]/ || $0 ~ /^\[origin\./) } keep' "$ETC/agent.toml")"
+  grep -Eq '^\[(aws|origin)\]' <<<"$origin_text" || die "agent.toml names no origin: check it (qd origin show)"
+else
+  origin_text="$(origin_tables)"
+  # The secrets, 0600 root's, beside agent.toml; the CA the origin is
+  # checked with.
+  mkdir -p "$ETC/origin" && chmod 0700 "$ETC/origin"
+  [[ -z "${A[access-key-file]:-}" ]] || install -m 0600 "${A[access-key-file]}" "$ETC/origin/access-key"
+  [[ -z "${A[registry-password-file]:-}" ]] || install -m 0600 "${A[registry-password-file]}" "$ETC/origin/registry-password"
+  [[ -z "${A[origin-ca-file]:-}" ]] || install -m 0644 "${A[origin-ca-file]}" "$ETC/origin/ca.pem"
+fi
 cat >"$ETC/agent.toml.new" <<EOF
 installation = "${A[installation]}"
 channel = "${A[channel]}"
 
-[aws]
-region = "${A[region]}"
-bucket = "${A[bucket]}"
-trust_anchor_arn = "${A[trust-anchor-arn]}"
-profile_arn = "${A[profile-arn]}"
-role_arn = "${A[role-arn]}"
+$origin_text
 
 [api]
 url = "https://${A[machine-name]}/api"
 connect = "127.0.0.1:443"
 EOF
-if [[ -n "$ORIGIN_MOVED" ]]; then
-  # The [aws] lines the agent wrote, in place of the ones above.
-  aws_kept="$(sed -n '/^\[aws\]/,/^\[/{/^\(region\|bucket\|trust_anchor_arn\|profile_arn\|role_arn\|signing_helper\) = /p}' "$ETC/agent.toml")"
-  [[ "$(grep -c . <<<"$aws_kept")" -ge 5 ]] || die "agent.toml's [aws] does not read: check it (qd origin show)"
-  awk -v kept="$aws_kept" '
-    /^\[aws\]/ { print; print kept; skip = 1; next }
-    /^\[/ { skip = 0 }
-    skip && /^(region|bucket|trust_anchor_arn|profile_arn|role_arn|signing_helper) = / { next }
-    { print }' "$ETC/agent.toml.new" >"$ETC/agent.toml.moved" && mv -f "$ETC/agent.toml.moved" "$ETC/agent.toml.new"
-fi
 # The helper image: --helper-image, else the one an earlier run wrote. A TOML
 # root key, so it goes before the first table.
 helper_image="${A[helper-image]:-}"
@@ -491,7 +581,15 @@ fi
 if [[ -n "$helper_image" ]]; then
   sed -i "/^channel = /a helper_image = \"$helper_image\"" "$ETC/agent.toml.new"
 fi
-chmod 0644 "$ETC/agent.toml.new" && mv -f "$ETC/agent.toml.new" "$ETC/agent.toml"
+chmod 0644 "$ETC/agent.toml.new"
+# The agent reads it before it stays (one parser, in Rust).
+[[ ! -f "$ETC/agent.toml" ]] || cp -p "$ETC/agent.toml" "$ETC/agent.toml.before"
+mv -f "$ETC/agent.toml.new" "$ETC/agent.toml"
+if ! "${AGENT[@]}" config >/dev/null; then
+  if [[ -f "$ETC/agent.toml.before" ]]; then mv -f "$ETC/agent.toml.before" "$ETC/agent.toml"; fi
+  die "the agent refuses the agent.toml these options make (see above)"
+fi
+rm -f "$ETC/agent.toml.before"
 
 # --- 6. The core's files beside its versions --------------------------------------
 
