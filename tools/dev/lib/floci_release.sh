@@ -184,3 +184,50 @@ cmd_floci_publish() {
   FLOCI_RELEASE="$toml" QD_DEV_FLOCI_IMAGES="$(dirname "$toml")/images.txt" floci_publish
   say "floci: $(basename "$toml" .toml) published (index s3://$FLOCI_BUCKET/index/stable.json)"
 }
+
+# The signed index's side of qsdk against Floci (decision 0029).
+floci_index_args() {
+  printf '%s\n' --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
+    --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem"
+}
+
+floci_running() {
+  [ -n "$(docker ps -q --filter "name=^$FLOCI\$")" ] || die "Floci is not running: nothing published to withdraw"
+  [ -x "$QSDK" ] || die "no qsdk at $QSDK: cargo build -j 2 -p sdk-cli"
+}
+
+# cmd_floci_withdraw VERSION [REASON] [--purge]: VERSION withdrawn from
+# Floci's signed index with the real qsdk (never offered again, its number
+# never published again); with --purge its packages no version still offered
+# names are deleted. The version made locally ($FD/made/VERSION) is kept.
+cmd_floci_withdraw() {
+  local version="" reason="" purge=() a args
+  for a in "$@"; do
+    case "$a" in
+      --purge) purge=(--purge) ;;
+      *) if [ -z "$version" ]; then version="$a"; else reason="${reason:+$reason }$a"; fi ;;
+    esac
+  done
+  [ -n "$version" ] || die "floci-withdraw VERSION [REASON] [--purge]"
+  floci_running
+  floci_env
+  mapfile -t args < <(floci_index_args)
+  "$QSDK" withdraw "${args[@]}" --reason "${reason:-withdrawn in development}" "${purge[@]}" "$version" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|package|warning|error)' || true
+  floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -e --arg v "$version" 'any(.versions[]?; .version == $v and .withdrawn != null)' >/dev/null 2>&1 ||
+    die "$version is not withdrawn in Floci's index (see $DEV/logs/floci)"
+  say "floci: $version withdrawn"
+}
+
+# cmd_floci_support VERSION DAY|none: VERSION's last supported day in
+# Floci's signed index (YYYY-MM-DD), or none to clear it.
+cmd_floci_support() {
+  local version="${1:-}" until="${2:-}" args
+  [ -n "$version" ] && [ -n "$until" ] || die "floci-support VERSION YYYY-MM-DD|none"
+  floci_running
+  floci_env
+  mapfile -t args < <(floci_index_args)
+  "$QSDK" support "${args[@]}" --until "$until" "$version" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
+}

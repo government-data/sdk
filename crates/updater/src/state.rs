@@ -255,6 +255,10 @@ pub struct State {
     /// What happens inside the phase, in words ("2 flows running").
     #[serde(default)]
     pub progress: Option<String>,
+    /// What the index said of the installed version at the last check
+    /// (decision 0029): none when it does not list it or was not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<Support>,
 }
 
 /// A version the cloud offers.
@@ -263,6 +267,71 @@ pub struct Available {
     pub version: String,
     #[serde(default)]
     pub notes: String,
+    /// It does not wait for the window (decision 0029): the version is
+    /// `urgent`, or the installed one was withdrawn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
+}
+
+/// Whether the installed version is still supported (decision 0029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportStatus {
+    Supported,
+    /// Past its last supported day.
+    Unsupported,
+    /// Withdrawn from the channel by its publisher.
+    Withdrawn,
+}
+
+/// What the index says of the installed version (decision 0029).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Support {
+    pub status: SupportStatus,
+    /// Its last supported day (`YYYY-MM-DD`), when the index sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// Why it was withdrawn, as the publisher wrote it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The newest version the index offers this installation now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_to: Option<String>,
+}
+
+impl Support {
+    /// Whether an administrator is told to move off it.
+    pub fn warns(&self) -> bool {
+        self.status != SupportStatus::Supported
+    }
+
+    /// One line for a person: `withdrawn: <reason>; update to 1.4.3`.
+    pub fn describe(&self, installed: &str) -> String {
+        let mut out = match self.status {
+            SupportStatus::Supported => match &self.until {
+                Some(until) => format!("{installed} is supported until {until}"),
+                None => format!("{installed} is supported"),
+            },
+            SupportStatus::Unsupported => format!(
+                "{installed} is no longer supported (its support ended {})",
+                self.until.as_deref().unwrap_or("?")
+            ),
+            SupportStatus::Withdrawn if self.reason.trim().is_empty() => {
+                format!("{installed} was withdrawn by its publisher")
+            }
+            SupportStatus::Withdrawn => format!(
+                "{installed} was withdrawn by its publisher: {}",
+                self.reason.trim()
+            ),
+        };
+        if self.warns() {
+            match &self.update_to {
+                Some(v) => out.push_str(&format!("; update to {v} (qd update)")),
+                None => out.push_str("; no supported version is offered to it yet"),
+            }
+        }
+        out
+    }
 }
 
 impl State {
@@ -278,6 +347,7 @@ impl State {
             warning: None,
             phase_since: None,
             progress: None,
+            support: None,
         }
     }
 

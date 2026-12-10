@@ -322,12 +322,31 @@ impl Host for AgentHost {
             }
         }
         let skews = module_manifest::skewed(&release);
-        if skews.is_empty() {
+        if !skews.is_empty() {
+            return Err(format!(
+                "a required capability's version differs from its provider's: {}",
+                skews.join("; ")
+            ));
+        }
+        // Each module's range of the core's versions (`requires.core`),
+        // against the core it would run with: refused here, before any
+        // drain, as `qd module add` refuses it (decision 0029 point 3).
+        let installed_core = if release.iter().any(|m| m.name == module_manifest::CORE) {
+            None
+        } else {
+            self.adapters
+                .compose
+                .manifest(module_manifest::CORE)
+                .ok()
+                .flatten()
+        };
+        let unmet = module_manifest::core_unmet_in_release(&release, installed_core.as_ref());
+        if unmet.is_empty() {
             Ok(())
         } else {
             Err(format!(
-                "a required capability's version differs from its provider's: {}",
-                skews.join("; ")
+                "a module requires another version of the core: {}",
+                unmet.join("; ")
             ))
         }
     }

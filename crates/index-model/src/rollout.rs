@@ -34,18 +34,71 @@ impl Rollout {
     }
 }
 
+/// What the index says of the version an installation runs (decision 0029).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Support {
+    /// Supported; `until` its last supported day, when one is set.
+    Supported { until: Option<String> },
+    /// Its last supported day (`until`) has passed.
+    Unsupported { until: String },
+    /// Withdrawn: `reason` as the publisher wrote it.
+    Withdrawn {
+        at: String,
+        reason: String,
+        until: Option<String>,
+    },
+    /// The index does not list it (a development version, say).
+    Unlisted,
+}
+
+impl Support {
+    /// Whether an administrator should be told to move off it.
+    pub fn warns(&self) -> bool {
+        matches!(self, Self::Unsupported { .. } | Self::Withdrawn { .. })
+    }
+}
+
 impl Index {
     /// The version this installation goes to, if any: the newest one that is
     /// newer than `installed`, may be applied on it (`upgrade_from`), is not
-    /// paused, and whose rollout reaches the installation. Never an older or
-    /// equal version, whatever the index says.
+    /// paused nor withdrawn, and whose rollout reaches the installation.
+    /// Never an older or equal version, whatever the index says.
+    ///
+    /// An installation on a withdrawn version is not held back by the
+    /// rollout (decision 0029): the rollout spares installations that are
+    /// well where they are, and a withdrawn version is not.
     pub fn offer(&self, installed: &Version, installation: &str) -> Option<&PlatformVersion> {
+        let leaving = self
+            .versions
+            .iter()
+            .any(|v| v.version == *installed && v.withdrawn.is_some());
         self.versions
             .iter()
             .filter(|v| v.version > *installed)
             .filter(|v| v.upgrade_from.matches(installed))
-            .filter(|v| !v.paused)
-            .filter(|v| v.rollout.includes(installation))
+            .filter(|v| !v.paused && v.withdrawn.is_none())
+            .filter(|v| leaving || v.rollout.includes(installation))
             .max_by(|a, b| a.version.cmp(&b.version))
+    }
+
+    /// What the index says of `installed` on `today` (UTC, `YYYY-MM-DD`):
+    /// a version is unsupported from the day after its `supported_until`.
+    pub fn support(&self, installed: &Version, today: &str) -> Support {
+        let Some(v) = self.versions.iter().find(|v| v.version == *installed) else {
+            return Support::Unlisted;
+        };
+        let until = v.supported_until.clone();
+        if let Some(w) = &v.withdrawn {
+            return Support::Withdrawn {
+                at: w.at.clone(),
+                reason: w.reason.clone(),
+                until,
+            };
+        }
+        match until {
+            // Both are `YYYY-MM-DD`: their order is the days' order.
+            Some(until) if today > until.as_str() => Support::Unsupported { until },
+            until => Support::Supported { until },
+        }
     }
 }

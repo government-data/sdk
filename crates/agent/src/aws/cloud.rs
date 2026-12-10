@@ -179,7 +179,8 @@ impl Cloud for AwsCloud {
     /// credential to pull its images.
     fn check(&self, installed_version: &str) -> Result<Offer, CloudError> {
         let index = self.index.read(&self.bucket)?;
-        let mut o = offer(&index, installed_version, &self.installation)?;
+        let today = chrono::Utc::now().date_naive().to_string();
+        let mut o = offer(&index, installed_version, &self.installation, &today)?;
         if is_newer(&o.version, installed_version) {
             let auth = self.ecr.authorization().map_err(registry)?;
             o.registry = Some((auth.host, auth.user, auth.password));

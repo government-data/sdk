@@ -93,6 +93,8 @@ impl Cloud for Fakes {
             packages: Vec::new(),
             notes: String::new(),
             registry: None,
+            urgent: false,
+            support: None,
         })
     }
     fn report(&self, _o: &Outcome) {}

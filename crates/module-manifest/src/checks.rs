@@ -116,6 +116,36 @@ pub fn core_unmet(module: &Manifest, installed: &[Manifest]) -> Option<String> {
     }
 }
 
+/// The modules of one release whose range of the core's versions
+/// (`requires.core`) the core they would run with does not meet: the
+/// release's own core, or `installed_core` when the release does not carry
+/// one. One line each; empty when every range holds. The agent checks it
+/// before an update drains anything, as `qd module add` checks
+/// [`core_unmet`].
+pub fn core_unmet_in_release(
+    release: &[Manifest],
+    installed_core: Option<&Manifest>,
+) -> Vec<String> {
+    let core = release.iter().find(|m| m.name == CORE).or(installed_core);
+    release
+        .iter()
+        .filter_map(|m| {
+            let range = m.requires.core.as_ref()?;
+            Some(match core {
+                None => format!(
+                    "{} {} requires the core {range}: none is installed nor in the release",
+                    m.name, m.version
+                ),
+                Some(core) if !range.matches(&core.version) => format!(
+                    "{} {} requires the core {range}, and the core would be {}",
+                    m.name, m.version, core.version
+                ),
+                Some(_) => return None,
+            })
+        })
+        .collect()
+}
+
 /// The modules of one release that require a capability at a version the
 /// release's providers of it carry at other versions only (decision 0011's
 /// Trino lockstep: `query-trino` requires `trino-cluster` at the Trino
