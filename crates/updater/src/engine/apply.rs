@@ -162,6 +162,10 @@ pub(super) fn verify(
                 host.now(),
             );
             s.installed_version = target.version.clone();
+            // The support read was the previous version's: unknown until
+            // the cloud is asked again, at the next round.
+            s.support = None;
+            s.last_check = None;
             s.available = None;
             s.failed.retain(|v| v != &target.version);
             s.phase = Phase::Idle;
