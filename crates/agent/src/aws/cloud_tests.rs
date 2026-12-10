@@ -9,16 +9,19 @@ use chrono::Utc;
 use sha2::{Digest, Sha256};
 use updater::state::OutcomeKind;
 
-use super::super::ecr::RegistryAuth;
 use super::super::index::tests::{index, reader, serving};
 use super::*;
+use crate::source::images::{EcrSource, PullCredential};
+use crate::source::store::S3Store;
+use aws_client::client::Bucket;
+use aws_client::ecr::Ecr;
 use aws_client::fake::{account, FakeAws};
 
 /// Remembers what it was asked to pull.
 #[derive(Clone, Default)]
 struct Recorder(Rc<RefCell<Vec<String>>>);
 impl ImagePuller for Recorder {
-    fn pull(&self, _auth: &RegistryAuth, images: &[String]) -> Result<(), String> {
+    fn pull(&self, _auth: &PullCredential, images: &[String]) -> Result<(), String> {
         self.0.borrow_mut().extend(images.iter().cloned());
         Ok(())
     }
@@ -31,8 +34,15 @@ fn cloud(aws: &FakeAws, name: &str) -> (AwsCloud, Recorder) {
     let recorder = Recorder::default();
     let cloud = AwsCloud {
         installation: "inst-0001".into(),
-        bucket: Bucket::new(account.clone(), "releases"),
-        ecr: Ecr::new(account),
+        store: Box::new(S3Store::new(
+            Bucket::new(account.clone(), "releases"),
+            "releases",
+            "",
+        )),
+        images: Box::new(EcrSource {
+            ecr: Ecr::new(account),
+            ca: None,
+        }),
         agents_dir: index.seen.parent().unwrap().join("agents"),
         index,
         packages_dir,

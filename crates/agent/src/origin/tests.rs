@@ -1,5 +1,6 @@
-//! The release origin's move (decision 0032): noted, probed, switched,
-//! kept on a failed probe, undone when cut halfway, reverted.
+//! The release origin's move (decisions 0032 and 0033): noted, probed,
+//! switched, kept on a failed probe, undone when cut halfway, reverted; in
+//! the AWS form and the generic one.
 
 use std::cell::RefCell;
 
@@ -11,7 +12,10 @@ use serde_json::json;
 
 use super::probe::{probe_in, Ask, Probed};
 use super::*;
-use crate::aws::ecr::RegistryAuth;
+use crate::source::images::{EcrSource, OciSource, PullCredential};
+use crate::source::store::{HttpsStore, S3Store};
+use aws_client::client::Bucket;
+use aws_client::ecr::Ecr;
 use aws_client::fake::{account, FakeAws};
 
 const HELPER: &str =
@@ -66,7 +70,28 @@ fn cleanup(paths: &Paths) {
     let _ = std::fs::remove_dir_all(paths.host_root());
 }
 
-fn target(key_seed: Option<u8>) -> Origin {
+fn target(key_seed: Option<u8>) -> ReleaseOrigin {
+    ReleaseOrigin::from_legacy(&legacy_target(key_seed))
+}
+
+/// An HTTPS origin and a generic registry (decision 0033).
+fn https_target(key_seed: Option<u8>) -> ReleaseOrigin {
+    ReleaseOrigin {
+        url: "https://releases.example.org/qd".into(),
+        auth: "mtls".into(),
+        registry: "registry.example.org:5000/qd".into(),
+        registry_auth: "basic".into(),
+        registry_username: "puller".into(),
+        region: None,
+        endpoint: None,
+        roles_anywhere: None,
+        index_key: key_seed.map(pem),
+        at: "2026-12-10T12:00:00Z".into(),
+        note: "off AWS".into(),
+    }
+}
+
+fn legacy_target(key_seed: Option<u8>) -> Origin {
     Origin {
         region: "eu-west-1".into(),
         bucket: "gd-releases-222222222222".into(),
@@ -79,10 +104,15 @@ fn target(key_seed: Option<u8>) -> Origin {
     }
 }
 
-fn index_with(moved: Option<&Origin>) -> Index {
+/// An index announcing `moved`: in the AWS form when it is one (as `qsdk`
+/// writes it), else in the generic form.
+fn index_with(moved: Option<&ReleaseOrigin>) -> Index {
+    let legacy = moved.and_then(ReleaseOrigin::legacy);
+    let generic = moved.filter(|_| legacy.is_none());
     let v = json!({
         "format": 1, "channel": "stable", "sequence": 42,
-        "published_at": "2026-12-10T10:00:00Z", "versions": [], "moved_to": moved,
+        "published_at": "2026-12-10T10:00:00Z", "versions": [], "moved_to": legacy,
+        "moved_to_origin": generic,
     });
     serde_json::from_value(v).unwrap()
 }
@@ -96,8 +126,8 @@ struct Answer {
 }
 
 impl Prober for Answer {
-    fn probe(&self, target: &Origin) -> Result<Probed, String> {
-        self.probed.borrow_mut().push(target.bucket.clone());
+    fn probe(&self, target: &ReleaseOrigin) -> Result<Probed, String> {
+        self.probed.borrow_mut().push(target.url.clone());
         if let Some(why) = &self.fail {
             return Err(why.clone());
         }
@@ -106,12 +136,15 @@ impl Prober for Answer {
             versions: 1,
             lists_installed: true,
             registry: "222222222222.dkr.ecr.eu-west-1.amazonaws.com".into(),
-            auth: RegistryAuth {
-                host: "222222222222.dkr.ecr.eu-west-1.amazonaws.com".into(),
-                user: "AWS".into(),
-                password: "temporary".into(),
+            registry_kind: "ecr",
+            auth: PullCredential {
+                registry: "222222222222.dkr.ecr.eu-west-1.amazonaws.com".into(),
+                login: Some(("AWS".into(), "temporary".into())),
+                expires_at: None,
+                client: None,
+                ca: None,
             },
-            report: "reports/inst-0001/x.json".into(),
+            report: Some("reports/inst-0001/x.json".into()),
             helper_image: "h".into(),
         })
     }
@@ -121,7 +154,7 @@ impl Prober for Answer {
     }
 }
 
-fn announce(paths: &Paths, t: &Origin) {
+fn announce(paths: &Paths, t: &ReleaseOrigin) {
     note_index(paths, &index_with(Some(t)));
 }
 
@@ -208,7 +241,14 @@ fn a_probed_move_switches_with_the_old_files_kept() {
         !paths.index_seen().exists(),
         "the new origin counts on its own"
     );
-    // The rest of agent.toml kept; the helper image follows the registry.
+    // Written in the new form; the rest of agent.toml kept; the helper
+    // image follows the registry.
+    assert!(!config.legacy_aws);
+    let text = std::fs::read_to_string(paths.config_file()).unwrap();
+    assert!(
+        text.contains("[origin]") && !text.contains("[aws]"),
+        "{text}"
+    );
     assert_eq!(config.installation, "inst-0001");
     assert_eq!(config.api.unwrap().url, "https://qd-master/api");
     assert!(config
@@ -316,7 +356,7 @@ fn a_switch_cut_halfway_is_undone_at_the_next_round() {
     )
     .unwrap();
     let (config, _) = current(&paths).unwrap();
-    let half = rewrite_aws(&agent_toml(), &t, &config).unwrap();
+    let half = rewrite_origin(&agent_toml(), &t, &config, None).unwrap();
     std::fs::write(paths.config_file(), half).unwrap();
     std::fs::remove_file(paths.index_seen()).unwrap();
 
@@ -341,52 +381,133 @@ fn a_switch_cut_halfway_is_undone_at_the_next_round() {
 #[test]
 fn agent_toml_changes_only_the_origin() {
     let config = Config::parse(&agent_toml()).unwrap();
-    let mut other_helper = agent_toml();
-    other_helper = other_helper.replace(HELPER, "mirror.example:5000/tools/bb@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
-    let out = rewrite_aws(&agent_toml(), &target(None), &config).unwrap();
+    let out = rewrite_origin(&agent_toml(), &target(None), &config, None).unwrap();
+    let c = Config::parse(&out).unwrap();
+    assert!(!c.legacy_aws);
+    assert!(c.origin.release_origin(None).same_place(&target(None)));
+    assert_eq!(c.installation, config.installation);
+    assert_eq!(c.api, config.api);
     let original = agent_toml();
-    let diff: Vec<_> = original
+    let kept: Vec<_> = original
         .lines()
-        .zip(out.lines())
-        .filter(|(a, b)| a != b)
-        .collect();
-    assert_eq!(
-        diff.len(),
-        6,
-        "five [aws] lines and the helper image: {diff:?}"
-    );
+        .filter(|l| out.lines().any(|o| o == *l))
+        .collect::<Vec<_>>();
+    assert!(kept.contains(&"[api]") && kept.contains(&"installation = \"inst-0001\""));
+    assert!(c
+        .helper_image
+        .unwrap()
+        .starts_with("222222222222.dkr.ecr.eu-west-1.amazonaws.com/quality-data/tools/busybox@"));
     // A helper image outside the old registry stays.
-    let c2 = Config::parse(&other_helper).unwrap();
-    let out2 = rewrite_aws(&other_helper, &target(None), &c2).unwrap();
+    let other = agent_toml().replace(
+        HELPER,
+        "mirror.example:5000/tools/bb@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    );
+    let c2 = Config::parse(&other).unwrap();
+    let out2 = rewrite_origin(&other, &https_target(None), &c2, None).unwrap();
     assert!(out2.contains("mirror.example:5000/tools/bb@"));
-    // A file without an [aws] key is not guessed at.
-    let short = agent_toml().replace("bucket = \"quality-data-releases-111111111111\"\n", "");
-    assert!(rewrite_aws(&short, &target(None), &config)
-        .unwrap_err()
-        .contains("aws.bucket"));
+    // To a generic registry the default image's prefix follows.
+    let out3 = rewrite_origin(&agent_toml(), &https_target(None), &config, None).unwrap();
+    let c3 = Config::parse(&out3).unwrap();
+    assert!(c3
+        .helper_image
+        .unwrap()
+        .starts_with("registry.example.org:5000/qd/tools/busybox@"));
+    assert_eq!(c3.origin.url, "https://releases.example.org/qd");
+    // A CA file given; a value agent.toml cannot keep is refused.
+    let out4 = rewrite_origin(
+        &agent_toml(),
+        &https_target(None),
+        &config,
+        Some(&Some("/etc/quality-data/origin/ca.pem".into())),
+    )
+    .unwrap();
+    assert!(out4.contains("ca_file = \"/etc/quality-data/origin/ca.pem\""));
+    let mut bad = https_target(None);
+    bad.note = String::new();
+    bad.registry_username = "pu\"ller".into();
+    assert!(rewrite_origin(&agent_toml(), &bad, &config, None).is_err());
 }
 
 #[test]
 fn options_replace_the_current_values() {
     let config = Config::parse(&agent_toml()).unwrap();
     let here = of_config(&config, Some(pem(1)));
-    let args: Vec<String> = ["--bucket", "other-bucket", "--index-key", "k.pem"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let o = cli::parse_target(here.clone(), &args, |_| Ok(pem(9))).unwrap();
-    assert_eq!(o.bucket, "other-bucket");
-    assert_eq!(o.region, "us-east-1");
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let (o, _) = cli::parse_target(
+        here.clone(),
+        &args(&["--bucket", "other-bucket", "--index-key", "k.pem"]),
+        |_| Ok(pem(9)),
+    )
+    .unwrap();
+    assert_eq!(o.url, "s3://other-bucket");
+    assert_eq!(o.region.as_deref(), Some("us-east-1"));
     assert_eq!(o.index_key, Some(pem(9)));
-    let none = cli::parse_target(here.clone(), &[], |_| unreachable!()).unwrap();
+    let (none, _) = cli::parse_target(here.clone(), &[], |_| unreachable!()).unwrap();
     assert!(none.same_place(&here) && none.index_key.is_none());
+    // To HTTPS with mTLS and a basic registry: the ARNs and region go.
+    let pw = std::env::temp_dir().join(format!("agent-origin-pw-{}", std::process::id()));
+    std::fs::write(&pw, "s3cret\n").unwrap();
+    let (h, given) = cli::parse_target(
+        here.clone(),
+        &args(&[
+            "--url",
+            "https://releases.example.org/qd",
+            "--auth",
+            "mtls",
+            "--registry",
+            "registry.example.org:5000/qd",
+            "--registry-auth",
+            "basic",
+            "--registry-username",
+            "puller",
+            "--registry-password-file",
+            pw.to_str().unwrap(),
+            "--ca-file",
+            "/etc/ca.pem",
+        ]),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    std::fs::remove_file(&pw).unwrap();
+    assert!(h.same_place(&https_target(None)), "{h:?}");
+    assert_eq!(h.region, None);
+    assert_eq!(h.roles_anywhere, None);
+    assert_eq!(given.secrets.registry_password.as_deref(), Some("s3cret"));
+    assert_eq!(given.ca_file, Some(Some("/etc/ca.pem".into())));
+    // And back to the account's ECR.
+    let (back, _) = cli::parse_target(
+        h,
+        &args(&[
+            "--url",
+            "s3://quality-data-releases-111111111111",
+            "--auth",
+            "roles-anywhere",
+            "--region",
+            "us-east-1",
+            "--registry",
+            "ecr",
+            "--trust-anchor-arn",
+            "arn:aws:rolesanywhere:us-east-1:111111111111:trust-anchor/a",
+            "--profile-arn",
+            "arn:aws:rolesanywhere:us-east-1:111111111111:profile/p",
+            "--role-arn",
+            "arn:aws:iam::111111111111:role/quality-data-installation",
+        ]),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert!(back.same_place(&here));
     for bad in [
         vec!["--bucket"],
         vec!["--colour", "x"],
         vec!["--region", "Bad Region"],
+        vec!["--url", "https://x.example/qd"],
+        vec!["--auth", "mtls"],
     ] {
-        let args: Vec<String> = bad.iter().map(|s| s.to_string()).collect();
-        assert!(cli::parse_target(here.clone(), &args, |_| Ok(String::new())).is_err());
+        assert!(
+            cli::parse_target(here.clone(), &args(&bad), |_| Ok(String::new())).is_err(),
+            "{bad:?}"
+        );
     }
 }
 
@@ -425,6 +546,17 @@ fn new_origin(seed: u8, registry_account: &str) -> FakeAws {
     aws
 }
 
+fn s3(aws: &FakeAws) -> S3Store {
+    S3Store::new(Bucket::new(account(aws), "gd"), "gd", "")
+}
+
+fn ecr(aws: &FakeAws) -> EcrSource {
+    EcrSource {
+        ecr: Ecr::new(account(aws)),
+        ca: None,
+    }
+}
+
 fn ask(pinned: &index_model::IndexKey) -> Ask<'_> {
     Ask {
         channel: index_model::Channel::Stable,
@@ -439,32 +571,176 @@ fn ask(pinned: &index_model::IndexKey) -> Ask<'_> {
 fn the_probe_verifies_the_new_index_with_the_announced_key() {
     let pinned = index_model::IndexKey::from_public_key_pem(&pem(1)).unwrap();
     let aws = new_origin(9, "222222222222");
-    let p = probe_in(account(&aws), &ask(&pinned), &target(Some(9))).unwrap();
+    let p = probe_in(&s3(&aws), &ecr(&aws), &ask(&pinned), &target(Some(9))).unwrap();
     assert_eq!(p.sequence, 1);
     assert!(!p.lists_installed);
-    assert!(p.report.starts_with("reports/inst-0001/"));
+    assert!(p.report.unwrap().starts_with("reports/inst-0001/"));
     // Signed by another key than the announced one: refused.
     let aws = new_origin(7, "222222222222");
-    let err = probe_in(account(&aws), &ask(&pinned), &target(Some(9))).unwrap_err();
+    let err = probe_in(&s3(&aws), &ecr(&aws), &ask(&pinned), &target(Some(9))).unwrap_err();
     assert!(
         err.contains("does not verify with the announced key"),
         "{err}"
     );
     // No key announced: the pinned one must verify it.
     let aws = new_origin(9, "222222222222");
-    let err = probe_in(account(&aws), &ask(&pinned), &target(None)).unwrap_err();
+    let err = probe_in(&s3(&aws), &ecr(&aws), &ask(&pinned), &target(None)).unwrap_err();
     assert!(err.contains("pinned key"), "{err}");
     let aws = new_origin(1, "222222222222");
-    assert!(probe_in(account(&aws), &ask(&pinned), &target(None)).is_ok());
+    assert!(probe_in(&s3(&aws), &ecr(&aws), &ask(&pinned), &target(None)).is_ok());
 }
 
 #[test]
 fn the_probe_refuses_a_registry_of_another_account_and_a_bucket_it_cannot_read() {
     let pinned = index_model::IndexKey::from_public_key_pem(&pem(1)).unwrap();
     let aws = new_origin(9, "333333333333");
-    let err = probe_in(account(&aws), &ask(&pinned), &target(Some(9))).unwrap_err();
+    let err = probe_in(&s3(&aws), &ecr(&aws), &ask(&pinned), &target(Some(9))).unwrap_err();
     assert!(err.contains("not the account its role names"), "{err}");
     let empty = FakeAws::default();
-    let err = probe_in(account(&empty), &ask(&pinned), &target(Some(9))).unwrap_err();
+    let err = probe_in(&s3(&empty), &ecr(&empty), &ask(&pinned), &target(Some(9))).unwrap_err();
     assert!(err.contains("index/stable.json"), "{err}");
+}
+
+// --- the generic form (decision 0033) ---
+
+#[test]
+fn a_generic_move_switches_with_its_secrets_and_reverts_to_the_aws_form() {
+    let paths = installation("generic");
+    let t = https_target(Some(9));
+    announce(&paths, &t);
+    let state = OriginFiles::new(&paths).load().unwrap();
+    assert_eq!(state.announced.as_ref(), Some(&t));
+    // By hand, as `qd origin set` does, with the registry's password.
+    let given = Given {
+        secrets: crate::source::secrets::Secrets {
+            access_key: None,
+            registry_password: Some("s3cret".into()),
+        },
+        ca_file: Some(Some("/etc/quality-data/origin/ca.pem".into())),
+    };
+    let moved = switch_given(&paths, &t, BY_HAND, &given).unwrap();
+    assert_eq!(moved.to.url, t.url);
+    let (config, now) = current(&paths).unwrap();
+    assert!(now.same_place(&t));
+    assert_eq!(config.origin.registry_username, "puller");
+    assert_eq!(
+        config.origin.ca_file.as_deref(),
+        Some(std::path::Path::new("/etc/quality-data/origin/ca.pem"))
+    );
+    let pw = crate::source::secrets::registry_password_file(&paths);
+    assert_eq!(std::fs::read_to_string(&pw).unwrap(), "s3cret\n");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(&pw).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Shown and reported without a secret: url, auth, registry.
+    let r = report(&paths).unwrap();
+    assert_eq!(r["current"]["url"], "https://releases.example.org/qd");
+    assert_eq!(r["current"]["auth"], "mtls");
+    assert_eq!(r["current"]["registry"], "registry.example.org:5000/qd");
+    assert_eq!(r["current"]["registry_auth"], "basic");
+    assert!(r["current"].get("bucket").is_none());
+    assert_eq!(
+        r["moved"]["from"]["bucket"],
+        "quality-data-releases-111111111111"
+    );
+    let shown = format!("{}{}", r, cli::show(&paths).unwrap());
+    assert!(
+        !shown.contains("s3cret") && !shown.contains("arn:aws"),
+        "{shown}"
+    );
+    // Back: the [aws] file as it was, the password file gone again.
+    revert(&paths).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(paths.config_file()).unwrap(),
+        agent_toml()
+    );
+    assert!(!pw.exists(), "it did not exist before the move");
+    // And forward again: the password comes back with the rest.
+    revert(&paths).unwrap();
+    assert_eq!(std::fs::read_to_string(&pw).unwrap(), "s3cret\n");
+    cleanup(&paths);
+}
+
+/// A state file written by an agent of decision 0032 (the AWS form) is
+/// read, and a move it declined stays declined.
+#[test]
+fn a_state_file_of_the_aws_form_is_read() {
+    let paths = installation("state-0032");
+    let old = legacy_target(Some(9));
+    let fp = old.fingerprint();
+    let json = serde_json::json!({
+        "announced": old,
+        "moved": {"fingerprint": "f", "at": "t", "how": "announced", "from": old, "to": old},
+        "failed": {"fingerprint": "f", "at": "t", "reason": "r", "target": old},
+        "declined": [fp],
+    });
+    let files = OriginFiles::new(&paths);
+    std::fs::create_dir_all(files.dir()).unwrap();
+    std::fs::write(files.state_file(), json.to_string()).unwrap();
+    let state = files.load().unwrap();
+    assert_eq!(state.announced, Some(target(Some(9))));
+    assert_eq!(state.moved.unwrap().to, target(Some(9)));
+    assert_eq!(target(Some(9)).fingerprint(), fp);
+    // The same move announced again: declined.
+    announce(&paths, &target(Some(9)));
+    let prober = Answer::default();
+    assert_eq!(round(&paths, &prober, Utc::now()), Round::Nothing);
+    cleanup(&paths);
+}
+
+/// An HTTPS origin probed: its index verified whatever the transport, no
+/// report (read-only), an anonymous registry.
+#[test]
+fn an_https_origin_is_probed_without_a_report_and_a_tampered_index_is_refused() {
+    let pinned = index_model::IndexKey::from_public_key_pem(&pem(1)).unwrap();
+    let index = serde_json::to_vec(&json!({
+        "format": 1, "channel": "stable", "sequence": 3,
+        "published_at": "2026-12-10T10:00:00Z", "versions": [],
+    }))
+    .unwrap();
+    let serve = |body: &[u8], sig: &str| {
+        let fake = FakeAws::default();
+        fake.answer("GET /qd/index/stable.json", 200, body);
+        fake.answer("GET /qd/index/stable.json.sig", 200, sig.as_bytes());
+        HttpsStore {
+            base: "https://releases.example.org/qd".into(),
+            transport: Box::new(fake),
+        }
+    };
+    let mut t = https_target(Some(9));
+    t.registry_auth = String::new();
+    t.registry_username = String::new();
+    let anon = OciSource {
+        registry: t.registry.clone(),
+        login: None,
+        client: None,
+        ca: None,
+    };
+    let p = probe_in(&serve(&index, &signed(&index, 9)), &anon, &ask(&pinned), &t).unwrap();
+    assert_eq!(p.sequence, 3);
+    assert_eq!(p.report, None);
+    assert_eq!(p.registry_kind, "none");
+    let mut tampered = index.clone();
+    let at = tampered.len() - 2;
+    tampered[at] = b' ';
+    let err = probe_in(
+        &serve(&tampered, &signed(&index, 9)),
+        &anon,
+        &ask(&pinned),
+        &t,
+    )
+    .unwrap_err();
+    assert!(err.contains("does not verify"), "{err}");
+    // A move that cannot be used is refused before anything is read.
+    let mut bad = t.clone();
+    bad.auth = "roles-anywhere".into();
+    assert!(probe_in(
+        &serve(&index, &signed(&index, 9)),
+        &anon,
+        &ask(&pinned),
+        &bad
+    )
+    .is_err());
 }

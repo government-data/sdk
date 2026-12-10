@@ -17,7 +17,13 @@ use crate::IndexError;
 /// agent never takes it either; the new fields only add what a newer agent
 /// tells its installation. So is the index's `moved_to` (decision 0032): an
 /// older agent ignores it and keeps reading this origin, which the publisher
-/// keeps serving until every installation has moved.
+/// keeps serving until every installation has moved. So is its generic form
+/// `moved_to_origin` (decision 0033): an agent of decision 0032 ignores it
+/// (its `moved_to` stays absent when the new origin is not of the AWS form,
+/// which it could not follow), an agent of 0033 prefers it. It is checked
+/// where it is acted on (the agent's probe, `qsdk origin move`), not here:
+/// an authentication kind a later SDK adds must not make an agent refuse
+/// the whole index.
 pub const FORMAT: u32 = 1;
 
 /// A channel's index: `index/<channel>.json`.
@@ -37,6 +43,10 @@ pub struct Index {
     /// origin and its announced key are as trusted as this index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<Origin>,
+    /// The move in its generic form (decision 0033): any store, any
+    /// registry. Preferred to `moved_to` when both are there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to_origin: Option<crate::ReleaseOrigin>,
 }
 
 /// A release origin (decision 0032): the release bucket, its region and
@@ -230,6 +240,18 @@ impl Index {
                 .map_err(|e| invalid(format!("moved_to: {e}")))?;
         }
         Ok(())
+    }
+}
+
+impl Index {
+    /// The move this index announces, generic: `moved_to_origin`, else
+    /// `moved_to` in its generic form.
+    pub fn announced_move(&self) -> Option<crate::ReleaseOrigin> {
+        self.moved_to_origin.clone().or_else(|| {
+            self.moved_to
+                .as_ref()
+                .map(crate::ReleaseOrigin::from_legacy)
+        })
     }
 }
 

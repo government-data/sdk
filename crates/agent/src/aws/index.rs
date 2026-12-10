@@ -12,7 +12,8 @@ use semver::Version;
 use updater::engine::{CloudError, Offer, OfferedAgent, OfferedPackage};
 use updater::state::{Module, Modules, Support, SupportStatus};
 
-use super::client::{AwsError, Bucket};
+use super::client::AwsError;
+use crate::source::store::OriginStore;
 
 /// The channel's name, as its key in the bucket.
 pub fn channel_name(channel: Channel) -> &'static str {
@@ -37,7 +38,7 @@ pub struct IndexReader {
 impl IndexReader {
     /// The index, verified, of this channel, and not a replay. Its sequence
     /// is kept before it is used.
-    pub fn read(&self, bucket: &Bucket) -> Result<Index, CloudError> {
+    pub fn read(&self, bucket: &dyn OriginStore) -> Result<Index, CloudError> {
         let name = channel_name(self.channel);
         let key = format!("index/{name}.json");
         let bytes = bucket.get(&key).map_err(cloud)?;

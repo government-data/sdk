@@ -1,9 +1,10 @@
 //! The release origin and its move (decision 0032).
 //!
 //! The origin is where the installation reads its signed index, packages
-//! and images: the release bucket and its region, the IAM Roles Anywhere
-//! names its enrolment certificate is traded with there (`[aws]` of
-//! `agent.toml`), the registry of that account, and the index public key
+//! and images (`[origin]` of `agent.toml`, decision 0033; `[aws]` before
+//! it): the store (an S3 bucket and prefix, or an HTTPS base) and how it is
+//! reached (Roles Anywhere, an access key, the enrolment certificate, or
+//! nothing), the OCI registry and its login, and the index public key
 //! pinned at enrolment (`index-key.pem`).
 //!
 //! A publisher moves it by writing a `moved_to` into the current index
@@ -23,7 +24,7 @@
 //! also keeps the agent from taking the same announced move again.
 //!
 //! Nothing here prints an ARN or a credential: an origin is shown by its
-//! bucket, region, registry host and key fingerprint.
+//! URL, its authentication kind, its registry and the key's fingerprint.
 
 pub mod cli;
 pub mod probe;
@@ -31,7 +32,7 @@ pub mod probe;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use index_model::{Index, Origin};
+use index_model::{Index, Origin, ReleaseOrigin};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -50,7 +51,8 @@ pub const REVERTED: &str = "reverted";
 #[serde(default)]
 pub struct OriginState {
     /// The move the index last read announces, not taken yet.
-    pub announced: Option<Origin>,
+    #[serde(deserialize_with = "any_origin_opt")]
+    pub announced: Option<ReleaseOrigin>,
     /// The last move taken.
     pub moved: Option<Moved>,
     /// The last attempt that failed: the origin was kept.
@@ -68,8 +70,10 @@ pub struct Moved {
     pub at: String,
     /// [`ANNOUNCED`], [`BY_HAND`] or [`REVERTED`].
     pub how: String,
-    pub from: Origin,
-    pub to: Origin,
+    #[serde(deserialize_with = "any_origin")]
+    pub from: ReleaseOrigin,
+    #[serde(deserialize_with = "any_origin")]
+    pub to: ReleaseOrigin,
 }
 
 /// An attempt that failed, the origin kept.
@@ -78,7 +82,36 @@ pub struct Failed {
     pub fingerprint: String,
     pub at: String,
     pub reason: String,
-    pub target: Origin,
+    #[serde(deserialize_with = "any_origin")]
+    pub target: ReleaseOrigin,
+}
+
+/// An origin as a state file of decision 0032 (the AWS form) or 0033 wrote
+/// it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AnyOrigin {
+    Generic(ReleaseOrigin),
+    Legacy(Origin),
+}
+
+impl From<AnyOrigin> for ReleaseOrigin {
+    fn from(o: AnyOrigin) -> Self {
+        match o {
+            AnyOrigin::Generic(g) => g,
+            AnyOrigin::Legacy(l) => ReleaseOrigin::from_legacy(&l),
+        }
+    }
+}
+
+fn any_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ReleaseOrigin, D::Error> {
+    AnyOrigin::deserialize(d).map(Into::into)
+}
+
+fn any_origin_opt<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ReleaseOrigin>, D::Error> {
+    Option::<AnyOrigin>::deserialize(d).map(|o| o.map(Into::into))
 }
 
 /// The journal of a switch under way.
@@ -119,13 +152,22 @@ impl OriginFiles {
         self.dir().join("switching.json")
     }
 
-    /// The files a switch changes: agent.toml, the pinned key and the last
-    /// sequence accepted (the new origin's index counts on its own).
-    fn changed(&self) -> [(PathBuf, &'static str); 3] {
+    /// The files a switch changes: agent.toml, the pinned key, the last
+    /// sequence accepted (the new origin's index counts on its own) and the
+    /// origin's secrets (decision 0033).
+    fn changed(&self) -> [(PathBuf, &'static str); 5] {
         [
             (self.paths.config_file(), "agent.toml"),
             (self.paths.index_key(), "index-key.pem"),
             (self.paths.index_seen(), "index-seen.json"),
+            (
+                crate::source::secrets::access_key_file(&self.paths),
+                "access-key",
+            ),
+            (
+                crate::source::secrets::registry_password_file(&self.paths),
+                "registry-password",
+            ),
         ]
     }
 
@@ -144,8 +186,9 @@ impl OriginFiles {
     }
 }
 
-/// The origin in use: `[aws]` of agent.toml and the pinned key.
-pub fn current(paths: &Paths) -> Result<(Config, Origin), String> {
+/// The origin in use: `[origin]` (or `[aws]`) of agent.toml and the
+/// pinned key.
+pub fn current(paths: &Paths) -> Result<(Config, ReleaseOrigin), String> {
     let config = Config::load(&paths.config_file())?;
     let key = std::fs::read_to_string(paths.index_key())
         .map_err(|e| format!("the pinned index key {}: {e}", paths.index_key().display()))?;
@@ -153,29 +196,41 @@ pub fn current(paths: &Paths) -> Result<(Config, Origin), String> {
     Ok((config, origin))
 }
 
-fn of_config(config: &Config, index_key: Option<String>) -> Origin {
-    Origin {
-        region: config.aws.region.clone(),
-        bucket: config.aws.bucket.clone(),
-        trust_anchor_arn: config.aws.trust_anchor_arn.clone(),
-        profile_arn: config.aws.profile_arn.clone(),
-        role_arn: config.aws.role_arn.clone(),
-        index_key,
-        at: String::new(),
-        note: String::new(),
-    }
+fn of_config(config: &Config, index_key: Option<String>) -> ReleaseOrigin {
+    config.origin.release_origin(index_key)
 }
 
-/// The registry an origin's images are pulled from: its account's ECR in
-/// its region (the emulator's name in the development mode).
-pub fn registry_host(origin: &Origin) -> String {
-    match aws_client::dev::DevEndpoint::from_env().ok().flatten() {
-        Some(dev) => dev.registry_host(origin.account(), &origin.region),
-        None => format!(
-            "{}.dkr.ecr.{}.amazonaws.com",
+/// The settings `target` gives this server, its own (`ca_file`,
+/// `signing_helper`) kept from `config`, `ca_file` replaced when given.
+pub fn settings_for(
+    config: &Config,
+    target: &ReleaseOrigin,
+    ca_file: Option<&Option<PathBuf>>,
+) -> crate::config::OriginSettings {
+    let mut s = crate::config::OriginSettings::of_release_origin(target, &config.origin);
+    if let Some(ca) = ca_file {
+        s.ca_file.clone_from(ca);
+    }
+    s
+}
+
+fn dev() -> Option<aws_client::dev::DevEndpoint> {
+    aws_client::dev::DevEndpoint::from_env().ok().flatten()
+}
+
+/// The registry an origin's images are pulled from: the one it names, or
+/// its role's account's ECR in its region (the emulator's name in the
+/// development mode).
+pub fn registry_host(origin: &ReleaseOrigin) -> String {
+    if !origin.registry.is_empty() {
+        return origin.registry.clone();
+    }
+    match dev() {
+        Some(dev) => dev.registry_host(
             origin.account(),
-            origin.region
+            origin.region.as_deref().unwrap_or_default(),
         ),
+        None => origin.aws_registry(),
     }
 }
 
@@ -195,18 +250,50 @@ pub fn key_fingerprint(pem: &str) -> String {
     hex::encode(Sha256::digest(der))[..16].to_string()
 }
 
-/// An origin in words: never its ARNs.
-pub fn describe(o: &Origin) -> String {
+/// An origin's store in words: its URL, with the region and the endpoint
+/// of an S3 one.
+pub fn store_words(o: &ReleaseOrigin) -> String {
+    let mut s = o.url.trim_end_matches('/').to_string();
+    let mut extra = Vec::new();
+    if o.url.starts_with("s3://") {
+        if let Some(r) = &o.region {
+            extra.push(format!("in {r}"));
+        }
+        if let Some(e) = &o.endpoint {
+            extra.push(format!("at {}", e.trim_end_matches('/')));
+        }
+    }
+    if !extra.is_empty() {
+        s.push_str(&format!(" ({})", extra.join(" ")));
+    }
+    s
+}
+
+/// An origin in words: its URL, its authentication, its registry and the
+/// key's fingerprint; never an ARN, a user's password or an access key.
+pub fn describe(o: &ReleaseOrigin) -> String {
     let mut s = format!(
-        "bucket {} in {}, registry {}",
-        o.bucket,
-        o.region,
-        registry_host(o)
+        "{}, auth {}, registry {} ({})",
+        store_words(o),
+        o.auth,
+        registry_host(o),
+        o.registry_kind()
     );
     if let Some(k) = &o.index_key {
         s.push_str(&format!(", index key {}", key_fingerprint(k)));
     }
     s
+}
+
+/// The settings' origin in words, with the pinned key's fingerprint when
+/// it reads.
+pub fn describe_settings(config: &Config, paths: &Paths) -> String {
+    let key = std::fs::read_to_string(paths.index_key()).ok();
+    let mut d = describe(&of_config(config, key));
+    if config.legacy_aws {
+        d.push_str(" (agent.toml's [aws])");
+    }
+    d
 }
 
 fn now() -> String {
@@ -219,7 +306,7 @@ fn now() -> String {
 pub fn note_index(paths: &Paths, index: &Index) {
     let files = OriginFiles::new(paths);
     let done = files.load().and_then(|mut state| {
-        let announced = index.moved_to.clone().filter(|o| {
+        let announced = index.announced_move().filter(|o| {
             !state.declined.contains(&o.fingerprint())
                 && !current(paths).is_ok_and(|(_, c)| c.same_place(o))
         });
@@ -235,7 +322,7 @@ pub fn note_index(paths: &Paths, index: &Index) {
             None => tracing::info!("the index no longer announces a move of the release origin"),
         }
         // A failure of a move no longer announced says nothing any more.
-        let still = announced.as_ref().map(Origin::fingerprint);
+        let still = announced.as_ref().map(ReleaseOrigin::fingerprint);
         if state
             .failed
             .as_ref()
@@ -278,11 +365,32 @@ pub fn recover(paths: &Paths) -> Result<bool, String> {
     Ok(true)
 }
 
+/// What a person gives with a move by hand (`qd origin set`): secrets to
+/// put in `origin/` and a CA file for the new origin's TLS. The service's
+/// own switches give none.
+#[derive(Debug, Clone, Default)]
+pub struct Given {
+    pub secrets: crate::source::secrets::Secrets,
+    /// `Some(None)`: no CA file any more; `None`: kept.
+    pub ca_file: Option<Option<PathBuf>>,
+}
+
 /// Switch to `target` (probed already): the files copied to
 /// `origin/previous/`, the journal written, the new key and an empty
 /// sequence record put, agent.toml renamed into place last; then the state
 /// says so and the journal goes.
-pub fn switch(paths: &Paths, target: &Origin, how: &str) -> Result<Moved, String> {
+pub fn switch(paths: &Paths, target: &ReleaseOrigin, how: &str) -> Result<Moved, String> {
+    switch_given(paths, target, how, &Given::default())
+}
+
+/// [`switch`] with what a person gave: its secrets written (0600) with the
+/// other files, so a revert puts the old ones back.
+pub fn switch_given(
+    paths: &Paths,
+    target: &ReleaseOrigin,
+    how: &str,
+    given: &Given,
+) -> Result<Moved, String> {
     target.validate()?;
     let files = OriginFiles::new(paths);
     recover(paths)?;
@@ -300,7 +408,7 @@ pub fn switch(paths: &Paths, target: &Origin, how: &str) -> Result<Moved, String
     }
     let text = std::fs::read_to_string(paths.config_file())
         .map_err(|e| format!("{}: {e}", paths.config_file().display()))?;
-    let rewritten = rewrite_aws(&text, target, &config)?;
+    let rewritten = rewrite_origin(&text, target, &config, given.ca_file.as_ref())?;
     let checked = Config::parse(&rewritten).map_err(|e| format!("the new agent.toml: {e}"))?;
     if !of_config(&checked, None).same_place(target) {
         return Err("the new agent.toml does not name the new origin".into());
@@ -321,6 +429,22 @@ pub fn switch(paths: &Paths, target: &Origin, how: &str) -> Result<Moved, String
         write_file(&paths.index_key(), pem.as_bytes(), 0o644)?;
     }
     remove(&paths.index_seen())?;
+    if let Some((id, secret)) = &given.secrets.access_key {
+        if [id, secret].iter().any(|v| v.contains(['"', '\\', '\n'])) {
+            return Err("the access key holds a character its file cannot keep".into());
+        }
+        let text = format!("access_key_id = \"{id}\"\nsecret_access_key = \"{secret}\"\n");
+        write_private(
+            &crate::source::secrets::access_key_file(paths),
+            text.as_bytes(),
+        )?;
+    }
+    if let Some(pw) = &given.secrets.registry_password {
+        write_private(
+            &crate::source::secrets::registry_password_file(paths),
+            format!("{pw}\n").as_bytes(),
+        )?;
+    }
     write_file(&paths.config_file(), rewritten.as_bytes(), 0o644)?;
 
     let mut state = files.load()?;
@@ -427,7 +551,8 @@ fn put_back(files: &OriginFiles, from: &Path) -> Result<(), String> {
     for (path, name) in files.changed() {
         match std::fs::read(from.join(name)) {
             Ok(bytes) => {
-                let mode = if name == "index-seen.json" {
+                let mode = if matches!(name, "index-seen.json" | "access-key" | "registry-password")
+                {
                     0o600
                 } else {
                     0o644
@@ -453,62 +578,77 @@ fn restore_previous(files: &OriginFiles) -> Result<(), String> {
     put_back(files, &previous)
 }
 
-/// agent.toml's text with `[aws]`'s region, bucket and ARNs of `target`;
-/// every other line kept. A `helper_image` in the old origin's registry
-/// follows to the new one (same repository and digest).
-pub fn rewrite_aws(text: &str, target: &Origin, config: &Config) -> Result<String, String> {
-    let keys = [
-        ("region", &target.region),
-        ("bucket", &target.bucket),
-        ("trust_anchor_arn", &target.trust_anchor_arn),
-        ("profile_arn", &target.profile_arn),
-        ("role_arn", &target.role_arn),
-    ];
-    for (k, v) in keys {
-        if v.contains(['"', '\\', '\n']) {
-            return Err(format!("{k} holds a character agent.toml cannot keep"));
-        }
-    }
+/// agent.toml's text for `target`: `[aws]`, `[origin]` and its subtables
+/// left out, every other line kept, the new `[origin]` (decision 0033)
+/// appended; this server's own `ca_file` and `signing_helper` kept (the
+/// CA file replaced when `ca_file` says). A `helper_image` in the old
+/// origin's registry follows to the new one (same repository and digest).
+pub fn rewrite_origin(
+    text: &str,
+    target: &ReleaseOrigin,
+    config: &Config,
+    ca_file: Option<&Option<PathBuf>>,
+) -> Result<String, String> {
+    let settings = settings_for(config, target, ca_file);
+    let table = settings.toml()?;
     let mut out = String::new();
-    let mut table = String::new();
-    let mut seen = Vec::new();
+    let mut skipping = false;
+    let mut root = true;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            table = trimmed.trim_matches(['[', ']']).trim().to_string();
+            root = false;
+            let name = trimmed.trim_matches(['[', ']']).trim();
+            skipping = name == "aws" || name == "origin" || name.starts_with("origin.");
+        }
+        if skipping {
+            continue;
         }
         let key = trimmed.split('=').next().unwrap_or_default().trim();
-        let replaced = if table == "aws" && trimmed.contains('=') {
-            keys.iter().find(|(k, _)| *k == key).map(|(k, v)| {
-                seen.push(*k);
-                format!("{k} = \"{v}\"")
-            })
-        } else if table.is_empty() && key == "helper_image" {
-            helper_image_after(config, target).map(|i| format!("helper_image = \"{i}\""))
-        } else {
-            None
-        };
-        out.push_str(replaced.as_deref().unwrap_or(line));
+        if root && key == "helper_image" {
+            if let Some(i) = helper_image_after(config, target) {
+                if i.contains(['"', '\\']) {
+                    return Err("helper_image holds a character agent.toml cannot keep".into());
+                }
+                out.push_str(&format!("helper_image = \"{i}\"\n"));
+                continue;
+            }
+        }
+        out.push_str(line);
         out.push('\n');
     }
-    if let Some((k, _)) = keys.iter().find(|(k, _)| !seen.contains(k)) {
-        return Err(format!("agent.toml has no aws.{k} line to change"));
+    while out.ends_with("\n\n") {
+        out.pop();
     }
+    out.push('\n');
+    out.push_str(&table);
     Ok(out)
 }
 
 /// agent.toml's `helper_image` once the origin is `target`: one in the old
-/// origin's registry follows to the new one (same repository and digest);
-/// one elsewhere stays.
-pub fn helper_image_after(config: &Config, target: &Origin) -> Option<String> {
-    let old_host = registry_host(&of_config(config, None));
-    config
-        .helper_image
-        .as_deref()
-        .map(|image| match image.strip_prefix(&format!("{old_host}/")) {
-            Some(rest) => format!("{}/{rest}", registry_host(target)),
+/// origin's registry follows to the new one (same repository and digest;
+/// from one ECR to another only the host changes, otherwise the images'
+/// prefix: `<registry>[/path]`); one elsewhere stays.
+pub fn helper_image_after(config: &Config, target: &ReleaseOrigin) -> Option<String> {
+    let dev = dev();
+    let new = settings_for(config, target, None);
+    let (old_prefix, new_prefix) = if config.origin.ecr_implied() && new.ecr_implied() {
+        (
+            crate::config::registry_host(&config.origin, dev.as_ref()),
+            crate::config::registry_host(&new, dev.as_ref()),
+        )
+    } else {
+        (
+            crate::config::images_prefix(&config.origin, dev.as_ref()),
+            crate::config::images_prefix(&new, dev.as_ref()),
+        )
+    };
+    config.helper_image.as_deref().map(|image| {
+        match image.strip_prefix(&format!("{old_prefix}/")) {
+            Some(rest) => format!("{new_prefix}/{rest}"),
             None => image.to_string(),
-        })
+        }
+    })
 }
 
 /// What the service's round did with the origin.
@@ -527,7 +667,7 @@ pub enum Round {
 
 /// What probes an origin (the real one asks AWS; tests answer).
 pub trait Prober {
-    fn probe(&self, target: &Origin) -> Result<probe::Probed, String>;
+    fn probe(&self, target: &ReleaseOrigin) -> Result<probe::Probed, String>;
     /// After a switch: the helper image from the new registry, so a restore
     /// never has to pull it. Its failure is only said.
     fn pull_tools(&self, probed: &probe::Probed) -> Result<(), String>;
@@ -616,13 +756,25 @@ pub fn round(paths: &Paths, prober: &dyn Prober, at: DateTime<Utc>) -> Round {
 pub fn report(paths: &Paths) -> Option<serde_json::Value> {
     let (_, current) = current(paths).ok()?;
     let state = OriginFiles::new(paths).load().unwrap_or_default();
-    let brief = |o: &Origin| {
-        serde_json::json!({
-            "bucket": o.bucket,
-            "region": o.region,
+    // `url`, `auth`, `registry` and `registry_auth` (decision 0033); an S3
+    // origin also says `bucket` and `region`, which a core of decision
+    // 0032 shows.
+    let brief = |o: &ReleaseOrigin| {
+        let mut v = serde_json::json!({
+            "url": o.url.trim_end_matches('/'),
+            "auth": o.auth,
             "registry": registry_host(o),
+            "registry_auth": o.registry_kind(),
             "index_key": o.index_key.as_deref().map(key_fingerprint),
-        })
+        });
+        if let Ok(index_model::Location::S3 { bucket, .. }) = o.location() {
+            v["bucket"] = bucket.into();
+            v["region"] = o.region.clone().unwrap_or_default().into();
+        }
+        if let Some(e) = &o.endpoint {
+            v["endpoint"] = e.trim_end_matches('/').into();
+        }
+        v
     };
     let mut v = serde_json::json!({ "current": brief(&current) });
     if let Some(m) = &state.moved {
@@ -652,20 +804,24 @@ pub fn status_lines(paths: &Paths) -> String {
     let mut out = format!("origin:   {}\n", describe(&current));
     if let Some(m) = &state.moved {
         out.push_str(&format!(
-            "          moved {} at {} from bucket {} in {}\n",
-            m.how, m.at, m.from.bucket, m.from.region
+            "          moved {} at {} from {}\n",
+            m.how,
+            m.at,
+            store_words(&m.from)
         ));
     }
     if let Some(a) = &state.announced {
         out.push_str(&format!(
-            "          a move is announced to bucket {} in {}\n",
-            a.bucket, a.region
+            "          a move is announced to {}\n",
+            store_words(a)
         ));
     }
     if let Some(f) = &state.failed {
         out.push_str(&format!(
-            "          WARN the move to bucket {} failed at {}, the current origin kept: {}\n",
-            f.target.bucket, f.at, f.reason
+            "          WARN the move to {} failed at {}, the current origin kept: {}\n",
+            store_words(&f.target),
+            f.at,
+            f.reason
         ));
     }
     out
@@ -683,11 +839,10 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
                 (Some(f), _) => (
                     Outcome::Warn,
                     format!(
-                        "{}; the announced move to bucket {} in {} failed ({}): {}. It is tried \
-                         again every hour; `qd origin check` probes it now",
+                        "{}; the announced move to {} failed ({}): {}. It is tried \
+                         again every hour; `qd origin check --announced` probes it now",
                         describe(&current),
-                        f.target.bucket,
-                        f.target.region,
+                        store_words(&f.target),
                         f.at,
                         f.reason
                     ),
@@ -695,10 +850,9 @@ pub fn doctor(paths: &Paths) -> crate::doctor::Finding {
                 (None, Some(a)) => (
                     Outcome::Pass,
                     format!(
-                        "{}; a move to bucket {} in {} is announced, taken at the service's next round",
+                        "{}; a move to {} is announced, taken at the service's next round",
                         describe(&current),
-                        a.bucket,
-                        a.region
+                        store_words(a)
                     ),
                 ),
                 (None, None) => (Outcome::Pass, describe(&current)),

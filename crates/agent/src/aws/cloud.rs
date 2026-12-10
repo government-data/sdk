@@ -1,18 +1,14 @@
-//! The AWS adapter as the host's [`Cloud`]: the signed index, the packages,
-//! the images and the reports, with the installation's Roles Anywhere
-//! credentials (decisions 0001 step 5 and 0003 step 6).
+//! The release origin as the host's [`Cloud`] (decisions 0001 step 5,
+//! 0003 step 6, 0033): the signed index, the packages, the images and the
+//! reports, through the origin's store and registry, whatever they are.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use index_model::IndexKey;
 use updater::engine::{is_newer, CloudError, Offer, OfferedPackage};
 use updater::state::Outcome;
 
-use super::client::{AwsError, Bucket};
-use super::credentials::{Cached, SigningHelper};
-use super::ecr::Ecr;
-use super::http::Https;
+use super::client::AwsError;
 use super::images::{pull_all, Docker, ImagePuller};
 use super::index::{first, offer, IndexReader};
 use super::packages::download;
@@ -20,12 +16,15 @@ use super::reports::{Report, ReportModule, FORMAT, MODULE_KINDS, REPLICA_REFUSED
 use crate::config::Config;
 use crate::host::Cloud;
 use crate::paths::Paths;
+use crate::source::images::{ImageSource, PullCredential};
+use crate::source::secrets::Secrets;
+use crate::source::store::OriginStore;
 
-/// Every AWS piece the agent uses.
-pub struct AwsCloud {
+/// Every piece of the origin the agent uses.
+pub struct OriginCloud {
     pub installation: String,
-    pub bucket: Bucket,
-    pub ecr: Ecr,
+    pub store: Box<dyn OriginStore>,
+    pub images: Box<dyn ImageSource>,
     pub index: IndexReader,
     pub packages_dir: PathBuf,
     /// Where the release's agents are kept (gap 6).
@@ -36,48 +35,39 @@ pub struct AwsCloud {
     pub tools: Vec<String>,
 }
 
-impl std::fmt::Debug for AwsCloud {
+/// Its name before decision 0033.
+pub type AwsCloud = OriginCloud;
+
+impl std::fmt::Debug for OriginCloud {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AwsCloud")
+        f.debug_struct("OriginCloud")
             .field("installation", &self.installation)
-            .field("bucket", &self.bucket)
+            .field("store", &self.store.describe())
+            .field("images", &self.images.kind())
             .finish_non_exhaustive()
     }
 }
 
-impl AwsCloud {
+impl OriginCloud {
     /// From the settings and the installation's files: the enrolment
-    /// certificate and key, and the pinned index key.
+    /// certificate and key, the pinned index key and the origin's secrets.
     pub fn from_config(config: &Config, paths: &Paths) -> Result<Self, String> {
         let pem = std::fs::read_to_string(paths.index_key())
             .map_err(|e| format!("the pinned index key {}: {e}", paths.index_key().display()))?;
         let key = IndexKey::from_public_key_pem(&pem).map_err(|e| e.to_string())?;
-        let helper = SigningHelper {
-            helper: config.aws.signing_helper.clone(),
-            certificate: paths.certificate(),
-            private_key: paths.private_key(),
-            trust_anchor_arn: config.aws.trust_anchor_arn.clone(),
-            profile_arn: config.aws.profile_arn.clone(),
-            role_arn: config.aws.role_arn.clone(),
-            region: config.aws.region.clone(),
-        };
+        let secrets = Secrets::load(paths)?;
+        let opened = crate::source::open(&config.origin, paths, &secrets)?;
         // The development mode (decision 0023): an emulator's endpoint and
         // the environment's credentials, only while its variable is set.
-        let (account, dev) = aws_client::dev::account(
-            &config.aws.region,
-            Box::new(Cached::new(helper)),
-            Box::new(Https::default()),
-        )?;
         // On standard error, which every command has (`check` sets up no
         // log) and the service's journal keeps.
-        if let Some(dev) = &dev {
+        if let Some(dev) = &opened.dev {
             eprintln!("warning: {}", dev.warning());
         }
-        let account = Rc::new(account);
         Ok(Self {
             installation: config.installation.clone(),
-            bucket: Bucket::new(account.clone(), &config.aws.bucket),
-            ecr: Ecr::new(account),
+            store: opened.store,
+            images: opened.images,
             index: IndexReader {
                 channel: config.channel,
                 key,
@@ -87,19 +77,31 @@ impl AwsCloud {
             packages_dir: paths.packages_dir(),
             agents_dir: paths.agents_dir(),
             puller: Box::new(Docker::default()),
-            tools: vec![config.helper_image_in(dev.as_ref())],
+            tools: vec![config.helper_image_in(opened.dev.as_ref())],
         })
+    }
+
+    /// The registry's credential as an offer carries it.
+    fn registry_of(&self) -> Result<(String, String, String), CloudError> {
+        let c = self.images.credential().map_err(registry)?;
+        let (user, password) = c.login.unwrap_or_default();
+        Ok((c.registry, user, password))
+    }
+
+    fn credential(&self) -> Result<PullCredential, String> {
+        self.images
+            .credential()
+            .map_err(|e| format!("the registry's credential: {e}"))
     }
 }
 
-impl AwsCloud {
+impl OriginCloud {
     /// The first installation's version from the verified index
     /// ([`first`]), with the registry's credential to pull its images.
     pub fn choose(&self, version: Option<&str>) -> Result<Offer, CloudError> {
-        let index = self.index.read(&self.bucket)?;
+        let index = self.index.read(self.store.as_ref())?;
         let mut o = first(&index, version, &self.installation)?;
-        let auth = self.ecr.authorization().map_err(registry)?;
-        o.registry = Some((auth.host, auth.user, auth.password));
+        o.registry = Some(self.registry_of()?);
         Ok(o)
     }
 
@@ -127,8 +129,9 @@ impl AwsCloud {
             detail: failed.unwrap_or(""),
             module: None,
         };
-        match report.write(&self.bucket) {
-            Ok(key) => tracing::info!("reported {key}"),
+        match report.write(self.store.as_ref()) {
+            Ok(Some(key)) => tracing::info!("reported {key}"),
+            Ok(None) => tracing::debug!("the origin takes no report"),
             Err(err) => tracing::warn!("could not report the install: {err}"),
         }
     }
@@ -137,8 +140,9 @@ impl AwsCloud {
     /// not matter.
     fn write_report(&self, mut report: Report<'_>) {
         report.channel = Some(self.channel());
-        match report.write(&self.bucket) {
-            Ok(key) => tracing::info!("reported {key}"),
+        match report.write(self.store.as_ref()) {
+            Ok(Some(key)) => tracing::info!("reported {key}"),
+            Ok(None) => tracing::debug!("the origin takes no report"),
             Err(err) => tracing::warn!("could not report the outcome: {err}"),
         }
     }
@@ -164,8 +168,9 @@ impl AwsCloud {
                 version: module.1,
             }),
         };
-        match report.write(&self.bucket) {
-            Ok(key) => tracing::info!("reported {key}"),
+        match report.write(self.store.as_ref()) {
+            Ok(Some(key)) => tracing::info!("reported {key}"),
+            Ok(None) => tracing::debug!("the origin takes no report"),
             Err(err) => tracing::warn!("could not report the module operation: {err}"),
         }
     }
@@ -178,16 +183,15 @@ fn registry(e: AwsError) -> CloudError {
     }
 }
 
-impl Cloud for AwsCloud {
+impl Cloud for OriginCloud {
     /// The verified index's offer; with a newer version, the registry's
     /// credential to pull its images.
     fn check(&self, installed_version: &str) -> Result<Offer, CloudError> {
-        let index = self.index.read(&self.bucket)?;
+        let index = self.index.read(self.store.as_ref())?;
         let today = chrono::Utc::now().date_naive().to_string();
         let mut o = offer(&index, installed_version, &self.installation, &today)?;
         if is_newer(&o.version, installed_version) {
-            let auth = self.ecr.authorization().map_err(registry)?;
-            o.registry = Some((auth.host, auth.user, auth.password));
+            o.registry = Some(self.registry_of()?);
         }
         Ok(o)
     }
@@ -211,15 +215,17 @@ impl Cloud for AwsCloud {
             .modules
             .get(&p.module)
             .map_or(o.version.as_str(), |m| m.version.as_str());
-        download(&self.bucket, p, version, &self.packages_dir)
+        download(self.store.as_ref(), p, version, &self.packages_dir)
     }
 
+    /// With a credential asked now: the offer's may be hours old.
     fn pull_images(&self, o: &Offer) -> Result<(), String> {
-        pull_all(o, &self.tools, self.puller.as_ref())
+        let auth = self.credential()?;
+        pull_all(o, &self.tools, &auth, self.puller.as_ref())
     }
 
     fn download_agent(&self, a: &updater::engine::OfferedAgent) -> Result<PathBuf, String> {
-        super::packages::download_agent(&self.bucket, a, &self.agents_dir)
+        super::packages::download_agent(self.store.as_ref(), a, &self.agents_dir)
     }
 }
 

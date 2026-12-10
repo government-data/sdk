@@ -54,6 +54,7 @@ pub mod route_site;
 pub mod routes;
 pub mod self_update;
 pub mod service;
+pub mod source;
 pub mod start_order;
 pub mod status;
 pub mod update;

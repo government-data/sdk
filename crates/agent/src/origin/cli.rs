@@ -1,23 +1,35 @@
-//! `qd origin show|check|set|revert` (decision 0032): the release origin
-//! for a person on the master. `set` and `revert` change agent.toml and
-//! are refused while the service runs (its lock); `check` changes nothing.
-//! No ARN is printed.
+//! `qd origin show|check|set|revert` (decisions 0032 and 0033): the
+//! release origin for a person on the master. `set` and `revert` change
+//! agent.toml and are refused while the service runs (its lock); `check`
+//! changes nothing. No ARN, password or access key is printed.
 
-use index_model::Origin;
+use std::path::PathBuf;
 
-use super::probe::{AwsProber, Probed};
-use super::{current, describe, revert, switch, OriginFiles, Prober, BY_HAND};
+use index_model::{ReleaseOrigin, RolesAnywhere, AUTH_ROLES_ANYWHERE};
+
+use super::probe::{OriginProber, Probed};
+use super::{current, describe, revert, switch_given, Given, OriginFiles, Prober, BY_HAND};
 use crate::paths::Paths;
+use crate::source::secrets::Secrets;
 
 /// The options `check` and `set` take: each omitted keeps the current
-/// origin's value.
+/// origin's value (but see [`parse_target`]).
 const OPTIONS: &[&str] = &[
+    "url",
+    "auth",
+    "registry",
+    "registry-auth",
+    "registry-username",
     "region",
+    "endpoint",
     "bucket",
     "trust-anchor-arn",
     "profile-arn",
     "role-arn",
     "index-key",
+    "ca-file",
+    "access-key-file",
+    "registry-password-file",
 ];
 
 /// Run `rest` (after `origin`); the lines to print.
@@ -28,8 +40,8 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
     match action.as_str() {
         "show" if args.is_empty() => show(paths),
         "check" => {
-            let target = target(paths, args)?;
-            let p = prober(paths).probe(&target)?;
+            let (target, given) = target(paths, args)?;
+            let p = prober(paths, given).probe(&target)?;
             Ok(format!(
                 "origin    {}\n{}check     PASS: nothing changed\n",
                 describe(&target),
@@ -40,10 +52,10 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
             let _lock = crate::service::lock(paths).map_err(|e| {
                 format!("{e}: stop the service first (systemctl stop quality-data-agent)")
             })?;
-            let target = target(paths, args)?;
-            let prober = prober(paths);
+            let (target, given) = target(paths, args)?;
+            let prober = prober(paths, given.clone());
             let p = prober.probe(&target)?;
-            let moved = switch(paths, &target, BY_HAND)?;
+            let moved = switch_given(paths, &target, BY_HAND, &given)?;
             let mut out = format!(
                 "origin    {} (was {})\n{}",
                 describe(&moved.to),
@@ -81,16 +93,28 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
     }
 }
 
-fn prober(paths: &Paths) -> AwsProber {
-    AwsProber {
+fn prober(paths: &Paths, given: Given) -> OriginProber {
+    OriginProber {
         paths: paths.clone(),
+        given,
     }
 }
 
 fn probed_lines(p: &Probed) -> String {
+    let login = match (p.registry_kind, &p.auth.login) {
+        ("ecr", _) => "temporary credential received",
+        (_, Some(_)) => "user and password",
+        ("mtls", _) => "the enrolment certificate is presented",
+        _ => "anonymous",
+    };
     let mut out = format!(
-        "index     sequence {}, {} versions, signature verified\nregistry  {} (temporary credential received)\nreport    {}\n",
-        p.sequence, p.versions, p.registry, p.report
+        "index     sequence {}, {} versions, signature verified\nregistry  {} ({login})\nreport    {}\n",
+        p.sequence,
+        p.versions,
+        p.registry,
+        p.report
+            .as_deref()
+            .unwrap_or("none: the new origin is read-only")
     );
     if !p.lists_installed {
         out.push_str(
@@ -150,29 +174,40 @@ pub fn show(paths: &Paths) -> Result<String, String> {
 
 /// The origin `args` name: `--announced` (the move the index announces,
 /// even one declined), or the current one with each option given
-/// replacing its value (`--index-key FILE`, a PEM, replaces the key).
-fn target(paths: &Paths, args: &[String]) -> Result<Origin, String> {
+/// replacing its value (`--index-key FILE`, a PEM, replaces the key), and
+/// what the person gave besides (secrets' files, a CA file).
+fn target(paths: &Paths, args: &[String]) -> Result<(ReleaseOrigin, Given), String> {
     let (_, current) = current(paths)?;
     if args == ["--announced"] {
         let state = OriginFiles::new(paths).load()?;
-        return state
+        let o = state
             .announced
             .or(state.failed.map(|f| f.target))
-            .ok_or_else(|| "the index announces no move of the release origin".to_string());
+            .ok_or_else(|| "the index announces no move of the release origin".to_string())?;
+        return Ok((o, Given::default()));
     }
     parse_target(current, args, |file| {
-        std::fs::read_to_string(file).map_err(|e| format!("--index-key {file}: {e}"))
+        std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))
     })
 }
 
-/// [`target`]'s options over `current`; `read` reads the key's file.
+/// [`target`]'s options over `current`; `read` reads a file's text. Beyond
+/// "each option replaces its value": `--auth` other than roles-anywhere
+/// drops the Roles Anywhere ARNs; an `https://` URL drops the region and
+/// the endpoint; `--registry` without `--registry-auth` is anonymous
+/// (`--registry ecr` is the account's ECR again); `--bucket` replaces the
+/// bucket of an `s3://` URL.
 pub fn parse_target(
-    current: Origin,
+    current: ReleaseOrigin,
     args: &[String],
     read: impl Fn(&str) -> Result<String, String>,
-) -> Result<Origin, String> {
+) -> Result<(ReleaseOrigin, Given), String> {
     let mut o = current;
     o.index_key = None;
+    o.at.clear();
+    o.note.clear();
+    let mut given = Given::default();
+    let mut values = std::collections::BTreeMap::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let name = flag
@@ -183,15 +218,88 @@ pub fn parse_target(
             .next()
             .ok_or_else(|| format!("{flag} needs a value"))?
             .clone();
-        match name {
-            "region" => o.region = value,
-            "bucket" => o.bucket = value,
-            "trust-anchor-arn" => o.trust_anchor_arn = value,
-            "profile-arn" => o.profile_arn = value,
-            "role-arn" => o.role_arn = value,
-            _ => o.index_key = Some(read(&value)?),
+        if values.insert(name, value).is_some() {
+            return Err(format!("{flag} is given twice"));
         }
     }
+    let v = |k: &str| values.get(k).cloned();
+    if let Some(url) = v("url") {
+        if url.starts_with("https://") {
+            o.region = None;
+            o.endpoint = None;
+        }
+        o.url = url;
+    }
+    if let Some(bucket) = v("bucket") {
+        let rest = o
+            .url
+            .strip_prefix("s3://")
+            .ok_or("--bucket is for an s3:// origin: give --url")?;
+        let prefix = rest.split_once('/').map(|(_, p)| format!("/{p}"));
+        o.url = format!("s3://{bucket}{}", prefix.unwrap_or_default());
+    }
+    if let Some(auth) = v("auth") {
+        if auth != AUTH_ROLES_ANYWHERE {
+            o.roles_anywhere = None;
+        }
+        o.auth = auth;
+    }
+    let arns = ["trust-anchor-arn", "profile-arn", "role-arn"];
+    if arns.iter().any(|k| values.contains_key(k)) {
+        let mut ra = o.roles_anywhere.clone().unwrap_or(RolesAnywhere {
+            trust_anchor_arn: String::new(),
+            profile_arn: String::new(),
+            role_arn: String::new(),
+        });
+        if let Some(x) = v("trust-anchor-arn") {
+            ra.trust_anchor_arn = x;
+        }
+        if let Some(x) = v("profile-arn") {
+            ra.profile_arn = x;
+        }
+        if let Some(x) = v("role-arn") {
+            ra.role_arn = x;
+        }
+        o.roles_anywhere = Some(ra);
+    }
+    if let Some(r) = v("region") {
+        o.region = (!r.is_empty()).then_some(r);
+    }
+    if let Some(e) = v("endpoint") {
+        o.endpoint = (!e.is_empty() && e != "none").then_some(e);
+    }
+    if let Some(r) = v("registry") {
+        o.registry = if r == "ecr" { String::new() } else { r };
+        o.registry_auth.clear();
+        o.registry_username.clear();
+    }
+    if let Some(k) = v("registry-auth") {
+        o.registry_auth = k;
+    }
+    if let Some(u) = v("registry-username") {
+        o.registry_username = u;
+    }
+    if let Some(file) = v("index-key") {
+        o.index_key = Some(read(&file)?);
+    }
+    if let Some(ca) = v("ca-file") {
+        given.ca_file = Some((ca != "none").then(|| PathBuf::from(ca)));
+    }
+    if let Some(file) = v("access-key-file") {
+        given.secrets = given
+            .secrets
+            .over(Secrets::read(Some(std::path::Path::new(&file)), None)?);
+        if given.secrets.access_key.is_none() {
+            return Err(format!("--access-key-file {file}: no access key in it"));
+        }
+    }
+    if let Some(file) = v("registry-password-file") {
+        let s = Secrets::read(None, Some(std::path::Path::new(&file)))?;
+        if s.registry_password.is_none() {
+            return Err(format!("--registry-password-file {file}: empty or missing"));
+        }
+        given.secrets = given.secrets.over(s);
+    }
     o.validate()?;
-    Ok(o)
+    Ok((o, given))
 }
