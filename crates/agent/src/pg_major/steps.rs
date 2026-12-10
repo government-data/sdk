@@ -198,6 +198,7 @@ impl Postgres {
         }
         self.switch(&mut record, version, plan, &said)?;
         self.up_on_new(plan)?;
+        self.others_up()?;
         tracing::info!(
             phase = "upgrading_database",
             step = "done",
@@ -447,6 +448,31 @@ impl Postgres {
             "PostgreSQL's volume switched"
         );
         Ok(())
+    }
+
+    /// The module's other services (the core's API, Traefik, its web)
+    /// started again as they were before the upgrade, not recreated: the
+    /// update provisions the new packages next, which talks to the running
+    /// core as it does without a major upgrade, and only then starts the
+    /// new version. With them left stopped, provisioning lake-rustfs found
+    /// the core's API down and the update went back (VM update test
+    /// 1.4.2 → 1.4.4).
+    fn others_up(&self) -> Result<(), String> {
+        Self::logged("starting the module's other services again", || {
+            let wait = self.wait_secs.to_string();
+            let up = [
+                "up",
+                "--detach",
+                "--no-build",
+                "--no-recreate",
+                "--wait",
+                "--wait-timeout",
+                &wait,
+            ];
+            self.runner
+                .run(&compose::command(&self.install, &self.module, &up)?)
+                .map(|_| ())
+        })
     }
 
     /// The service brought up through Compose on the new volume, and the
