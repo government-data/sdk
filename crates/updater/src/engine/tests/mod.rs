@@ -17,6 +17,7 @@ mod recovering;
 mod replicas;
 mod role_backups;
 mod updating;
+mod urgent;
 
 #[derive(Default)]
 struct Fake {
@@ -128,6 +129,8 @@ fn offer(version: &str) -> Offer {
         modules,
         notes: "what is new".into(),
         registry: None,
+        urgent: false,
+        support: None,
     }
 }
 
