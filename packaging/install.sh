@@ -603,8 +603,10 @@ rm -f "$ETC/agent.toml.before"
 # first starts; once installed, `--finish`. The joined machines (the lake,
 # the workers) then reach a core with the CA and the records they know: this
 # server must have the lost one's machine name and domain. Its address is
-# the copy's unless --address gives another: `--finish` then prints, for
-# each joined machine, the `qd-node repoint ADDRESS` to run there. The
+# the copy's unless --address gives another: once the core runs and before
+# the modules are provisioned, `--moved` prints, for each joined machine,
+# the `qd-node repoint ADDRESS` to run there, and the install stops (exit
+# 12) until it is run again. The
 # agent's certificate is signed again by the restored CA; the kit's (the
 # lost master's) is revoked (`updater-certificate --revoke`), and the
 # backups' lake secret made anew: the kit must be exported again.
@@ -855,6 +857,21 @@ certificates() {
   fi
   oneshot updater-certificate --name "${A[updater-name]}" --dir /run/qd-updater "${revoke[@]}"
   internal_files
+  ask_repoint
+}
+# A restore on another address: the joined machines pointed at it before
+# the modules are provisioned (the lake's services reach the core by the
+# master's names). Asked once, when the agent's certificate is there (right
+# after it is issued, or on a run that resumes); the next run goes on.
+ask_repoint() {
+  [[ -n "$RESTORED" && -s "$ETC/internal/certificate.pem" ]] || return 0
+  local moved
+  moved="$("${AGENT[@]}" restore --from-remote --moved)" ||
+    fail "the joined machines could not be listed (see above); run this again to resume"
+  [[ -n "$moved" ]] || return 0
+  printf '%s\n' "$moved"
+  say "run that on each joined machine, then run this install again: it resumes where it stopped"
+  exit 12
 }
 internal_files() {
   local f
@@ -896,6 +913,7 @@ if [[ -f "$VAR/updater/installed.json" && ! -f "$VAR/updater/install.json" ]]; t
   fi
 else
   catch_up
+  ask_repoint
   args=(install)
   [[ -z "${A[version]:-}" ]] || args+=(--version "${A[version]}")
   for _ in 1 2 3 4; do

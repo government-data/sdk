@@ -520,22 +520,57 @@ pub fn finish(paths: &Paths) -> Result<Vec<String>, String> {
              the core refuse it once the lake machines have the list (within two minutes)"
         ));
     }
-    let was = old
-        .as_ref()
-        .and_then(|k| k["address"].as_str())
-        .filter(|a| !a.is_empty())
-        .map(str::to_string);
-    let now = core_env(paths.install_dir(), "QD_CORE_ADDRESS");
-    if let (Some(was), Some(now)) = (was, now) {
-        if was != now {
-            lines.extend(repoint_lines(paths, &was, &now));
-        }
+    // Asked for already by `--moved`, before the modules were provisioned.
+    let asked = Restoring::file(paths).with_file_name(REPOINT_ASKED);
+    if asked.exists() {
+        let _ = std::fs::remove_file(&asked);
+    } else if let Some((was, now)) = moved_from(paths, old.as_ref()) {
+        lines.extend(repoint_lines(paths, &was, &now));
     }
     lines.push(
         "export a new recovery kit (qd backup kit --out FILE): this server's certificate \
          and the backups' lake secret are new, the old kit no longer reaches the copies"
             .into(),
     );
+    Ok(lines)
+}
+
+/// Marks that `--moved` printed the joined machines' commands (beside the
+/// restore's state; `--finish` removes it).
+const REPOINT_ASKED: &str = "repoint-asked";
+
+/// The lost master's address (the kit's) and this one's, when they differ.
+fn moved_from(paths: &Paths, kit: Option<&serde_json::Value>) -> Option<(String, String)> {
+    let was = kit?["address"]
+        .as_str()
+        .filter(|a| !a.is_empty())?
+        .to_string();
+    let now = core_env(paths.install_dir(), "QD_CORE_ADDRESS")?;
+    (was != now).then_some((was, now))
+}
+
+/// `--moved`, once the restored core runs and before the modules are
+/// provisioned: on a new address, the joined machines must be pointed at
+/// it first (the lake's services reach the core and its sign-in by the
+/// master's names), so the commands are printed once and the install stops
+/// for them (install.sh exits 12, a second run resumes). Nothing when the
+/// address is the kit's or the commands were printed already.
+pub fn moved(paths: &Paths) -> Result<Vec<String>, String> {
+    if Restoring::load(paths)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let asked = Restoring::file(paths).with_file_name(REPOINT_ASKED);
+    if asked.exists() {
+        return Ok(Vec::new());
+    }
+    let kit: Option<serde_json::Value> = std::fs::read(super::kit::imported_file(paths))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let Some((was, now)) = moved_from(paths, kit.as_ref()) else {
+        return Ok(Vec::new());
+    };
+    let lines = repoint_lines(paths, &was, &now);
+    std::fs::write(&asked, b"").map_err(|e| format!("{}: {e}", asked.display()))?;
     Ok(lines)
 }
 
@@ -554,7 +589,21 @@ pub fn repoint_lines(paths: &Paths, was: &str, now: &str) -> Vec<String> {
         .and_then(|c| c.api)
         .ok_or_else(|| "no [api] in agent.toml".to_string())
         .and_then(|s| crate::api::UpdaterApi::from_settings(&s, paths))
-        .and_then(|api| api.machines());
+        .and_then(|api| {
+            // Right after its certificate the core's internal entry point
+            // may not answer yet: a minute at most.
+            let mut tries = 0;
+            loop {
+                match api.machines() {
+                    Err(e) if tries < 12 => {
+                        tracing::info!(error = %e, "the joined machines: the core does not answer yet");
+                        tries += 1;
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                    }
+                    done => break done,
+                }
+            }
+        });
     match listed {
         Ok(hosts) => {
             let joined: Vec<_> = hosts

@@ -585,7 +585,7 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
 }
 
 /// `restore --from-remote NAME|latest [--from lake|remote]
-/// [--stage|--databases|--finish]` (decision 0034): an off-host
+/// [--stage|--databases|--moved|--finish]` (decision 0034): an off-host
 /// copy put back, under the agent's lock; on a new server, the install's
 /// three steps.
 fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
@@ -601,12 +601,17 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
                 Some(Err(e)) => return usage(&e),
                 None => return usage("--from needs lake or remote"),
             },
-            "--stage" | "--databases" | "--finish" if step.is_none() => step = Some(a.clone()),
+            "--stage" | "--databases" | "--moved" | "--finish" if step.is_none() => {
+                step = Some(a.clone())
+            }
             n if !n.starts_with('-') && name.is_none() => name = Some(n.to_string()),
             other => return usage(&format!("restore --from-remote: {other:?}")),
         }
     }
-    let needs_name = !matches!(step.as_deref(), Some("--databases" | "--finish"));
+    let needs_name = !matches!(
+        step.as_deref(),
+        Some("--databases" | "--moved" | "--finish")
+    );
     if needs_name && name.is_none() {
         return usage("restore --from-remote NAME|latest [--from lake|remote] [--stage]");
     }
@@ -618,6 +623,7 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
             let lines = match step.as_deref() {
                 Some("--stage") => remote_restore::stage(paths, &name, from),
                 Some("--databases") => remote_restore::databases(paths),
+                Some("--moved") => remote_restore::moved(paths),
                 Some("--finish") => remote_restore::finish(paths),
                 _ => remote_restore::run(paths, &name, from),
             };

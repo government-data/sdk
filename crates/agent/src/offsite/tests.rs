@@ -649,3 +649,50 @@ fn the_copy_already_on_this_server_is_taken_once_checked_against_the_targets_man
     let other = BackupKey::generate();
     assert!(remote_restore::fetch(&paths, &t, &other, &store, name, false).is_err());
 }
+
+#[test]
+fn a_restore_on_another_address_asks_once_for_the_joined_machines_repoint() {
+    use super::remote_restore::{moved, Restoring};
+    let r = root("moved");
+    let paths = Paths::under(&r);
+    // No restore under way: nothing.
+    assert!(moved(&paths).unwrap().is_empty());
+    let state = Restoring {
+        name: "20261210T000000000Z".into(),
+        platform: "1.4.0".into(),
+        installation: "inst-1".into(),
+        from: "lake".into(),
+        step: "databases".into(),
+    };
+    std::fs::create_dir_all(Restoring::file(&paths).parent().unwrap()).unwrap();
+    std::fs::write(Restoring::file(&paths), serde_json::to_vec(&state).unwrap()).unwrap();
+    std::fs::write(
+        kit::imported_file(&paths),
+        br#"{"address":"10.80.0.10","machine_name":"qd-master"}"#,
+    )
+    .unwrap();
+    let env = paths.install_dir().join("core/.env");
+    std::fs::create_dir_all(env.parent().unwrap()).unwrap();
+    // The same address: nothing to do.
+    std::fs::write(
+        &env,
+        "INTERNAL_DOMAIN=qd-master\nQD_CORE_ADDRESS=10.80.0.10\n",
+    )
+    .unwrap();
+    assert!(moved(&paths).unwrap().is_empty());
+    // Another: the commands once (no agent.toml here, so no list: the
+    // command for every machine), then nothing.
+    std::fs::write(
+        &env,
+        "INTERNAL_DOMAIN=qd-master\nQD_CORE_ADDRESS=10.80.0.20\n",
+    )
+    .unwrap();
+    let lines = moved(&paths).unwrap();
+    assert!(lines[0].contains("this master is at 10.80.0.20, the lost one was at 10.80.0.10"));
+    assert!(
+        lines[1].contains("sudo qd-node repoint 10.80.0.20"),
+        "{lines:?}"
+    );
+    assert!(moved(&paths).unwrap().is_empty(), "asked once");
+    std::fs::remove_dir_all(r).unwrap();
+}

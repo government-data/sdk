@@ -16,6 +16,12 @@ variable "cidr" {
   default     = "10.80.0.0/24"
 }
 
+variable "master_host" {
+  description = "The master's host number in `cidr` (10: 10.80.0.10). Another number gives a master made again a new address, as a restore to a new server does (sdk decision 0034): the joined machines are pointed at it with `qd-node repoint`, the network's DNS names follow."
+  type        = number
+  default     = 10
+}
+
 variable "ubuntu_image" {
   description = "Ubuntu 24.04 cloud image (qcow2), a URL or a local path; a local copy saves the download on every recreate."
   type        = string

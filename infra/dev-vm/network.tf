@@ -19,15 +19,15 @@ resource "libvirt_network" "dev" {
     # guests' /etc/hosts; Superset's OIDC client resolves the issuer).
     hosts {
       hostname = var.app_domain
-      ip       = cidrhost(var.cidr, 10)
+      ip       = cidrhost(var.cidr, var.master_host)
     }
     hosts {
       hostname = "lakegate.${var.master_name}"
-      ip       = cidrhost(var.cidr, 10)
+      ip       = cidrhost(var.cidr, var.master_host)
     }
     hosts {
       hostname = "trino.${var.master_name}"
-      ip       = cidrhost(var.cidr, 10)
+      ip       = cidrhost(var.cidr, var.master_host)
     }
     hosts {
       hostname = "admin.${var.lake_name}"
@@ -36,7 +36,7 @@ resource "libvirt_network" "dev" {
     # The machines' own names, for their containers.
     hosts {
       hostname = var.master_name
-      ip       = cidrhost(var.cidr, 10)
+      ip       = cidrhost(var.cidr, var.master_host)
     }
     hosts {
       hostname = var.lake_name
