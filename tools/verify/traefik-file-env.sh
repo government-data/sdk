@@ -8,7 +8,7 @@
 #   tools/verify/traefik-file-env.sh [image]
 set -euo pipefail
 
-image="${1:-traefik:v3.6.25}"
+image="${1:-traefik:v3.7.13}"
 name="qs-verify-traefik-env"
 dir="$(mktemp -d)"
 

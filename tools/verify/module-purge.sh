@@ -193,6 +193,6 @@ expect "4. ModuleRemoved waits in the agent's audit outbox" ModuleRemoved \
   "$(jq -r .event "$R/var/lib/quality-data/updater/audit-outbox.jsonl" 2>/dev/null | tr '\n' ' ' | xargs)"
 
 echo
-echo "$QD_API_IMAGE, $(docker compose version --short), traefik v3.6, postgres:16-alpine"
+echo "$QD_API_IMAGE, $(docker compose version --short), traefik v3.7, postgres:16-alpine"
 printf '%s\n' "${RESULTS[@]}" | grep -c '^PASS' | xargs printf 'passed: %s\n'
 exit "$FAILED"

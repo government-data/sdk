@@ -7,7 +7,7 @@
 # example `module_offline` with `--api`; the core of module-core.sh (core
 # main's API image, its OIDC provider and PostgreSQL); bi-superset's own
 # module.yaml and compose.yml from a checkout (BI_SUPERSET_DIR) and its image
-# built from it; Valkey 9.0.8; `qsvtrino` (module-bi-superset/), a stand-in
+# built from it; Valkey 9.2.2; `qsvtrino` (module-bi-superset/), a stand-in
 # provider of sql-query with `token-audience: trino` and its endpoint. No
 # Trino runs: this checks the install and the sign-in, not a query.
 #
@@ -44,7 +44,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT_DIR/tools/verify"
 BIN="${CARGO_TARGET_DIR:-$ROOT_DIR/target}/debug/examples/module_offline"
 BI="${BI_SUPERSET_DIR:?set BI_SUPERSET_DIR to a checkout of government-data/superset}"
-VALKEY="${VALKEY_IMAGE:-valkey/valkey:9.0.8-alpine}"
+VALKEY="${VALKEY_IMAGE:-valkey/valkey:9.2.2-alpine}"
 SUPERSET_TAG=qs-verify-bi-superset:local
 DBNET=data-quality-db
 WORK="$(mktemp -d)"
