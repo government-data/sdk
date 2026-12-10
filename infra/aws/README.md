@@ -78,6 +78,11 @@ domain registration, managed by no Terraform) and manages four records:
 - the `TXT` `_github-pages-challenge-<site_github_org>.<site_domain>` that
   verifies the domain for the organisation. It stays in DNS.
 
+The domain is only `site_domain` here and the docs repository's variable
+`DOCS_PUBLIC_URL`; no installation depends on it. A change of domain follows
+the checklist of the guide's page "The release origin and moving it"
+(DNS and Pages first, the old domain redirected, retired last).
+
 No wildcard (a takeover risk) and no `CAA` (one added later must allow
 `letsencrypt.org`). `site_pages_verification` has no default: an organisation
 owner adds the domain at

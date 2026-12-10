@@ -15,7 +15,9 @@ use crate::IndexError;
 /// `withdrawn` and `supported_until` (decision 0029): a withdrawn version is
 /// always `paused` as well, which every agent already honours, so an older
 /// agent never takes it either; the new fields only add what a newer agent
-/// tells its installation.
+/// tells its installation. So is the index's `moved_to` (decision 0032): an
+/// older agent ignores it and keeps reading this origin, which the publisher
+/// keeps serving until every installation has moved.
 pub const FORMAT: u32 = 1;
 
 /// A channel's index: `index/<channel>.json`.
@@ -29,6 +31,38 @@ pub struct Index {
     /// When it was published (RFC 3339): for people, not for decisions.
     pub published_at: String,
     pub versions: Vec<PlatformVersion>,
+    /// The release origin moved (decision 0032): where an installation
+    /// reads its index, packages and images from now on. Signed with the
+    /// rest of the index by the key the installation trusts, so the new
+    /// origin and its announced key are as trusted as this index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<Origin>,
+}
+
+/// A release origin (decision 0032): the release bucket, its region and
+/// the IAM Roles Anywhere names an installation trades its enrolment
+/// certificate with there. The registry is the account's ECR in that
+/// region (the role's account), as at the first origin; the KMS key that
+/// signs is the publisher's alone: an installation knows only its public
+/// key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub region: String,
+    pub bucket: String,
+    pub trust_anchor_arn: String,
+    pub profile_arn: String,
+    pub role_arn: String,
+    /// The index public key of the new origin (PEM), when it signs with
+    /// another key; none: the same key. Announced inside an index the
+    /// current key signed, it is a key rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_key: Option<String>,
+    /// When the move was announced (RFC 3339): for people.
+    #[serde(default)]
+    pub at: String,
+    /// Why, in words an administrator reads.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Where a version is published.
@@ -190,7 +224,71 @@ impl Index {
             }
             v.validate()?;
         }
+        if let Some(origin) = &self.moved_to {
+            origin
+                .validate()
+                .map_err(|e| invalid(format!("moved_to: {e}")))?;
+        }
         Ok(())
+    }
+}
+
+impl Origin {
+    /// The values an agent could not use, refused before it acts on them:
+    /// a region and bucket name of their characters, the ARNs of their
+    /// service, a key that is a P-256 public key.
+    pub fn validate(&self) -> Result<(), String> {
+        let region_ok = !self.region.is_empty()
+            && self
+                .region
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !region_ok {
+            return Err(format!("region {:?} is not a region", self.region));
+        }
+        let bucket_char =
+            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+        if self.bucket.len() < 3 || self.bucket.len() > 63 || !self.bucket.chars().all(bucket_char)
+        {
+            return Err(format!("bucket {:?} is not a bucket name", self.bucket));
+        }
+        for (name, arn, service) in [
+            ("trust_anchor_arn", &self.trust_anchor_arn, "rolesanywhere"),
+            ("profile_arn", &self.profile_arn, "rolesanywhere"),
+            ("role_arn", &self.role_arn, "iam"),
+        ] {
+            let prefix = format!("arn:aws:{service}:");
+            if !arn.starts_with(&prefix) || arn.chars().any(char::is_whitespace) {
+                return Err(format!("{name} is not an {service} ARN"));
+            }
+        }
+        if let Some(pem) = &self.index_key {
+            crate::IndexKey::from_public_key_pem(pem).map_err(|e| format!("index_key: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// The same place: bucket, region and the three ARNs (the key, the
+    /// time and the note aside).
+    pub fn same_place(&self, other: &Origin) -> bool {
+        self.region == other.region
+            && self.bucket == other.bucket
+            && self.trust_anchor_arn == other.trust_anchor_arn
+            && self.profile_arn == other.profile_arn
+            && self.role_arn == other.role_arn
+    }
+
+    /// The registry's account: the role's (`arn:aws:iam::<account>:role/…`).
+    pub fn account(&self) -> &str {
+        self.role_arn.split(':').nth(4).unwrap_or_default()
+    }
+
+    /// A short fingerprint of the record (SHA-256 of its JSON, 16 hex
+    /// digits): the move's name in logs, files and on the Updates page.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        hex::encode(Sha256::digest(json))[..16].to_string()
     }
 }
 

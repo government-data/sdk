@@ -82,6 +82,7 @@ impl AwsCloud {
                 channel: config.channel,
                 key,
                 seen: paths.index_seen(),
+                origin: Some(paths.clone()),
             },
             packages_dir: paths.packages_dir(),
             agents_dir: paths.agents_dir(),

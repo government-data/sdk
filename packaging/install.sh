@@ -428,7 +428,15 @@ fi
 
 # --- 4. The enrolment ---------------------------------------------------------------
 
-if [[ -n "${A[index-key]:-}" ]]; then
+# The release origin moved since the install (decision 0032: the agent
+# followed a signed move, or `qd origin set`): agent.toml's [aws] and the
+# pinned key are the agent's now, kept over what this run was given.
+ORIGIN_MOVED=
+if [[ -f "$ETC/origin/state.json" && -f "$ETC/agent.toml" ]] && grep -q '"moved": {' "$ETC/origin/state.json"; then
+  ORIGIN_MOVED=yes
+  echo "note: the release origin moved since the install (qd origin show): agent.toml's [aws] and the pinned index key are kept" >&2
+fi
+if [[ -n "${A[index-key]:-}" && -z "$ORIGIN_MOVED" ]]; then
   [[ -f "${A[index-key]}" ]] || die "${A[index-key]} does not exist"
   install -m 0644 "${A[index-key]}" "$ETC/index-key.pem"
 fi
@@ -464,6 +472,16 @@ role_arn = "${A[role-arn]}"
 url = "https://${A[machine-name]}/api"
 connect = "127.0.0.1:443"
 EOF
+if [[ -n "$ORIGIN_MOVED" ]]; then
+  # The [aws] lines the agent wrote, in place of the ones above.
+  aws_kept="$(sed -n '/^\[aws\]/,/^\[/{/^\(region\|bucket\|trust_anchor_arn\|profile_arn\|role_arn\|signing_helper\) = /p}' "$ETC/agent.toml")"
+  [[ "$(grep -c . <<<"$aws_kept")" -ge 5 ]] || die "agent.toml's [aws] does not read: check it (qd origin show)"
+  awk -v kept="$aws_kept" '
+    /^\[aws\]/ { print; print kept; skip = 1; next }
+    /^\[/ { skip = 0 }
+    skip && /^(region|bucket|trust_anchor_arn|profile_arn|role_arn|signing_helper) = / { next }
+    { print }' "$ETC/agent.toml.new" >"$ETC/agent.toml.moved" && mv -f "$ETC/agent.toml.moved" "$ETC/agent.toml.new"
+fi
 # The helper image: --helper-image, else the one an earlier run wrote. A TOML
 # root key, so it goes before the first table.
 helper_image="${A[helper-image]:-}"

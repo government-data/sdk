@@ -61,7 +61,7 @@ fn current(
 
 /// `index` with the next sequence at `now`, checked by the index's own
 /// rules, signed and written.
-fn write_next(
+pub(super) fn write_next(
     store: &dyn Store,
     signer: &dyn DigestSigner,
     key: &IndexKey,

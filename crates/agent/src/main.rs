@@ -44,7 +44,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
     };
     while let Some(arg) = args.next() {
         // `config init|apply|status` take their own options.
-        if matches!(a.command.as_deref(), Some("config" | "backup"))
+        if matches!(a.command.as_deref(), Some("config" | "backup" | "origin"))
             && !matches!(arg.as_str(), "-h" | "--help")
         {
             a.rest.push(arg);
@@ -137,6 +137,16 @@ fn main() -> ExitCode {
         }
         Some("credentials") => credentials(paths, &a.rest),
         Some("postgres") => postgres(paths, &a.rest),
+        Some("origin") => match agent::origin::cli::run(paths, &a.rest) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some(other) => usage(&format!("unknown command {other:?}")),
         None => usage("a command is needed"),
     }
@@ -460,6 +470,11 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     // the joined machines).
     let host = host.with_registry(registry);
     let mut before = || {
+        // The release origin moved (decision 0032): the service stops for
+        // its unit to start it on the new origin.
+        if agent::service::origin_round(paths) {
+            return true;
+        }
         agent::service::renew(&renewer, chrono::Utc::now());
         host.keep_told(chrono::Utc::now());
         agent::service::flush_audit(paths);
@@ -471,10 +486,12 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::sync_timezone(paths);
         agent::service::configuration_round(paths);
         agent::offsite::round(paths);
+        false
     };
-    if agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before) {
+    if agent::service::run_until(&host, &paths.state_file(), every, rounds, &mut before) {
         tracing::info!(
-            "the agent stops: its service starts the release's agent it put in its place"
+            "the agent stops: its service starts it again (the release's agent it put in its \
+             place, or the new release origin)"
         );
         return ExitCode::from(agent::self_update::EXIT_RESTART);
     }

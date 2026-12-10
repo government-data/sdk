@@ -26,6 +26,7 @@ pub mod agents;
 pub mod images;
 pub mod input;
 pub mod logs;
+pub mod origin;
 pub mod scan;
 pub mod shared;
 pub mod volumes;
@@ -188,7 +189,9 @@ pub fn publish(
 ) -> Result<Published, String> {
     let at = channel_key(channel);
     let current = published(store, channel, key)?;
-    let (sequence, mut versions) = current.map_or((0, Vec::new()), |i| (i.sequence, i.versions));
+    // A move announced stays announced (decision 0032).
+    let (sequence, mut versions, moved_to) =
+        current.map_or_else(Default::default, |i| (i.sequence, i.versions, i.moved_to));
     let version = release.version.version.clone();
     if let Some(there) = versions.iter().find(|v| v.version == version) {
         return Err(match &there.withdrawn {
@@ -207,6 +210,7 @@ pub fn publish(
         sequence: sequence + 1,
         published_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
         versions,
+        moved_to,
     };
     let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
     Index::parse(&bytes).map_err(|e| format!("{version} cannot be published: {e}"))?;

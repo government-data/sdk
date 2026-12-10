@@ -155,6 +155,17 @@ stays in the index, withdrawn and paused: no agent is offered it again,
 their next index check. `floci-support VERSION YYYY-MM-DD|none` sets its
 last supported day. Throwaway versions no longer need Floci purged.
 
+A move of the release origin (decision 0032) is tried against a second
+origin in the same Floci: `tools/dev/platform.sh floci-publish-second
+[--same-key] [VERSION]` publishes a version already published at the first
+origin again in the bucket `qd-dev-releases-2`, signed by a second KMS key
+`alias/qd-dev-index-2` (a key rotation; `--same-key` keeps the first);
+`floci-move [--same-key]` announces the move in the first origin's index
+with the real `qsdk origin move` (`--cancel` takes it back). On the VMs:
+`infra/dev-vm/release.sh publish-second`, `release.sh move`. The agents
+probe it and switch at their next index check; `qd origin show|revert` on
+the master. To see a probe fail, announce before `floci-publish-second`.
+
 ### Names, ports, memory, state
 
 - Containers, networks, volumes and images are `qd-dev-…` (`qd-dev/…` for

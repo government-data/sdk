@@ -247,3 +247,81 @@ cmd_floci_support() {
   "$QSDK" support "${args[@]}" --until "$until" "$version" 2>&1 |
     tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
 }
+
+# A second release origin in the same Floci (decision 0032), to test a move:
+# its own bucket and, unless --same-key, its own KMS key (a key rotation).
+FLOCI_BUCKET2=qd-dev-releases-2
+FLOCI_KEY2=alias/qd-dev-index-2
+FLOCI_ORIGIN2_TRUST="arn:aws:rolesanywhere:$FLOCI_REGION:$FLOCI_ACCOUNT:trust-anchor/qd-dev-2"
+FLOCI_ORIGIN2_PROFILE="arn:aws:rolesanywhere:$FLOCI_REGION:$FLOCI_ACCOUNT:profile/qd-dev-2"
+FLOCI_ORIGIN2_ROLE="arn:aws:iam::$FLOCI_ACCOUNT:role/quality-data-installation"
+
+floci_second_origin() { # [--same-key]: the bucket, the key and $FD/index-key-2.pem
+  floci_aws s3api head-bucket --bucket "$FLOCI_BUCKET2" >/dev/null 2>&1 ||
+    floci_aws s3api create-bucket --bucket "$FLOCI_BUCKET2" >/dev/null || die "no second bucket in Floci"
+  if [ "${1:-}" = --same-key ]; then
+    SECOND_KEY="$FLOCI_KEY" SECOND_PEM="$FD/index-key.pem"
+    return
+  fi
+  if ! floci_aws kms describe-key --key-id "$FLOCI_KEY2" >/dev/null 2>&1; then
+    local key
+    key="$(floci_aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \
+      --query KeyMetadata.KeyId --output text)" || die "no second KMS key in Floci"
+    floci_aws kms create-alias --alias-name "$FLOCI_KEY2" --target-key-id "$key" || die "no second KMS alias"
+  fi
+  floci_aws kms get-public-key --key-id "$FLOCI_KEY2" --query PublicKey --output text | base64 -d |
+    openssl pkey -pubin -inform DER -out "$FD/index-key-2.pem" || die "no second index key"
+  SECOND_KEY="$FLOCI_KEY2" SECOND_PEM="$FD/index-key-2.pem"
+}
+
+# cmd_floci_publish_second [--same-key] [VERSION]: a version already
+# published at the first origin (its images in Floci's ECR, its TOML
+# rewritten in $FD/release/) published again at the second one, signed by
+# the second key (or the first with --same-key). VERSION defaults to the
+# newest made.
+cmd_floci_publish_second() {
+  local same="" version="" a toml
+  for a in "$@"; do
+    case "$a" in --same-key) same=--same-key ;; *) version="$a" ;; esac
+  done
+  floci_running
+  [ -n "$version" ] || version="$(ls "$FD/release" 2>/dev/null | sed -n 's/\.toml$//p' | sort -V | tail -1)"
+  toml="$FD/release/$version.toml"
+  [ -f "$toml" ] || die "no $toml: floci-publish $version first (the second origin reuses its images)"
+  floci_second_origin $same
+  floci_env
+  QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
+    "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET2" --region "$FLOCI_REGION" \
+    --kms-key "$SECOND_KEY" --index-key "$SECOND_PEM" --scan "${QD_DEV_SCAN:-off}" "$toml" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
+  floci_aws s3api head-object --bucket "$FLOCI_BUCKET2" --key index/stable.json.sig >/dev/null 2>&1 ||
+    die "qsdk publish did not write the second origin's index (see $DEV/logs/floci)"
+  say "floci: $version published at the second origin (s3://$FLOCI_BUCKET2, key $SECOND_KEY)"
+}
+
+# cmd_floci_move [--same-key] [--cancel]: the move to the second origin
+# announced in the first origin's signed index with the real qsdk (or taken
+# back with --cancel). The agents take it at their next index check
+# (hourly, or `qd check` / `qd update`), probed first.
+cmd_floci_move() {
+  local same="" cancel="" a args to_key=()
+  for a in "$@"; do
+    case "$a" in --same-key) same=--same-key ;; --cancel) cancel=yes ;; *) die "floci-move [--same-key] [--cancel]" ;; esac
+  done
+  floci_running
+  floci_env
+  mapfile -t args < <(floci_index_args)
+  if [ -n "$cancel" ]; then
+    "$QSDK" origin cancel "${args[@]}" 2>&1 | tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
+    return
+  fi
+  floci_second_origin $same
+  [ -n "$same" ] || to_key=(--to-index-key "$SECOND_PEM")
+  "$QSDK" origin move "${args[@]}" --to-bucket "$FLOCI_BUCKET2" --to-region "$FLOCI_REGION" \
+    --to-trust-anchor-arn "$FLOCI_ORIGIN2_TRUST" --to-profile-arn "$FLOCI_ORIGIN2_PROFILE" \
+    --to-role-arn "$FLOCI_ORIGIN2_ROLE" "${to_key[@]}" --note "development: the second Floci origin" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|new|warning|error)' || true
+  floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null | jq -e '.moved_to.bucket' >/dev/null ||
+    die "the move is not in Floci's index (see $DEV/logs/floci)"
+  say "floci: the move to s3://$FLOCI_BUCKET2 is announced"
+}

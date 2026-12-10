@@ -290,6 +290,7 @@ pub fn run(paths: &Paths) -> Vec<Finding> {
     out.extend(core_and_modules(paths));
     out.extend(host_updates(paths.host_root(), pending_security_upgrades()));
     out.push(support(paths));
+    out.push(crate::origin::doctor(paths));
     out.extend(crate::offsite::doctor(paths));
     out
 }
