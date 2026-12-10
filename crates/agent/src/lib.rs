@@ -40,6 +40,7 @@ pub mod modules;
 pub mod package_archive;
 pub mod package_files;
 pub mod paths;
+pub mod pg_major;
 pub mod postgres;
 pub mod registry;
 pub mod replicas;

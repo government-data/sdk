@@ -60,9 +60,9 @@ pub use events::{
 pub use frame::{Follow, Frame, Method, Request, CORE_STORAGE_KEYS, MAX_FRAME_STORAGE};
 pub use internal_hosts::{InternalHost, MAX_INTERNAL_HOSTS};
 pub use model::{
-    Backup, Check, ConsumerHold, Data, Database, Drain, Health, Key, Manifest, ProvidedCapability,
-    ProviderHold, Provides, Removal, RequiredCapability, Requires, Volume, CHECK_TIMEOUT_SECS,
-    MAX_CHECK_TIMEOUT_SECS,
+    Backup, Check, ConsumerHold, Data, Database, Drain, Health, Key, Manifest, PostgresServer,
+    ProvidedCapability, ProviderHold, Provides, Removal, RequiredCapability, Requires, Volume,
+    CHECK_TIMEOUT_SECS, MAX_CHECK_TIMEOUT_SECS,
 };
 pub use oidc::{
     Oidc, OidcMachine, OidcPeople, RoleClaim, TokenAlg, MAX_MACHINE_AUDIENCES, MAX_OIDC_PATHS,

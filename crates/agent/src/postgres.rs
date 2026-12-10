@@ -47,6 +47,14 @@ pub struct Postgres {
     pub wait_secs: u64,
     /// The modules' volumes and keys.
     pub data: ModuleData,
+    /// Which volume holds which PostgreSQL major
+    /// (`/var/lib/quality-data/updater/postgres.json`, [`crate::pg_major`]).
+    pub record: PathBuf,
+    /// Where a major upgrade keeps its dump while it runs and its checks
+    /// after (`/var/lib/quality-data/postgres-upgrade`).
+    pub work: PathBuf,
+    /// For the verify test only: a step of a major upgrade made to fail.
+    pub fail_at: Option<String>,
 }
 
 impl std::fmt::Debug for Postgres {
@@ -60,7 +68,7 @@ impl std::fmt::Debug for Postgres {
 }
 
 /// A database name the agent passes on: letters, digits, `_` and `-`.
-fn check_database(name: &str) -> Result<(), String> {
+pub(crate) fn check_database(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.len() <= 63
         && name
@@ -85,6 +93,9 @@ impl Postgres {
             runner: Box::new(crate::command::System),
             wait_secs: 300,
             data: ModuleData::new(paths, helper),
+            record: paths.data_dir().join("updater/postgres.json"),
+            work: paths.data_dir().join("postgres-upgrade"),
+            fail_at: None,
         }
     }
 
@@ -225,6 +236,26 @@ impl crate::host::Database for Postgres {
         self.prune()?;
         tracing::info!(backup = %dir.display(), databases, "backup checked");
         Ok(dir)
+    }
+
+    fn major_plan(
+        &self,
+        previous: &updater::state::Modules,
+        target: &updater::state::Modules,
+    ) -> Result<Option<crate::pg_major::Plan>, String> {
+        Postgres::major_plan(self, previous, target)
+    }
+
+    fn upgrade_major(&self, version: &str, plan: &crate::pg_major::Plan) -> Result<String, String> {
+        Postgres::upgrade_major(self, version, plan)
+    }
+
+    fn follow_major(&self) -> Result<Option<String>, String> {
+        Postgres::follow_major(self)
+    }
+
+    fn major_note(&self, version: &str) -> Option<String> {
+        Postgres::major_note(self, version)
     }
 
     /// The machines' dumps of a role's volume, listed in the backup `id`.

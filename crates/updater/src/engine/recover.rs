@@ -87,10 +87,17 @@ pub(super) fn roll_back(
                 OutcomeKind::RolledBack,
                 &target.version,
                 super::apply::with_told(
-                    format!(
-                        "{reason}. It went back to {} on the same database; nothing was lost.",
-                        previous.version
-                    ),
+                    match host.database_note(&target.version) {
+                        // The database went back to its volume of before
+                        // the upgrade: the note says what that means.
+                        Some(note) => {
+                            format!("{reason}. It went back to {}. {note}", previous.version)
+                        }
+                        None => format!(
+                            "{reason}. It went back to {} on the same database; nothing was lost.",
+                            previous.version
+                        ),
+                    },
                     &told,
                 ),
                 host.now(),

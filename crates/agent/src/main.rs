@@ -129,6 +129,7 @@ fn main() -> ExitCode {
         Some("admin-link") => admin_link(paths, &a.rest, a.force),
         Some("code") => code(&a.rest),
         Some("credentials") => credentials(paths, &a.rest),
+        Some("postgres") => postgres(paths, &a.rest),
         Some(other) => usage(&format!("unknown command {other:?}")),
         None => usage("a command is needed"),
     }
@@ -170,6 +171,34 @@ fn credentials(paths: &Paths, rest: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `postgres [drop-old]`: the PostgreSQL volumes since a major upgrade,
+/// and the old ones removed by a person (sdk decision 0029).
+fn postgres(paths: &Paths, rest: &[String]) -> ExitCode {
+    use agent::pg_major::cli;
+    let done = match rest {
+        [] => cli::report(paths).map(|text| print!("{text}")),
+        [action] if action == "drop-old" => {
+            logs();
+            cli::drop_old(paths).map(|removed| {
+                if removed.is_empty() {
+                    println!("no old PostgreSQL volume to remove");
+                }
+                for r in removed {
+                    println!("removed {r}");
+                }
+            })
+        }
+        _ => return usage("postgres takes nothing or drop-old"),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE

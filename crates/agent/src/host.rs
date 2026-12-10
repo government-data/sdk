@@ -391,7 +391,13 @@ impl Host for AgentHost {
         let compose = &self.adapters.compose;
         let order = crate::start_order::manifests_core_first(order, |m| compose.manifest(m))?;
         self.modules_untold.set(true);
-        self.adapters.compose.put_version(version, modules, &order)
+        self.adapters
+            .compose
+            .put_version(version, modules, &order)?;
+        // Going back after a PostgreSQL major upgrade: the old volume in
+        // use again before anything starts (sdk decision 0029).
+        self.adapters.database.follow_major()?;
+        Ok(())
     }
     /// Steps 4 to 6 of decision 0009's point 7 for `module`'s package, as
     /// `add` runs them, when its manifest asks for anything: its features
@@ -490,6 +496,46 @@ impl Host for AgentHost {
                 "{failed}; stopping every module after it failed too ({stop})"
             )),
         }
+    }
+    /// A new PostgreSQL major (sdk decision 0029): planned (refused with
+    /// nothing stopped), every module stopped so nothing writes, then the
+    /// dump and reload; a failure leaves every module stopped for going
+    /// back, which starts them.
+    fn upgrade_database(
+        &self,
+        version: &str,
+        previous: &Modules,
+        target: &Modules,
+    ) -> Result<Option<String>, String> {
+        let Some(plan) = self.adapters.database.major_plan(previous, target)? else {
+            return Ok(None);
+        };
+        tracing::warn!(
+            version,
+            phase = "upgrading_database",
+            from = plan.from.major,
+            to = plan.to.major,
+            data_kib = plan.size_kib,
+            "PostgreSQL {} → {}: every module stops while its data is dumped and reloaded",
+            plan.from.major,
+            plan.to.major
+        );
+        let t = std::time::Instant::now();
+        self.adapters.compose.stop()?;
+        tracing::info!(
+            version,
+            phase = "upgrading_database",
+            step = "stopping the writers",
+            duration_ms = crate::log_tail::millis(t),
+            "every module stopped"
+        );
+        self.adapters
+            .database
+            .upgrade_major(version, &plan)
+            .map(Some)
+    }
+    fn database_note(&self, version: &str) -> Option<String> {
+        self.adapters.database.major_note(version)
     }
     fn install_commands(&self) -> Result<(), String> {
         self.adapters.packages.install_commands()
