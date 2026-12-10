@@ -13,7 +13,10 @@ use super::{
 use crate::paths::Paths;
 
 /// The usage of `qd backup`.
-pub const USAGE: &str = "qd backup [now] | status | list | verify NAME\n  \
+pub const USAGE: &str =
+    "qd backup [now] | status | list [--from lake|remote] | verify NAME [--from lake|remote]\n  \
+    qd backup check [--from lake|remote]\n  \
+    qd backup kit --out FILE|- | kit import FILE [--replace]\n  \
     qd backup remote set --bucket B [--endpoint URL] [--region R] [--prefix P]\n      \
     [--access-key-id ID] [--keep N] [--keep-days D] [--every-hours H] [--warn-after-hours H]\n  \
     qd backup remote check\n  qd backup key show | import [--replace]";
@@ -21,13 +24,21 @@ pub const USAGE: &str = "qd backup [now] | status | list | verify NAME\n  \
 /// Run `qd backup ARGS`: the lines to print, or why it failed.
 pub fn run(paths: &Paths, args: &[String]) -> Result<Vec<String>, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let from = |w: &str| super::Which::parse(w).map(Some);
     match a.as_slice() {
         [] | ["now"] => now(paths),
         ["status"] => status(paths),
-        ["list"] => list(paths),
-        ["verify", name] => verify(paths, name),
+        ["list"] => list(paths, None),
+        ["list", "--from", w] => list(paths, from(w)?),
+        ["verify", name] => verify(paths, name, None),
+        ["verify", name, "--from", w] => verify(paths, name, from(w)?),
+        ["check"] => check(paths, None),
+        ["check", "--from", w] => check(paths, from(w)?),
+        ["kit", "--out", out] => super::kit::export(paths, out),
+        ["kit", "import", file] => super::kit::import(paths, file, false),
+        ["kit", "import", file, "--replace"] => super::kit::import(paths, file, true),
         ["remote", "set", rest @ ..] => remote_set(paths, rest),
-        ["remote", "check"] => remote_check(paths),
+        ["remote", "check"] => check(paths, Some(super::Which::Remote)),
         ["key", "show"] => key_show(paths),
         ["key", "import"] => key_import(paths, false),
         ["key", "import", "--replace"] => key_import(paths, true),
@@ -35,16 +46,14 @@ pub fn run(paths: &Paths, args: &[String]) -> Result<Vec<String>, String> {
     }
 }
 
-fn configured(paths: &Paths) -> Result<(Target, BackupKey, store::S3), String> {
-    let target = Target::load(paths)?.ok_or_else(|| {
-        format!(
-            "no off-host target ({}): qd backup remote set",
-            target_file(paths).display()
-        )
-    })?;
+fn configured(
+    paths: &Paths,
+    from: Option<super::Which>,
+) -> Result<(super::Which, Target, BackupKey, store::S3), String> {
+    let (which, target) = super::restore_target(paths, from)?;
     let key = BackupKey::load(&key_file(paths))?;
     let s3 = store::S3::new(&target)?;
-    Ok((target, key, s3))
+    Ok((which, target, key, s3))
 }
 
 /// A backup now, then the copies: under the agent's lock; while the
@@ -65,70 +74,106 @@ fn now(paths: &Paths) -> Result<Vec<String>, String> {
     if !super::engine_at_rest(paths) {
         return Err("an update is in progress: its own backup is copied once it ends".into());
     }
+    super::lake::refresh(paths);
     let dir = super::take_backup(paths)?;
     let mut lines = vec![format!("backup {} taken and checked", dir.display())];
-    let target = Target::load(paths)?;
-    if let Some(target) = target {
-        let key = BackupKey::load(&key_file(paths))?;
-        let s3 = store::S3::new(&target)?;
-        let mut state = State::load(paths);
-        let done = super::sync(paths, &target, &key, &s3, &mut state, Utc::now());
+    let targets = super::targets(paths);
+    if targets.is_empty() {
+        lines.push(
+            "not copied off this server: no target yet (the lake's is made once a lake \
+             machine is approved; or qd backup remote set)"
+                .into(),
+        );
+    }
+    let mut failed = None;
+    for (which, target) in &targets {
+        let (key, _) = key_or_new(paths)?;
+        let mut state = State::load_for(paths, *which);
+        let done = store::S3::new(target)
+            .and_then(|s3| super::sync(paths, target, &key, &s3, &mut state, Utc::now()));
         state.failed = done.as_ref().err().map(|why| super::Failure {
             at: Utc::now(),
             why: why.clone(),
         });
-        state.save(paths)?;
-        lines.extend(done?);
-    } else {
-        lines.push("not copied off this server: no target (qd backup remote set)".into());
+        state.save_for(paths, *which)?;
+        match done {
+            Ok(l) => lines.extend(l),
+            Err(e) => failed = Some(format!("the {} target: {e}", which.name())),
+        }
     }
     drop(lock);
-    Ok(lines)
+    match failed {
+        Some(e) => Err(format!("{}; {e}", lines.join("; "))),
+        None => Ok(lines),
+    }
 }
 
 fn status(paths: &Paths) -> Result<Vec<String>, String> {
     let state = State::load(paths);
     let mut lines = Vec::new();
-    match Target::load(paths)? {
-        Some(t) => lines.push(format!(
-            "target:   {} (keep {} copies, {} days; a backup every {} h)",
+    let targets = super::targets(paths);
+    for (which, t) in &targets {
+        lines.push(format!(
+            "target:   {} {} (keep {} copies, {} days; a backup every {} h)",
+            which.name(),
             t.describe(),
             t.keep,
             t.keep_days,
             t.every_hours
-        )),
-        None => lines.push("target:   none (qd backup remote set)".into()),
+        ));
+    }
+    if targets.is_empty() {
+        lines.push(
+            "target:   none yet (the lake's is made once a lake machine is approved; or qd \
+             backup remote set)"
+                .into(),
+        );
     }
     match BackupKey::load(&key_file(paths)) {
-        Ok(k) => lines.push(format!(
-            "key:      {}{}",
-            k.id(),
-            if state.key_shown.is_some() {
-                ""
-            } else {
-                " (never shown: qd backup key show, keep it off this server)"
-            }
-        )),
+        Ok(k) => lines.push(format!("key:      {}", k.id())),
         Err(_) => lines.push("key:      none".into()),
     }
+    match (&state.kit, super::kit::current_fingerprint(paths)) {
+        (None, _) => lines.push(
+            "kit:      never written (qd backup kit --out FILE; keep it off this server)".into(),
+        ),
+        (Some(k), Ok(now)) if k.fingerprint == now => {
+            lines.push(format!(
+                "kit:      written {}",
+                k.at.format("%Y-%m-%d %H:%M UTC")
+            ));
+        }
+        (Some(k), _) => lines.push(format!(
+            "kit:      written {} but outdated (the key or a target changed): write it again",
+            k.at.format("%Y-%m-%d %H:%M UTC")
+        )),
+    }
     for name in super::local_backups(paths) {
-        let copied = state
-            .copied
-            .get(&name)
-            .map_or_else(|| "not copied".to_string(), |t| format!("copied {t}"));
-        lines.push(format!("backup:   {name}  {copied}"));
+        let copied: Vec<String> = targets
+            .iter()
+            .map(|(which, _)| {
+                let s = State::load_for(paths, *which);
+                match s.copied.get(&name) {
+                    Some(t) => format!("{} {}", which.name(), t.format("%H:%M:%S")),
+                    None => format!("{} not copied", which.name()),
+                }
+            })
+            .collect();
+        lines.push(format!("backup:   {name}  {}", copied.join(", ")));
     }
     if request_file(paths).exists() {
         lines.push("asked:    a backup, at the service's next round".into());
     }
-    if let Some(f) = state.failed {
-        lines.push(format!("failed:   {} {}", f.at, f.why));
+    for (which, _) in &targets {
+        if let Some(f) = State::load_for(paths, *which).failed {
+            lines.push(format!("failed:   {} {} {}", which.name(), f.at, f.why));
+        }
     }
     Ok(lines)
 }
 
-fn list(paths: &Paths) -> Result<Vec<String>, String> {
-    let (target, _, s3) = configured(paths)?;
+fn list(paths: &Paths, from: Option<super::Which>) -> Result<Vec<String>, String> {
+    let (_, target, _, s3) = configured(paths, from)?;
     let all = retention::remotes(&s3, &target.prefix)?;
     let mut lines = vec![format!("{} at {}", all.len(), target.describe())];
     for r in all {
@@ -143,8 +188,9 @@ fn list(paths: &Paths) -> Result<Vec<String>, String> {
 }
 
 /// The copy read back into a scratch folder, checked, removed.
-fn verify(paths: &Paths, name: &str) -> Result<Vec<String>, String> {
-    let (target, key, s3) = configured(paths)?;
+fn verify(paths: &Paths, name: &str, from: Option<super::Which>) -> Result<Vec<String>, String> {
+    let (_, target, key, s3) = configured(paths, from)?;
+    let name = &super::remote_restore::resolve(&s3, &target.prefix, name)?;
     let scratch = paths
         .backups_dir()
         .join(format!(".verify-{name}-{}", std::process::id()));
@@ -266,15 +312,15 @@ fn remote_set(paths: &Paths, args: &[&str]) -> Result<Vec<String>, String> {
             key.id()
         ));
     }
-    lines.extend(remote_check(paths)?);
+    lines.extend(check(paths, Some(super::Which::Remote))?);
     Ok(lines)
 }
 
 /// The target listed, and a probe written, read and deleted.
-fn remote_check(paths: &Paths) -> Result<Vec<String>, String> {
+fn check(paths: &Paths, from: Option<super::Which>) -> Result<Vec<String>, String> {
     use rand_core::RngCore;
     use store::Store;
-    let (target, key, s3) = configured(paths)?;
+    let (which, target, key, s3) = configured(paths, from)?;
     let all = retention::remotes(&s3, &target.prefix)?;
     let name = format!(".qd-check-{:016x}", rand_core::OsRng.next_u64());
     let object = copy::key(&target.prefix, &name);
@@ -291,9 +337,9 @@ fn remote_check(paths: &Paths) -> Result<Vec<String>, String> {
             "{object}: the probe read back is not what was written"
         ));
     }
-    let mut state = State::load(paths);
+    let mut state = State::load_for(paths, which);
     state.reached = Some(Utc::now());
-    state.save(paths)?;
+    state.save_for(paths, which)?;
     Ok(vec![format!(
         "{} answers: listed ({} copies), a probe written, read back and deleted",
         target.describe(),

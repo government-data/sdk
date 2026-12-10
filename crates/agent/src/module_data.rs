@@ -147,6 +147,7 @@ impl ModuleData {
         dump: &[Replica],
     ) -> Result<usize, String> {
         let mut pieces = Vec::new();
+        let mut names = Vec::new();
         for m in self.manifests()? {
             let mut data = m.data.dumped();
             let unreplicated = m.data.replicated().filter(|v| {
@@ -166,7 +167,11 @@ impl ModuleData {
             }
             for v in &data.volumes {
                 let t = std::time::Instant::now();
-                pieces.push(self.back_up_volume(dir, &m.name, v)?);
+                let piece = self.back_up_volume(dir, &m.name, v)?;
+                if let Piece::Volume { file, .. } = &piece {
+                    names.extend(self.volume_name(&m.name, v, file));
+                }
+                pieces.push(piece);
                 tracing::info!(
                     phase = "backing_up",
                     module = %m.name,
@@ -193,9 +198,65 @@ impl ModuleData {
                 );
             }
         }
+        let json = serde_json::to_vec_pretty(&names).map_err(|e| e.to_string())?;
+        let volumes = dir.join(crate::installation_files::VOLUMES);
+        std::fs::write(&volumes, json).map_err(|e| format!("{}: {e}", volumes.display()))?;
         let json = serde_json::to_vec_pretty(&pieces).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(LIST), json).map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(pieces.len())
+    }
+
+    /// The Docker name and Compose labels of `module`'s volume `v`, as its
+    /// service's container mounts it (decision 0034: a new server makes it
+    /// before the module first runs); none when they cannot be read (the
+    /// copy is still a backup, its volume then made by the convention
+    /// `<module>_<volume>`).
+    fn volume_name(
+        &self,
+        module: &str,
+        v: &module_manifest::Volume,
+        file: &str,
+    ) -> Option<crate::installation_files::VolumeName> {
+        let ps = compose::command(
+            &self.install,
+            module,
+            &["ps", "--all", "--quiet", &v.service],
+        )
+        .ok()?;
+        let out = self.runner.run(&ps).ok()?;
+        let container = out.lines().map(str::trim).find(|l| !l.is_empty())?;
+        let inspect = self
+            .runner
+            .run(&Cmd::new("docker", ["inspect", container]))
+            .ok()?;
+        let all: serde_json::Value = serde_json::from_str(&inspect).ok()?;
+        let name = all[0]["Mounts"]
+            .as_array()?
+            .iter()
+            .find(|m| m["Destination"].as_str() == Some(v.path.as_str()))?["Name"]
+            .as_str()?
+            .to_string();
+        let labels = self
+            .runner
+            .run(&Cmd::new("docker", ["volume", "inspect", &name]))
+            .ok()
+            .and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok())
+            .and_then(|o| o[0]["Labels"].as_object().cloned())
+            .map(|l| {
+                l.into_iter()
+                    .filter(|(k, _)| k.starts_with("com.docker.compose."))
+                    .filter_map(|(k, v)| Some((k, v.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(crate::installation_files::VolumeName {
+            module: module.into(),
+            service: v.service.clone(),
+            path: v.path.clone(),
+            name,
+            labels,
+            file: file.into(),
+        })
     }
 
     pub(crate) fn back_up_volume(

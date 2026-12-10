@@ -75,6 +75,26 @@ if [[ "$*" == *" enrol --installation "* ]]; then
   echo key >"$d/private-key.pem"; echo "REQUEST" >"$d/request.csr"
   exit 0
 fi
+# A recovery kit (decision 0034): import writes who it is of; the restore's
+# steps lay out the copy's core .env (its passwords) and its version.
+off="$QD_TEST_ROOT/var/lib/quality-data/offsite"
+if [[ "$*" == *" backup kit import "* ]]; then
+  mkdir -p "$off"
+  printf '{"installation":"inst-0001","machine_name":"%s","domain":"quality.example","platform":"1.0.0"}\n' \
+    "${QD_TEST_KIT_MACHINE:-app.internal}" >"$off/kit.json"
+  exit 0
+fi
+if [[ "$*" == *" restore --from-remote "* ]]; then
+  case "$*" in
+  *--stage*)
+    mkdir -p "$QD_TEST_MOD"
+    printf 'POSTGRES_DB=quality_data\nAPP_DB_USER=quality_data_app\nQD_TLS_MODE=internal\nAPP_DB_PASSWORD=restored\nQD_CORE_ADDRESS=10.0.0.7\n' >"$QD_TEST_MOD/.env"
+    printf '{"name":"20261210T010000000Z","platform":"1.0.0","step":"staged"}\n' >"$off/restoring.json" ;;
+  *--databases*) sed -i 's/staged/databases/' "$off/restoring.json" ;;
+  *--finish*) rm -f "$off/restoring.json" ;;
+  esac
+  exit 0
+fi
 upd="$QD_TEST_ROOT/var/lib/quality-data/updater"
 mkdir -p "$upd"
 at() { printf '{\n  "version": "1.0.0",\n  "step": "%s"\n}\n' "$1" >"$upd/install.json"; }
@@ -326,6 +346,30 @@ check "the journal is capped at 200 MB (0644, its folder 0755)" bash -c \
 check "the host's OS updates are left to its IT: no unattended-upgrades, no apt or needrestart file" bash -c \
   "! grep -q 'unattended-upgrades' '$WORK/log' && ! test -e '$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates' &&
    ! test -e '$ROOT/etc/needrestart/conf.d/90-quality-data.conf'"
+
+# --- a new server restored from a recovery kit (decision 0034) -------------------------
+
+new_root restored
+echo "kit" >"$WORK/kit.toml"
+refused "--restore-from a file that does not exist: refused" "does not exist" --restore-from "$WORK/none.toml"
+refused "--restore-name without --restore-from: refused" "goes with --restore-from" --restore-name latest
+QD_TEST_KIT_MACHINE=other.internal run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --restore-from "$WORK/kit.toml"
+check "a kit of another machine name: refused (2) before the copy is read" bash -c \
+  "test $rc = 2 && grep -q 'the kit is of the machine other.internal' '$WORK/out' && ! grep -q -- '--stage' '$WORK/log'"
+new_root restored2
+: >"$WORK/log"
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --restore-from "$WORK/kit.toml" --admin-email a@quality.example
+check "restored from a kit: installed (0)" test "$rc" = 0
+RORDER='backup kit import|restore --from-remote latest --stage|install --version 1.0.0|ca-init|up --detach --no-build postgres|restore --from-remote --databases|run --rm --no-deps app-machine|restore --from-remote --finish'
+check "  the kit, the copy staged, the copy's version, its databases after PostgreSQL and before app-machine, then finish" \
+  test "$(grep -oE "$RORDER" "$WORK/log" | uniq | tr '\n' ';')" = \
+  "backup kit import;restore --from-remote latest --stage;install --version 1.0.0;ca-init;up --detach --no-build postgres;restore --from-remote --databases;run --rm --no-deps app-machine;install --version 1.0.0;restore --from-remote --finish;"
+check "  the copy's .env is kept (its passwords and address), not a new one" bash -c \
+  "grep -qx 'APP_DB_PASSWORD=restored' '$MOD/.env' && grep -qx 'QD_CORE_ADDRESS=10.0.0.7' '$MOD/.env'"
+check "  no administrator's link: the copy's administrators" bash -c \
+  "grep -q 'restored: the administrators are the copy' '$WORK/out' && ! grep -q admin-access '$WORK/log'"
+run "${ARGS[@]}" --restore-from "$WORK/kit.toml"
+check "  --restore-from on the installed server: refused (2)" bash -c "test $rc = 2 && grep -q 'for a new server' '$WORK/out'"
 
 new_root old-flag
 run "${ARGS[@]}" --security-updates on

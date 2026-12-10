@@ -115,7 +115,8 @@ fn critical_volumes_and_keys_are_backed_up_and_checked() {
         2
     );
     let ran = cp.ran.borrow();
-    assert_eq!(ran.len(), 1);
+    // The copy, then its Docker name asked (ps, inspect), best effort.
+    assert_eq!(ran.iter().filter(|c| c.line().contains(" cp ")).count(), 1);
     let line = ran[0].line();
     assert!(line.contains("--project-name core"), "{line}");
     assert!(line.ends_with(".env cp api:/var/lib/dolt -"), "{line}");
@@ -192,7 +193,14 @@ fn a_replicated_volume_with_no_replica_is_copied_and_listed() {
         data.back_up_into(&dir, &["quality".into()], &dump).unwrap(),
         2
     );
-    assert_eq!(cp.ran.borrow().len(), 1);
+    assert_eq!(
+        cp.ran
+            .borrow()
+            .iter()
+            .filter(|c| c.line().contains(" cp "))
+            .count(),
+        1
+    );
     let list: Vec<Piece> = serde_json::from_slice(&std::fs::read(dir.join(LIST)).unwrap()).unwrap();
     assert_eq!(
         list[0],

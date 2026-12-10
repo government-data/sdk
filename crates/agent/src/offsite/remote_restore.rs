@@ -24,12 +24,25 @@
 //!
 //! A failure after step 2 began leaves every module stopped, as an
 //! engine's failed restore does.
+//!
+//! On a new server (decision 0034) the restore is the install itself
+//! (`install.sh --restore-from KIT`), in three steps the installer runs:
+//! `--stage` before anything is installed (the copy read back, the
+//! installation's files put in place: every module's `.env` and secrets,
+//! the CA, the web's certificate; the version to install is the copy's),
+//! `--databases` once the release is prepared and PostgreSQL started
+//! (the modules' volumes made and filled before any module ran, then the
+//! roles and the databases), `--finish` once installed. The core then
+//! starts on the restored database and CA: the joined machines it lists
+//! and the certificates they hold are the ones it knows.
 
 use std::path::{Path, PathBuf};
 
 use updater::engine::Host;
 
-use super::{copy, crypt::BackupKey, key_file, store, Target};
+use serde::{Deserialize, Serialize};
+
+use super::{copy, crypt::BackupKey, key_file, store, Target, Which};
 use crate::command::{Cmd, Runner};
 use crate::host_ports::Compose;
 use crate::paths::Paths;
@@ -59,13 +72,29 @@ pub fn check_versions(m: &copy::Manifest, about: &copy::About) -> Result<(), Str
     Ok(())
 }
 
-/// The copy `name` read back and checked into the backups' folder.
+/// The copy `name`, or the newest whole one for `latest`.
+pub fn resolve(store: &dyn store::Store, prefix: &str, name: &str) -> Result<String, String> {
+    if name != "latest" {
+        return Ok(name.to_string());
+    }
+    super::retention::remotes(store, prefix)?
+        .into_iter()
+        .rev()
+        .find(|r| r.whole)
+        .map(|r| r.name)
+        .ok_or_else(|| "no whole copy at the target".to_string())
+}
+
+/// The copy `name` read back and checked into the backups' folder; on an
+/// installed server it must be of the installed versions, on a new one
+/// (`installed` false) of this installation.
 pub fn fetch(
     paths: &Paths,
     target: &Target,
     key: &BackupKey,
     store: &dyn store::Store,
     name: &str,
+    installed: bool,
 ) -> Result<(PathBuf, copy::Manifest), String> {
     if !crate::postgres::is_backup_name(name) {
         return Err(format!(
@@ -81,7 +110,16 @@ pub fn fetch(
         ));
     }
     let m = copy::manifest(store, key, &target.prefix, name)?;
-    check_versions(&m, &super::about(paths)?)?;
+    if installed {
+        check_versions(&m, &super::about(paths)?)?;
+    } else if let Some(here) = installation_here(paths) {
+        if here != m.installation {
+            return Err(format!(
+                "{name} is a backup of {}, this server is {here}: nothing was changed",
+                m.installation
+            ));
+        }
+    }
     let partial = backups.join(format!(".{name}.partial"));
     let _ = std::fs::remove_dir_all(&partial);
     {
@@ -95,6 +133,15 @@ pub fn fetch(
     copy::download(store, key, &target.prefix, name, &partial)?;
     std::fs::rename(&partial, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     Ok((dest, m))
+}
+
+/// `agent.toml`'s installation, read alone.
+fn installation_here(paths: &Paths) -> Option<String> {
+    std::fs::read_to_string(paths.config_file())
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+        .and_then(|v| v.get("installation")?.as_str().map(str::to_string))
+        .filter(|i| !i.is_empty())
 }
 
 /// The roles of the backup's `globals.sql` applied: errors of roles that
@@ -212,17 +259,29 @@ pub fn rebind(paths: &Paths, runner: &dyn Runner) -> Result<Vec<String>, String>
     Ok(lines)
 }
 
-/// The whole restore of the copy `name`: what was done, one line each.
-pub fn run(paths: &Paths, name: &str) -> Result<Vec<String>, String> {
-    let target = Target::load(paths)?
-        .ok_or("no target: qd backup remote set (the one the copies were made to)")?;
+/// The target, the key and the store a restore reads from.
+fn open(
+    paths: &Paths,
+    from: Option<Which>,
+) -> Result<(Which, Target, BackupKey, store::S3), String> {
+    let (which, target) = super::restore_target(paths, from)?;
     let key = BackupKey::load(&key_file(paths))?;
     let s3 = store::S3::new(&target)?;
+    Ok((which, target, key, s3))
+}
+
+/// The whole restore of the copy `name` on an installed server: what was
+/// done, one line each.
+pub fn run(paths: &Paths, name: &str, from: Option<Which>) -> Result<Vec<String>, String> {
+    let (which, target, key, s3) = open(paths, from)?;
+    let name = resolve(&s3, &target.prefix, name)?;
     let mut lines = Vec::new();
-    let (dir, m) = fetch(paths, &target, &key, &s3, name)?;
+    let (dir, m) = fetch(paths, &target, &key, &s3, &name, true)?;
     lines.push(format!(
-        "read back {} ({} files, platform {}, installation {}), every file checked",
+        "read back {} from the {} target ({} files, platform {}, installation {}), every \
+         file checked",
         dir.display(),
+        which.name(),
         m.files.len(),
         m.platform,
         m.installation
@@ -235,6 +294,11 @@ pub fn run(paths: &Paths, name: &str) -> Result<Vec<String>, String> {
         restore_roles(&pg, &dir)?;
         crate::host::Database::restore(&pg, &dir)?;
         let mut done = vec!["databases, volumes and keys restored".to_string()];
+        if crate::installation_files::list(&dir)?.is_some() {
+            let n =
+                crate::installation_files::restore(&dir, paths.install_dir(), paths.config_dir())?;
+            done.push(format!("{n} of the installation's files restored"));
+        }
         done.extend(rebind(paths, &crate::command::System)?);
         Ok::<_, String>(done)
     })();
@@ -260,4 +324,265 @@ pub fn run(paths: &Paths, name: &str) -> Result<Vec<String>, String> {
     })?;
     lines.push("every module started and healthy".into());
     Ok(lines)
+}
+
+/// A new server's restore under way (decision 0034): which copy, of which
+/// version, and its last step done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restoring {
+    pub name: String,
+    pub platform: String,
+    pub installation: String,
+    pub from: String,
+    /// `staged`, then `databases`.
+    pub step: String,
+}
+
+impl Restoring {
+    pub fn file(paths: &Paths) -> PathBuf {
+        paths.data_dir().join("offsite/restoring.json")
+    }
+
+    pub fn load(paths: &Paths) -> Result<Option<Self>, String> {
+        let f = Self::file(paths);
+        match std::fs::read(&f) {
+            Ok(b) => serde_json::from_slice(&b)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", f.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", f.display())),
+        }
+    }
+
+    fn save(&self, paths: &Paths) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        super::write_secret(&Self::file(paths), &json)
+    }
+}
+
+/// `--stage`, a new server's first step: the copy read back and checked,
+/// the installation's files put in place. Nothing is installed yet.
+pub fn stage(paths: &Paths, name: &str, from: Option<Which>) -> Result<Vec<String>, String> {
+    if paths.installed_record().exists() {
+        return Err(format!(
+            "{} exists: this server is installed; qd restore --from-remote {name} (without \
+             --stage) restores it",
+            paths.installed_record().display()
+        ));
+    }
+    if let Some(r) = Restoring::load(paths)? {
+        return Ok(vec![format!(
+            "{} (platform {}) is already staged from the {} target; step {}",
+            r.name, r.platform, r.from, r.step
+        )]);
+    }
+    let (which, target, key, s3) = open(paths, from)?;
+    let name = resolve(&s3, &target.prefix, name)?;
+    let t = std::time::Instant::now();
+    let (dir, m) = fetch(paths, &target, &key, &s3, &name, false)?;
+    let bytes: u64 = m.files.iter().map(|f| f.size).sum();
+    tracing::info!(
+        backup = %name,
+        files = m.files.len(),
+        bytes,
+        duration_ms = crate::log_tail::millis(t),
+        "a copy read back for a new server"
+    );
+    let n = crate::installation_files::restore(&dir, paths.install_dir(), paths.config_dir())?;
+    let r = Restoring {
+        name: name.clone(),
+        platform: m.platform.clone(),
+        installation: m.installation.clone(),
+        from: which.name().into(),
+        step: "staged".into(),
+    };
+    r.save(paths)?;
+    Ok(vec![
+        format!(
+            "read back {name} from the {} target {} ({} files, {bytes} bytes, platform {}, \
+             installation {}), every part and file checked",
+            which.name(),
+            target.describe(),
+            m.files.len(),
+            m.platform,
+            m.installation
+        ),
+        format!("{n} of the installation's files put in place"),
+        format!("install platform {} now; its databases follow", m.platform),
+    ])
+}
+
+/// `--databases`, once the release is prepared and PostgreSQL started:
+/// the modules' volumes made and filled, then the roles and databases.
+pub fn databases(paths: &Paths) -> Result<Vec<String>, String> {
+    let mut r = Restoring::load(paths)?
+        .ok_or("no restore staged here (qd restore --from-remote NAME --stage)")?;
+    if r.step == "databases" {
+        return Ok(vec![format!(
+            "{}: its databases are restored already",
+            r.name
+        )]);
+    }
+    let dir = paths.backups_dir().join(&r.name);
+    let config = crate::config::Config::load(&paths.config_file())?;
+    let helper = config.helper_image();
+    let t = std::time::Instant::now();
+    let volumes = restore_volumes(&dir, &helper, &crate::command::System)?;
+    let pg = Postgres::new(paths, &helper);
+    restore_roles(&pg, &dir)?;
+    pg.restore_databases(&dir)?;
+    tracing::warn!(
+        backup = %r.name,
+        volumes,
+        duration_ms = crate::log_tail::millis(t),
+        "a new server's volumes and databases restored"
+    );
+    r.step = "databases".into();
+    r.save(paths)?;
+    Ok(vec![format!(
+        "{}: {volumes} volumes, the roles and every database restored",
+        r.name
+    )])
+}
+
+/// `--finish`, once installed: the restore is over; what is left to the
+/// person.
+pub fn finish(paths: &Paths) -> Result<Vec<String>, String> {
+    let Some(r) = Restoring::load(paths)? else {
+        return Ok(vec!["no restore under way".into()]);
+    };
+    if r.step != "databases" {
+        return Err(format!(
+            "{} is staged but its databases were not restored (step {}): run the install again",
+            r.name, r.step
+        ));
+    }
+    let f = Restoring::file(paths);
+    std::fs::remove_file(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+    let mut lines = vec![format!(
+        "{} restored on this server (platform {})",
+        r.name, r.platform
+    )];
+    let old: Option<serde_json::Value> = std::fs::read(super::kit::imported_file(paths))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let serial = old
+        .as_ref()
+        .and_then(|k| k["enrolment_serial"].as_str())
+        .filter(|s| !s.is_empty());
+    if let Some(serial) = serial {
+        lines.push(format!(
+            "the lost server's enrolment (serial {serial}) can still read the releases: \
+             revoke it on the operator's machine (qsdk revoke {serial})"
+        ));
+    }
+    lines.push(
+        "export a new recovery kit (qd backup kit --out FILE): this server's certificate \
+         is new"
+            .into(),
+    );
+    Ok(lines)
+}
+
+/// Each volume `modules.json` lists made (by its Docker name and Compose
+/// labels, [`crate::installation_files::VOLUMES`]) and filled from its
+/// archive, before any container of it exists: how many.
+pub fn restore_volumes(dir: &Path, helper: &str, runner: &dyn Runner) -> Result<usize, String> {
+    use crate::module_data::Piece;
+    let list = dir.join(crate::module_data::LIST);
+    let pieces: Vec<Piece> = match std::fs::read(&list) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", list.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("{}: {e}", list.display())),
+    };
+    let names = crate::installation_files::volumes(dir)?;
+    let mut n = 0;
+    for p in &pieces {
+        let Piece::Volume {
+            module, path, file, ..
+        } = p
+        else {
+            continue;
+        };
+        let (name, labels) = match names.iter().find(|v| &v.file == file) {
+            Some(v) => (v.name.clone(), v.labels.clone()),
+            None => {
+                // `modules/<module>/volumes/<volume>.tar`: Compose's name.
+                let volume = Path::new(file)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(|| format!("{file}: no volume's name"))?;
+                let labels = [
+                    ("com.docker.compose.project".to_string(), module.clone()),
+                    ("com.docker.compose.volume".to_string(), volume.to_string()),
+                ]
+                .into();
+                (format!("{module}_{volume}"), labels)
+            }
+        };
+        let there = runner
+            .run(&Cmd::new("docker", ["volume", "inspect", name.as_str()]))
+            .is_ok();
+        if !there {
+            let mut args: Vec<String> = vec!["volume".into(), "create".into()];
+            for (k, v) in &labels {
+                args.push("--label".into());
+                args.push(format!("{k}={v}"));
+            }
+            args.push(name.clone());
+            runner
+                .run(&Cmd::new("docker", args))
+                .map_err(|e| format!("making the volume {name}: {e}"))?;
+        }
+        let mount = format!("{name}:{path}");
+        let base = |entry: &str| -> Vec<String> {
+            [
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--user",
+                "0:0",
+                "-v",
+                mount.as_str(),
+                "--entrypoint",
+                entry,
+            ]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+        };
+        let mut empty = base("find");
+        empty.extend([
+            helper.into(),
+            path.clone(),
+            "-mindepth".into(),
+            "1".into(),
+            "-delete".into(),
+        ]);
+        runner
+            .run(&Cmd::new("docker", empty))
+            .map_err(|e| format!("emptying the volume {name}: {e}"))?;
+        let parent = Path::new(path)
+            .parent()
+            .unwrap_or(Path::new("/"))
+            .display()
+            .to_string();
+        let mut extract = base("tar");
+        extract.insert(2, "--interactive".into());
+        extract.extend([
+            helper.into(),
+            "-x".into(),
+            "-f".into(),
+            "-".into(),
+            "-C".into(),
+            parent,
+        ]);
+        runner
+            .run(&Cmd::new("docker", extract).stdin(&dir.join(file)))
+            .map_err(|e| format!("filling the volume {name}: {e}"))?;
+        tracing::info!(volume = %name, module = %module, "a volume made from the backup");
+        n += 1;
+    }
+    Ok(n)
 }

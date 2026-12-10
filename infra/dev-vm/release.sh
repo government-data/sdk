@@ -21,6 +21,8 @@
 #   infra/dev-vm/release.sh master [--https|--mtls] [VERSION]   # install.sh on the master (the
 #                                               # enrolment signed here); --https/--mtls: from the
 #                                               # https origin below instead of Floci (decision 0033)
+#                                               # QD_DEV_MASTER_ARGS: more install.sh options
+#                                               # (--restore-from qd-install/kit.toml, copied there first)
 #   infra/dev-vm/release.sh https-up            # an origin over HTTPS (nginx) and a TLS registry
 #                                               # (registry:2) on the gateway, beside Floci; their
 #                                               # CA trusted by the guests' Docker (certs.d)
@@ -157,7 +159,7 @@ AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
 QD_SIGNING_HELPER_SHA256=\$(sha256sum qd-install/aws_signing_helper | cut -d' ' -f1) \
 src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem --machine-name $MASTER \
 --agent src/sdk/target/qd-agent/quality-data-agent --signing-helper qd-install/aws_signing_helper \
---version $version --address 10.80.0.10"
+--version $version --address 10.80.0.10${QD_DEV_MASTER_ARGS:+ $QD_DEV_MASTER_ARGS}"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"
   if [ "$rc" = 10 ]; then

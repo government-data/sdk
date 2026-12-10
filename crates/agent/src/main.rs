@@ -548,10 +548,8 @@ fn update(paths: &Paths, wait: bool) -> ExitCode {
 /// service stopped): the previous version put back and the backup
 /// restored; exit status 1 unless it ended restored.
 fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
-    if let [flag, name] = rest {
-        if flag == "--from-remote" {
-            return restore_from_remote(paths, name);
-        }
+    if rest.first().map(String::as_str) == Some("--from-remote") {
+        return restore_from_remote(paths, &rest[1..]);
     }
     let arg = match rest {
         [] => None,
@@ -585,14 +583,43 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
     }
 }
 
-/// `restore --from-remote NAME` (decision 0029): an off-host copy put
-/// back, under the agent's lock.
-fn restore_from_remote(paths: &Paths, name: &str) -> ExitCode {
+/// `restore --from-remote NAME|latest [--from lake|remote]
+/// [--stage|--databases|--finish]` (decisions 0029 and 0034): an off-host
+/// copy put back, under the agent's lock; on a new server, the install's
+/// three steps.
+fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
+    use agent::offsite::{remote_restore, Which};
+    let mut name = None;
+    let mut from = None;
+    let mut step = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--from" => match it.next().map(|w| Which::parse(w)) {
+                Some(Ok(w)) => from = Some(w),
+                Some(Err(e)) => return usage(&e),
+                None => return usage("--from needs lake or remote"),
+            },
+            "--stage" | "--databases" | "--finish" if step.is_none() => step = Some(a.clone()),
+            n if !n.starts_with('-') && name.is_none() => name = Some(n.to_string()),
+            other => return usage(&format!("restore --from-remote: {other:?}")),
+        }
+    }
+    let needs_name = !matches!(step.as_deref(), Some("--databases" | "--finish"));
+    if needs_name && name.is_none() {
+        return usage("restore --from-remote NAME|latest [--from lake|remote] [--stage]");
+    }
+    let name = name.unwrap_or_default();
     logs();
     let done = agent::service::lock(paths)
         .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
         .and_then(|lock| {
-            let lines = agent::offsite::remote_restore::run(paths, name);
+            let lines = match step.as_deref() {
+                Some("--stage") => remote_restore::stage(paths, &name, from),
+                Some("--databases") => remote_restore::databases(paths),
+                Some("--finish") => remote_restore::finish(paths),
+                _ => remote_restore::run(paths, &name, from),
+            };
             drop(lock);
             lines
         });
@@ -601,7 +628,9 @@ fn restore_from_remote(paths: &Paths, name: &str) -> ExitCode {
             for l in lines {
                 println!("{l}");
             }
-            println!("restored: start the service again: systemctl start quality-data-agent");
+            if step.is_none() {
+                println!("restored: start the service again: systemctl start quality-data-agent");
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {

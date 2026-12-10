@@ -23,6 +23,7 @@ pub mod gate_routes;
 pub mod host;
 pub mod host_ports;
 pub mod install;
+pub mod installation_files;
 pub mod installed_module;
 pub mod log_tail;
 pub mod machine_copies;

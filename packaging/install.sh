@@ -140,6 +140,11 @@
 #    (core decision 0079); the core checks the name. Without it the platform
 #    stays on UTC, or on what was set before (decision 0007 point 5).
 #
+# --restore-from KIT [--restore-name NAME] (decision 0034): a new server
+# made the installation of the recovery kit KIT (`qd backup kit` of the lost
+# master) from its newest copy in the lake (or NAME), at the copy's version,
+# with the lost master's machine name, domain and address (step 5b).
+#
 # A server whose agent.toml names another installation is refused (exit 2)
 # before anything changes: it is reinstalled, not taken over.
 #
@@ -186,12 +191,15 @@ for k in "${!A[@]}"; do
     version | updater-name | address | helper-image | security-updates | \
     install-docker | admin-email | admin-link | timezone | root | \
     origin-url | origin-auth | origin-endpoint | origin-ca-file | access-key-file | \
-    registry | registry-auth | registry-username | registry-password-file) ;;
+    registry | registry-auth | registry-username | registry-password-file | \
+    restore-from | restore-name) ;;
   *) die "unknown option --$k" ;;
   esac
 done
 [[ -z "${A[security-updates]+x}" ]] ||
   say "--security-updates is no longer used and is ignored: the server's OS updates are its IT's (qd doctor warns when some are pending)"
+[[ -z "${A[restore-from]:-}" || -f "${A[restore-from]}" ]] || die "--restore-from ${A[restore-from]} does not exist"
+[[ -z "${A[restore-name]:-}" || -n "${A[restore-from]:-}" ]] || die "--restore-name goes with --restore-from"
 [[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
   die "--helper-image must be REPO@sha256:<64 hex>"
 # The installation code: the agent decodes it (one parser, in Rust), and
@@ -333,6 +341,7 @@ fi
 # of the default route, said so; never left empty (the core would hand the
 # joined machines no QD_CORE_ADDR).
 kept_address=""
+given_address="${A[address]:-}"
 [[ ! -f "$MOD/.env" ]] || kept_address="$(sed -n 's/^QD_CORE_ADDRESS=//p' "$MOD/.env" | tail -1)"
 if [[ -z "${A[address]:-}" && -z "$kept_address" ]]; then
   A[address]="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" || true
@@ -579,6 +588,52 @@ if ! "${AGENT[@]}" config >/dev/null; then
 fi
 rm -f "$ETC/agent.toml.before"
 
+# --- 5b. A new server restored from a recovery kit (decision 0034) ----------------
+
+# With --restore-from KIT (`qd backup kit` of the lost master), this server
+# becomes that installation again instead of a new one: the kit's key, lake
+# target and certificate are taken (`qd backup kit import`), the newest
+# copy in the lake (or --restore-name NAME) is read back and checked, and
+# the installation's files are put in place before anything else is made
+# (`qd restore --from-remote … --stage`): every module's .env and secrets,
+# the core's CA and the web's certificate. The version installed is the
+# copy's. After prepare, once PostgreSQL is started, the modules' volumes,
+# the roles and the databases are restored (`--databases`) before the core
+# first starts; once installed, `--finish`. The joined machines (the lake,
+# the workers) then reach a core with the CA and the records they know: this
+# server must have the lost one's machine name, domain and address.
+RESTORING="$VAR/offsite/restoring.json"
+RESTORED=""
+if [[ -n "${A[restore-from]:-}" && ! -f "$RESTORING" ]]; then
+  [[ ! -f "$VAR/updater/installed.json" ]] ||
+    die "--restore-from is for a new server: this one is installed (qd restore --from-remote NAME restores it)"
+  say "the recovery kit: the backup key, the lake's target and the certificate it is reached with"
+  "${AGENT[@]}" backup kit import "${A[restore-from]}" || die "the recovery kit was refused (see above)"
+  kit_value() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$VAR/offsite/kit.json" | head -1; }
+  [[ "$(kit_value machine_name)" == "${A[machine-name]}" ]] ||
+    die "the kit is of the machine $(kit_value machine_name), not --machine-name ${A[machine-name]}: the joined machines know the master by that name"
+  [[ "$(kit_value domain)" == "${A[domain]}" ]] ||
+    die "the kit is of the domain $(kit_value domain), not --domain ${A[domain]}"
+  say "the copy read back from the lake and checked; the installation's files put in place"
+  "${AGENT[@]}" restore --from-remote "${A[restore-name]:-latest}" --stage ||
+    fail "the copy could not be read back (see above); run this again to try again"
+fi
+if [[ -f "$RESTORING" ]]; then
+  RESTORED=yes
+  # The copy's .env names the lost master's address, the one its joined
+  # machines reach: kept unless --address was given.
+  if [[ -z "$given_address" && -f "$MOD/.env" ]]; then
+    restored_address="$(sed -n 's/^QD_CORE_ADDRESS=//p' "$MOD/.env" | tail -1)"
+    [[ -z "$restored_address" ]] || A[address]="$restored_address"
+  fi
+  rv="$(sed -n 's/.*"platform" *: *"\([^"]*\)".*/\1/p' "$RESTORING" | head -1)"
+  [[ -n "$rv" ]] || fail "$RESTORING names no version"
+  [[ -z "${A[version]:-}" || "${A[version]}" == "$rv" ]] ||
+    die "--version ${A[version]}: the copy is of $rv (drop --version)"
+  A[version]=$rv
+  say "restoring a copy of platform $rv"
+fi
+
 # --- 6. The core's files beside its versions --------------------------------------
 
 # The core's .env (its package's env.example, core decision 0080 point 5):
@@ -742,6 +797,11 @@ first_start() {
   [[ ! -s "$MOD/machine/machine.pem" ]] || return 0
   say "up -d postgres, without waiting"
   pkg up --detach --no-build postgres
+  if [[ -f "$RESTORING" ]]; then
+    say "the copy's volumes, roles and databases (before the core first starts)"
+    "${AGENT[@]}" restore --from-remote --databases ||
+      fail "the copy's databases were not restored (see above); run this again to resume"
+  fi
   say "app-machine"
   local try
   for try in $(seq 30); do
@@ -837,6 +897,9 @@ else
   done
   ((rc == 0)) || fail "quality-data-agent install did not finish"
 fi
+if [[ -f "$RESTORING" ]]; then
+  "${AGENT[@]}" restore --from-remote --finish || fail "the restore's last step failed (see above)"
+fi
 
 # --- 8. The agent's unit -------------------------------------------------------------
 
@@ -861,7 +924,9 @@ fi
 # --- 9. The first administrator ------------------------------------------------------
 
 ADMIN_PRINTED="$VAR/updater/admin-link-printed"
-if [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
+if [[ -n "$RESTORED" && -n "${A[admin-email]:-}" ]]; then
+  say "restored: the administrators are the copy's; no link made (qd admin-link ADDRESS makes one)"
+elif [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
   say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"
 elif [[ -n "${A[admin-email]:-}" ]]; then
   say "the administrator's link to choose the password (core's server admin-access):"

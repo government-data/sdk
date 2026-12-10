@@ -102,23 +102,42 @@ commands:
             modules started and checked. Refused unless critical, and
             while the service runs (stop it first, start it after). Exit
             status 1 unless it ended restored
-  restore --from-remote NAME
-            an off-host copy put back (decision 0029), most often on a new
-            server after the master was lost: installed at the copy's
-            version with the same names, the target and the backup key
-            given (qd backup remote set, qd backup key import), the service
-            stopped. The copy is read back and checked, every module
-            stopped, the roles, databases, volumes and keys restored, the
-            machine and the agent signed again by the restored CA, then the
-            modules started and checked
+  restore --from-remote NAME|latest [--from lake|remote]
+            a copy put back on this installed server (decisions 0029 and
+            0034): read from the lake's target (else the one named; --from
+            chooses), read back and checked, every module stopped, the
+            roles, databases, volumes, keys and the installation's files
+            (every module's .env and secrets, the CA) restored, the machine
+            and the agent signed again by the restored CA, then the modules
+            started and checked; the service stopped first
+  restore --from-remote NAME|latest --stage | --databases | --finish
+            a new server's restore, run by install.sh --restore-from KIT
+            (decision 0034): --stage before anything is installed (the
+            copy read back, the installation's files put in place, the
+            version to install written in
+            /var/lib/quality-data/offsite/restoring.json), --databases once
+            the release is prepared and PostgreSQL started (the modules'
+            volumes made and filled, the roles and databases restored),
+            --finish once installed
   backup [now]
             a backup now (as before an update, without the roles'
-            machines), then its off-host copy when a target is set; while
-            the service runs it is asked of the service's next round
-  backup status | list | verify NAME
-            the target, the key's id, the backups here and which are
-            copied; the copies at the target; a copy read back into a
-            scratch folder and checked (every seal and SHA-256)
+            machines), then its copy to every target; while the service
+            runs it is asked of the service's next round
+  backup status | list | verify NAME|latest [--from lake|remote]
+            the targets, the key's id, the kit, the backups here and where
+            they are copied; the copies at a target; a copy read back into
+            a scratch folder and checked (every seal and SHA-256)
+  backup check [--from lake|remote]
+            a target listed and a probe written, read and deleted
+  backup kit --out FILE|-
+            the recovery kit (decision 0034), 0600, never written over:
+            the backup key, the lake's target (bucket, machine, address,
+            the bucket user's keys), the installation's CA and the agent's
+            certificate, the named target if any. It reads every copy:
+            keep it off the servers. qd doctor warns until one is written
+            and again when it no longer reaches the copies
+  backup kit import FILE [--replace]
+            a kit taken on a new server (install.sh --restore-from does it)
   backup remote set --bucket B [--endpoint URL] [--region R] [--prefix P]
             [--access-key-id ID] [--keep N] [--keep-days D]
             [--every-hours H] [--warn-after-hours H]
@@ -130,7 +149,7 @@ commands:
             and D days (0: no limit), and takes a backup of its own every H
             hours (default 24; 0: never)
   backup remote check
-            the target listed and a probe written, read and deleted
+            the named target listed and a probe written, read and deleted
   backup key show | import [--replace]
             print the backup key, to keep off the server; or take one from
             standard input (another server's), --replace keeping the old

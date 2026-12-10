@@ -379,7 +379,7 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
     let open: Open<'_> = &|_| Ok(Box::new(Memory::default()));
     let f = doctor_with(&paths, Utc::now(), open);
     assert_eq!(f[0].outcome, Outcome::Warn, "{f:?}");
-    assert!(f[1].detail.contains("qd backup remote set"), "{f:?}");
+    assert!(f[1].detail.contains("lake machine is approved"), "{f:?}");
 
     let (paths, _t, key) = installation("doctor");
     let now = Utc::now();
@@ -422,9 +422,9 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
     assert_eq!(by("backups").outcome, Outcome::Warn, "{f:?}");
     assert_eq!(by("off-host backups").outcome, Outcome::Warn, "{f:?}");
     assert!(by("off-host backups").detail.contains("50 h old"), "{f:?}");
-    assert_eq!(by("backup key").outcome, Outcome::Warn);
+    assert_eq!(by("recovery kit").outcome, Outcome::Warn);
 
-    // Fresh, and the key shown: all pass.
+    // Fresh, and a kit written that reaches them: all pass.
     let new = now.format(crate::postgres::NAME).to_string();
     backup(&paths.backups_dir().join(&new));
     copy::upload(
@@ -438,10 +438,30 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
     )
     .unwrap();
     let mut st = State::load(&paths);
-    st.key_shown = Some(now);
+    st.kit = Some(kit::Exported {
+        at: now,
+        fingerprint: kit::current_fingerprint(&paths).unwrap(),
+        certificate_until: Some(now + chrono::Duration::days(300)),
+    });
     st.save(&paths).unwrap();
     let f = doctor_with(&paths, now, &open);
     assert!(f.iter().all(|x| x.outcome == Outcome::Pass), "{f:?}");
+
+    // The kit's certificate ends soon, or a target changed: written again.
+    st.kit.as_mut().unwrap().certificate_until = Some(now + chrono::Duration::days(10));
+    st.save(&paths).unwrap();
+    let f = doctor_with(&paths, now, &open);
+    assert_eq!(by_in(&f, "recovery kit").outcome, Outcome::Warn, "{f:?}");
+    st.kit.as_mut().unwrap().certificate_until = None;
+    st.kit.as_mut().unwrap().fingerprint = "other".into();
+    st.save(&paths).unwrap();
+    let f = doctor_with(&paths, now, &open);
+    assert!(
+        by_in(&f, "recovery kit")
+            .detail
+            .contains("no longer reaches"),
+        "{f:?}"
+    );
 
     // Unreachable.
     *store.down.borrow_mut() = Some("dns error".into());
@@ -449,6 +469,10 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
     let off = f.iter().find(|x| x.check == "off-host backups").unwrap();
     assert_eq!(off.outcome, Outcome::Warn);
     assert!(off.detail.contains("does not answer") && off.detail.contains("dns error"));
+}
+
+fn by_in(f: &[crate::doctor::Finding], c: &str) -> crate::doctor::Finding {
+    f.iter().find(|x| x.check == c).unwrap().clone()
 }
 
 #[test]
@@ -490,4 +514,100 @@ fn the_core_one_shots_run_as_install_sh_runs_them() {
          --file /opt/quality-data/core/current/infra/postgres/app-machine.yml \
          --profile app-machine run --rm --no-deps app-machine --name qd-master --dir /run/qd-node"
     );
+}
+
+#[test]
+fn a_new_servers_volumes_are_made_with_their_names_and_labels_then_filled() {
+    use crate::command::fake::Fake;
+    use crate::installation_files::VolumeName;
+    use crate::module_data::Piece;
+    let dir = root("volumes");
+    let pieces = vec![
+        Piece::Volume {
+            module: "quality".into(),
+            service: "dolt".into(),
+            path: "/var/lib/dolt".into(),
+            file: "modules/quality/volumes/dolt-data.tar".into(),
+        },
+        Piece::Volume {
+            module: "observability".into(),
+            service: "grafana".into(),
+            path: "/var/lib/grafana".into(),
+            file: "modules/observability/volumes/grafana-data.tar".into(),
+        },
+        Piece::Key {
+            module: "core".into(),
+            path: ".env".into(),
+            file: "modules/core/keys/.env".into(),
+        },
+    ];
+    std::fs::write(
+        dir.join(crate::module_data::LIST),
+        serde_json::to_vec(&pieces).unwrap(),
+    )
+    .unwrap();
+    let names = vec![VolumeName {
+        module: "quality".into(),
+        service: "dolt".into(),
+        path: "/var/lib/dolt".into(),
+        name: "quality_dolt-data".into(),
+        labels: [
+            (
+                "com.docker.compose.project".to_string(),
+                "quality".to_string(),
+            ),
+            (
+                "com.docker.compose.volume".to_string(),
+                "dolt-data".to_string(),
+            ),
+        ]
+        .into(),
+        file: "modules/quality/volumes/dolt-data.tar".into(),
+    }];
+    std::fs::write(
+        dir.join(crate::installation_files::VOLUMES),
+        serde_json::to_vec(&names).unwrap(),
+    )
+    .unwrap();
+    // Neither volume is there yet.
+    let fake = Fake::default().answer("volume inspect", Err("no such volume"));
+    let n = remote_restore::restore_volumes(&dir, "r/busybox@sha256:b", &fake).unwrap();
+    assert_eq!(n, 2);
+    let lines = fake.lines();
+    assert!(lines.iter().any(|l| l.contains(
+        "volume create --label com.docker.compose.project=quality --label com.docker.compose.volume=dolt-data quality_dolt-data"
+    )), "{lines:?}");
+    // Not listed by name (a backup of an older agent): Compose's name.
+    assert!(
+        lines.iter().any(|l| l
+            .contains("--label com.docker.compose.volume=grafana-data observability_grafana-data")),
+        "{lines:?}"
+    );
+    let extract = fake
+        .ran
+        .borrow()
+        .iter()
+        .find(|c| {
+            c.line()
+                .contains("quality_dolt-data:/var/lib/dolt --entrypoint tar")
+        })
+        .cloned()
+        .unwrap();
+    assert!(
+        extract.line().contains("--interactive"),
+        "{}",
+        extract.line()
+    );
+    assert!(
+        extract.line().ends_with("-x -f - -C /var/lib"),
+        "{}",
+        extract.line()
+    );
+    assert_eq!(
+        extract.stdin.as_deref(),
+        Some(dir.join("modules/quality/volumes/dolt-data.tar").as_path())
+    );
+    assert!(lines.iter().any(
+        |l| l.contains("--entrypoint find r/busybox@sha256:b /var/lib/grafana -mindepth 1 -delete")
+    ));
 }
