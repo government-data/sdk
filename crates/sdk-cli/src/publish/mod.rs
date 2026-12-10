@@ -25,6 +25,8 @@ pub mod images;
 pub mod input;
 pub mod logs;
 pub mod shared;
+pub mod volumes;
+pub mod withdraw;
 
 use std::collections::BTreeMap;
 
@@ -44,6 +46,8 @@ pub trait Store {
     fn put(&self, key: &str, body: Vec<u8>, content_type: &str) -> Result<(), String>;
     /// Every key under `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<String>, String>;
+    /// Delete `key` (a package a withdrawn version alone named).
+    fn delete(&self, key: &str) -> Result<(), String>;
 }
 
 impl Store for Bucket {
@@ -57,6 +61,10 @@ impl Store for Bucket {
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
         Bucket::list(self, prefix).map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        Bucket::delete(self, key).map_err(|e| e.to_string())
     }
 }
 
@@ -106,6 +114,39 @@ fn published(store: &dyn Store, channel: Channel, key: &IndexKey) -> Result<Opti
     Ok(Some(index))
 }
 
+/// Sign `next` (its `bytes`, already checked by [`Index::parse`]) with
+/// `signer`, check the signature with `key`, and write it with its `.sig`
+/// unless another publication came in between (the published sequence
+/// reached `next`'s).
+fn sign_and_write(
+    store: &dyn Store,
+    signer: &dyn DigestSigner,
+    key: &IndexKey,
+    channel: Channel,
+    next: &Index,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    let at = channel_key(channel);
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    let der = signer.sign_digest(&digest)?;
+    let signature = base64::engine::general_purpose::STANDARD.encode(der);
+    index_model::verify(&bytes, &signature, key).map_err(|e| {
+        format!("the new index's signature does not verify with the index key: {e}")
+    })?;
+
+    if let Some(now) = published(store, channel, key)? {
+        if now.sequence >= next.sequence {
+            return Err(format!(
+                "{at} reached sequence {} while writing {}: run it again",
+                now.sequence, next.sequence
+            ));
+        }
+    }
+    store.put(&at, bytes, "application/json")?;
+    store.put(&format!("{at}.sig"), signature.into_bytes(), "text/plain")?;
+    Ok(())
+}
+
 /// Publish `release` on `channel` at `now`.
 pub fn publish(
     store: &dyn Store,
@@ -120,8 +161,15 @@ pub fn publish(
     let current = published(store, channel, key)?;
     let (sequence, mut versions) = current.map_or((0, Vec::new()), |i| (i.sequence, i.versions));
     let version = release.version.version.clone();
-    if versions.iter().any(|v| v.version == version) {
-        return Err(format!("{version} is already in {at}"));
+    if let Some(there) = versions.iter().find(|v| v.version == version) {
+        return Err(match &there.withdrawn {
+            Some(w) => format!(
+                "{version} was withdrawn from {at} ({}): a withdrawn version number is never \
+                 published again; publish a newer one",
+                withdraw::reason_or_none(&w.reason)
+            ),
+            None => format!("{version} is already in {at}"),
+        });
     }
     versions.push(release.version);
     let next = Index {
@@ -148,6 +196,7 @@ pub fn publish(
         .collect();
     shared::check(&version.to_string(), &shared_images, &manifests)?;
     logs::check(&release.packages)?;
+    volumes::check(&release.packages, &manifests)?;
     images::check(registry, added)?;
 
     let reported = agents::oldest_reported(store, channel)?;
@@ -170,23 +219,7 @@ pub fn publish(
         }
     }
 
-    let digest: [u8; 32] = Sha256::digest(&bytes).into();
-    let der = signer.sign_digest(&digest)?;
-    let signature = base64::engine::general_purpose::STANDARD.encode(der);
-    index_model::verify(&bytes, &signature, key).map_err(|e| {
-        format!("the new index's signature does not verify with the index key: {e}")
-    })?;
-
-    if let Some(now) = published(store, channel, key)? {
-        if now.sequence >= next.sequence {
-            return Err(format!(
-                "{at} reached sequence {} while publishing {}: publish again",
-                now.sequence, next.sequence
-            ));
-        }
-    }
-    store.put(&at, bytes, "application/json")?;
-    store.put(&format!("{at}.sig"), signature.into_bytes(), "text/plain")?;
+    sign_and_write(store, signer, key, channel, &next, bytes)?;
     Ok(Published {
         index_key: at,
         sequence: next.sequence,

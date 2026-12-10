@@ -11,6 +11,7 @@ use crate::policy::{Mode, Policy, Request, Window};
 use crate::state::Module;
 
 mod agent;
+mod database;
 mod machines;
 mod packages;
 mod preparing;
@@ -18,6 +19,7 @@ mod recovering;
 mod replicas;
 mod role_backups;
 mod updating;
+mod urgent;
 
 #[derive(Default)]
 struct Fake {
@@ -60,6 +62,10 @@ struct Fake {
     /// What `agent_step` answers, one each time it is asked; when none is
     /// left, [`AgentStep::Current`].
     agent_steps: RefCell<VecDeque<AgentStep>>,
+    /// What `upgrade_database` answers when it does not fail (none:
+    /// nothing to upgrade), and what `database_note` says.
+    upgraded: RefCell<Option<String>>,
+    database_note: RefCell<Option<String>>,
 }
 
 impl Fake {
@@ -133,6 +139,8 @@ fn offer(version: &str) -> Offer {
         notes: "what is new".into(),
         registry: None,
         agent: None,
+        urgent: false,
+        support: None,
     }
 }
 
@@ -362,6 +370,23 @@ impl Host for Fake {
         // Restored, the previous one starts.
         self.fails.borrow_mut().remove("healthy:previous");
         Ok(())
+    }
+    fn upgrade_database(
+        &self,
+        version: &str,
+        previous: &Modules,
+        target: &Modules,
+    ) -> Result<Option<String>, String> {
+        let from = previous.get("core").map_or("", |m| m.version.as_str());
+        let to = target.get("core").map_or("", |m| m.version.as_str());
+        self.note(format!("upgrade_database:{version}:{from}->{to}"));
+        if self.fails_at("upgrade_database") {
+            return Err("restoring the dump: ERROR: out of shared memory".into());
+        }
+        Ok(self.upgraded.borrow().clone())
+    }
+    fn database_note(&self, _version: &str) -> Option<String> {
+        self.database_note.borrow().clone()
     }
     fn install_commands(&self) -> Result<(), String> {
         self.note("install_commands");

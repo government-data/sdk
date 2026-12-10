@@ -91,6 +91,8 @@ impl Installer for Fake {
             notes: String::new(),
             registry: None,
             agent: None,
+            urgent: false,
+            support: None,
         })
     }
     fn download_package(&self, _o: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {

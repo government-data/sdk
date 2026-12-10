@@ -44,6 +44,20 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                 out.push_str(&format!(" (to {})", t.version));
             }
             out.push('\n');
+            // What the index says of the installed version (decision 0029).
+            if let Some(support) = &s.support {
+                let mark = if support.warns() { "WARN " } else { "" };
+                out.push_str(&format!(
+                    "support:  {mark}{}\n",
+                    support.describe(&s.installed_version)
+                ));
+            }
+            if let Some(a) = s.available.as_ref().filter(|a| a.urgent) {
+                out.push_str(&format!(
+                    "urgent:   {} does not wait for the window (automatic mode)\n",
+                    a.version
+                ));
+            }
             if let Some(last) = &s.last {
                 out.push_str(&format!(
                     "last:     {:?} {} (from {}) at {}\n",

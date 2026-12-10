@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use index_model::{Channel, Index, IndexError, IndexKey, PlatformVersion};
 use semver::Version;
 use updater::engine::{CloudError, Offer, OfferedAgent, OfferedPackage};
-use updater::state::{Module, Modules};
+use updater::state::{Module, Modules, Support, SupportStatus};
 
 use super::client::{AwsError, Bucket};
 
@@ -70,16 +70,29 @@ fn rejected(e: IndexError) -> CloudError {
     CloudError::Rejected(e.to_string())
 }
 
-/// What the index offers `installation` at `installed`: the newest version
-/// it may take, as an [`Offer`]. With none, an offer of the installed
-/// version itself, which the engine takes as "up to date".
-pub fn offer(index: &Index, installed: &str, installation: &str) -> Result<Offer, CloudError> {
+/// What the index offers `installation` at `installed` on `today` (UTC,
+/// `YYYY-MM-DD`): the newest version it may take, as an [`Offer`]. With
+/// none, an offer of the installed version itself, which the engine takes
+/// as "up to date". Either way it says what the index says of the
+/// installed version (decision 0029), and it is urgent when the offered
+/// version is, or when the installed one was withdrawn.
+pub fn offer(
+    index: &Index,
+    installed: &str,
+    installation: &str,
+    today: &str,
+) -> Result<Offer, CloudError> {
     let current = Version::parse(installed.trim().trim_start_matches('v')).map_err(|_| {
         CloudError::Rejected(format!(
             "the installed version {installed:?} is not a version"
         ))
     })?;
-    Ok(match index.offer(&current, installation) {
+    let offered = index.offer(&current, installation);
+    let support = support(index.support(&current, today), offered);
+    let leaving = support
+        .as_ref()
+        .is_some_and(|s| s.status == SupportStatus::Withdrawn);
+    let mut o = match offered {
         Some(version) => to_offer(version),
         None => Offer {
             version: installed.into(),
@@ -88,14 +101,44 @@ pub fn offer(index: &Index, installed: &str, installation: &str) -> Result<Offer
             notes: String::new(),
             registry: None,
             agent: None,
+            urgent: false,
+            support: None,
         },
+    };
+    o.urgent = offered.is_some() && (o.urgent || leaving);
+    o.support = support;
+    Ok(o)
+}
+
+/// The index's word on the installed version, as the state carries it,
+/// with the version it may update to.
+fn support(s: index_model::Support, offered: Option<&PlatformVersion>) -> Option<Support> {
+    let update_to = offered.map(|v| v.version.to_string());
+    let (status, until, reason) = match s {
+        index_model::Support::Unlisted => return None,
+        index_model::Support::Supported { until } => {
+            (SupportStatus::Supported, until, String::new())
+        }
+        index_model::Support::Unsupported { until } => {
+            (SupportStatus::Unsupported, Some(until), String::new())
+        }
+        index_model::Support::Withdrawn { reason, until, .. } => {
+            (SupportStatus::Withdrawn, until, reason)
+        }
+    };
+    Some(Support {
+        status,
+        until,
+        reason,
+        update_to,
     })
 }
 
 /// The version a first installation takes (decision 0004): `version`,
 /// whatever its pause and rollout, or with none the newest not paused
 /// whose rollout reaches `installation`. `upgrade_from` is not read:
-/// nothing is installed.
+/// nothing is installed. A withdrawn version is never taken (decision
+/// 0029), named or not.
 pub fn first(
     index: &Index,
     version: Option<&str>,
@@ -105,12 +148,23 @@ pub fn first(
         Some(v) => {
             let wanted = Version::parse(v.trim().trim_start_matches('v'))
                 .map_err(|_| CloudError::Rejected(format!("{v:?} is not a version")))?;
-            index.versions.iter().find(|p| p.version == wanted)
+            let found = index.versions.iter().find(|p| p.version == wanted);
+            if let Some(w) = found.and_then(|p| p.withdrawn.as_ref()) {
+                return Err(CloudError::Rejected(format!(
+                    "{wanted} was withdrawn by its publisher ({}): use a newer version",
+                    if w.reason.trim().is_empty() {
+                        "no reason given"
+                    } else {
+                        w.reason.trim()
+                    }
+                )));
+            }
+            found
         }
         None => index
             .versions
             .iter()
-            .filter(|p| !p.paused && p.rollout.includes(installation))
+            .filter(|p| !p.paused && p.withdrawn.is_none() && p.rollout.includes(installation))
             .max_by(|a, b| a.version.cmp(&b.version)),
     };
     chosen.map(to_offer).ok_or_else(|| {
@@ -163,6 +217,8 @@ fn to_offer(v: &PlatformVersion) -> Offer {
         notes: v.notes.clone(),
         registry: None,
         agent,
+        urgent: v.urgent,
+        support: None,
     }
 }
 

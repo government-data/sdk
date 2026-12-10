@@ -307,5 +307,25 @@ fn validate_data(d: &Data) -> Result<(), ManifestError> {
             )));
         }
     }
-    check_unique("data.keys", d.keys.iter().map(|x| x.path.as_str()))
+    check_unique("data.keys", d.keys.iter().map(|x| x.path.as_str()))?;
+    if let Some(pg) = &d.postgres {
+        check_service("data.postgres", &pg.service)?;
+        check_name("data.postgres", &pg.volume)?;
+        if let Some(image) = &pg.image {
+            check_name("data.postgres", image)?;
+        }
+        if !(10..=99).contains(&pg.major) {
+            return Err(invalid(format!(
+                "data.postgres: major {} is not a PostgreSQL major (10 to 99)",
+                pg.major
+            )));
+        }
+        if !pg.path.strip_prefix('/').is_some_and(plain) {
+            return Err(invalid(format!(
+                "data.postgres: {:?} is not an absolute path",
+                pg.path
+            )));
+        }
+    }
+    Ok(())
 }

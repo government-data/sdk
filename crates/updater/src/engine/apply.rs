@@ -37,6 +37,29 @@ pub(super) fn apply(
             );
         }
         host.put_version(version, &target.modules)?;
+        // A new PostgreSQL major before anything starts on it: its own
+        // phase in the logs, a failure goes back as a failed start does
+        // (the data was never moved).
+        let t = std::time::Instant::now();
+        match host.upgrade_database(version, &previous.modules, &target.modules) {
+            Ok(None) => {}
+            Ok(Some(done)) => tracing::info!(
+                version,
+                phase = "upgrading_database",
+                duration_ms = super::millis(t),
+                "{done}"
+            ),
+            Err(e) => {
+                tracing::warn!(
+                    version,
+                    phase = "upgrading_database",
+                    duration_ms = super::millis(t),
+                    cause = %e,
+                    "the database's upgrade failed"
+                );
+                return Err(format!("the database's upgrade failed: {e}"));
+            }
+        }
         // Each new package's needs before anything starts: a failure goes
         // back as a failed start does.
         for package in &target.packages {
@@ -130,7 +153,10 @@ pub(super) fn verify(
                 OutcomeKind::Updated,
                 &target.version,
                 with_told(
-                    format!("updated from {} to {}", previous.version, target.version),
+                    with_note(
+                        format!("updated from {} to {}", previous.version, target.version),
+                        host.database_note(&target.version),
+                    ),
                     &told,
                 ),
                 host.now(),
@@ -161,5 +187,13 @@ pub(super) fn with_told(detail: String, told: &[String]) -> String {
         detail
     } else {
         format!("{}. {}.", detail.trim_end_matches('.'), told.join("; "))
+    }
+}
+
+/// `detail` with the database's note, if any.
+pub(super) fn with_note(detail: String, note: Option<String>) -> String {
+    match note {
+        Some(note) => format!("{}. {}", detail.trim_end_matches('.'), note),
+        None => detail,
     }
 }

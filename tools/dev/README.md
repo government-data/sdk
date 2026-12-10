@@ -147,6 +147,14 @@ nice -n 19 ionice -c3 cargo build -j 2 -p agent --bin quality-data-agent
 tools/dev/platform.sh up --floci --no-install   # beside the platform: Floci and the published version
 ```
 
+A version published in Floci is withdrawn with the real `qsdk withdraw`
+(decision 0029): `tools/dev/platform.sh floci-withdraw VERSION [REASON]
+[--purge]` (on the VMs, `infra/dev-vm/release.sh withdraw …`). Its entry
+stays in the index, withdrawn and paused: no agent is offered it again,
+`floci-publish` refuses its number, and the agents running it see it at
+their next index check. `floci-support VERSION YYYY-MM-DD|none` sets its
+last supported day. Throwaway versions no longer need Floci purged.
+
 ### Names, ports, memory, state
 
 - Containers, networks, volumes and images are `qd-dev-…` (`qd-dev/…` for

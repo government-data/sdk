@@ -94,6 +94,8 @@ impl Cloud for Fakes {
             notes: String::new(),
             registry: None,
             agent: None,
+            urgent: false,
+            support: None,
         })
     }
     fn report(&self, _o: &Outcome) {}

@@ -32,6 +32,8 @@ fn offer(images: &[(&str, &str, String)]) -> Offer {
         notes: String::new(),
         registry: Some((HOST.into(), "AWS".into(), "temporary".into())),
         agent: None,
+        urgent: false,
+        support: None,
     }
 }
 

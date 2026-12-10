@@ -78,6 +78,8 @@ impl Cloud for FakeCloud {
             notes: String::new(),
             registry: None,
             agent: None,
+            urgent: false,
+            support: None,
         })
     }
     fn report(&self, o: &Outcome) {
@@ -505,5 +507,49 @@ fn packages_whose_trino_releases_differ_are_refused_naming_both() {
         ),
         "{err}"
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_module_requiring_another_core_than_the_release_carries_is_refused() {
+    let (world, host, root) = host("requires-core");
+    let core = |v: &str| format!("name: core\nversion: {v}\n");
+    let quality =
+        |range: &str| format!("name: quality\nversion: 0.2.0\nrequires:\n  core: \"{range}\"\n");
+    let core_pkg = ModulePackage {
+        module: "core".into(),
+        path: "/packages/core.tar.gz".into(),
+    };
+    let quality_pkg = ModulePackage {
+        module: "quality".into(),
+        path: "/packages/quality.tar.gz".into(),
+    };
+    let put = |entries: &[(&ModulePackage, String)]| {
+        *world.package_manifests.borrow_mut() = entries
+            .iter()
+            .map(|(p, text)| (p.path.clone(), text.clone()))
+            .collect();
+    };
+    let both = [core_pkg.clone(), quality_pkg.clone()];
+    put(&[
+        (&core_pkg, core("1.5.0")),
+        (&quality_pkg, quality(">=1.5.0")),
+    ]);
+    host.check_packages(&both).unwrap();
+    put(&[
+        (&core_pkg, core("1.4.0")),
+        (&quality_pkg, quality(">=1.5.0")),
+    ]);
+    let err = host.check_packages(&both).unwrap_err();
+    assert!(
+        err.contains("quality 0.2.0 requires the core >=1.5.0, and the core would be 1.4.0"),
+        "{err}"
+    );
+    // A release without the core: the installed one (1.0.0 here).
+    let alone = [quality_pkg.clone()];
+    put(&[(&quality_pkg, quality(">=1.0.0"))]);
+    host.check_packages(&alone).unwrap();
+    put(&[(&quality_pkg, quality(">=1.5.0"))]);
+    assert!(host.check_packages(&alone).is_err());
     let _ = std::fs::remove_dir_all(root);
 }

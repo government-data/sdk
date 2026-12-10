@@ -39,11 +39,15 @@ commands:
             how to put it right: the domain and the machine name resolve,
             the web's certificate (public, the installation CA's, or
             self-signed), the internal certificate, the core answering the
-            installed version, the modules' health. Changes nothing; exit
-            status 1 when a check fails
+            installed version, the modules' health, and whether the
+            installed version is still supported (WARN when its publisher
+            withdrew it or its support ended, with the version to update
+            to). Changes nothing; exit status 1 when a check fails
   status    what is installed (the platform version and its modules), the
-            update engine's phase and last outcome, and an install in
-            progress, read from this server's files (exit status 1 when
+            update engine's phase and last outcome, the installed
+            version's support (withdrawn, unsupported) and an urgent
+            version, and an install in progress, read from this server's
+            files (exit status 1 when
             nothing is installed)
   check     check the AWS side end to end: credentials, the signed index,
             the registry and one report of kind `check` (no image is
@@ -95,6 +99,46 @@ commands:
             modules started and checked. Refused unless critical, and
             while the service runs (stop it first, start it after). Exit
             status 1 unless it ended restored
+  restore --from-remote NAME
+            an off-host copy put back (decision 0029), most often on a new
+            server after the master was lost: installed at the copy's
+            version with the same names, the target and the backup key
+            given (qd backup remote set, qd backup key import), the service
+            stopped. The copy is read back and checked, every module
+            stopped, the roles, databases, volumes and keys restored, the
+            machine and the agent signed again by the restored CA, then the
+            modules started and checked
+  backup [now]
+            a backup now (as before an update, without the roles'
+            machines), then its off-host copy when a target is set; while
+            the service runs it is asked of the service's next round
+  backup status | list | verify NAME
+            the target, the key's id, the backups here and which are
+            copied; the copies at the target; a copy read back into a
+            scratch folder and checked (every seal and SHA-256)
+  backup remote set --bucket B [--endpoint URL] [--region R] [--prefix P]
+            [--access-key-id ID] [--keep N] [--keep-days D]
+            [--every-hours H] [--warn-after-hours H]
+            the off-host target (/etc/quality-data/offsite/target.toml,
+            0600): an S3-compatible bucket (AWS without --endpoint), the
+            access key's secret read from standard input. Makes the backup
+            key when there is none, then checks the target. The service
+            copies every whole backup, sealed (AES-256-GCM), keeps N copies
+            and D days (0: no limit), and takes a backup of its own every H
+            hours (default 24; 0: never)
+  backup remote check
+            the target listed and a probe written, read and deleted
+  backup key show | import [--replace]
+            print the backup key, to keep off the server; or take one from
+            standard input (another server's), --replace keeping the old
+            one beside it
+  postgres [drop-old]
+            the PostgreSQL volume in use and, after a major upgrade (dump
+            and reload when a release changes the core's PostgreSQL
+            major), the old major's volume kept untouched to go back to.
+            drop-old removes the kept volumes (never the one in use),
+            refused while an update is under way; nothing removes them by
+            itself
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,
