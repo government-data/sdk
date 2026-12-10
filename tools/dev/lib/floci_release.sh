@@ -290,10 +290,16 @@ cmd_floci_publish_second() {
   [ -f "$toml" ] || die "no $toml: floci-publish $version first (the second origin reuses its images)"
   floci_second_origin $same
   floci_env
-  QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
+  local out
+  out="$(QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
     "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET2" --region "$FLOCI_REGION" \
     --kms-key "$SECOND_KEY" --index-key "$SECOND_PEM" --scan "${QD_DEV_SCAN:-off}" "$toml" 2>&1 |
-    tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
+    tee -a "$DEV/logs/floci")"
+  grep -E '^(index|warning|error)' <<<"$out" || true
+  # An index already there signed by the other key (--same-key after a
+  # rotation, or back) is refused: remove the second bucket's index/ first.
+  ! grep -q '^error' <<<"$out" ||
+    die "qsdk publish refused $version at the second origin (see $DEV/logs/floci)"
   floci_aws s3api head-object --bucket "$FLOCI_BUCKET2" --key index/stable.json.sig >/dev/null 2>&1 ||
     die "qsdk publish did not write the second origin's index (see $DEV/logs/floci)"
   say "floci: $version published at the second origin (s3://$FLOCI_BUCKET2, key $SECOND_KEY)"
