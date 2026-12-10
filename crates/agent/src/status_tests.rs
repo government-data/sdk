@@ -112,3 +112,22 @@ fn a_failed_outcome_says_why_with_its_lines_indented() {
         "{out}"
     );
 }
+
+#[test]
+fn a_withdrawn_version_and_an_urgent_one_are_said() {
+    let dir = root("withdrawn");
+    let paths = Paths::under(&dir);
+    write(paths.installed_record(), RECORD);
+    write(
+        paths.state_file(),
+        r#"{"phase": "idle", "installed_version": "1.3.0",
+            "available": {"version": "1.3.2", "notes": "", "urgent": true},
+            "support": {"status": "withdrawn", "reason": "loses rows", "update_to": "1.3.2"}}"#,
+    );
+    let out = report(&paths).unwrap();
+    assert!(
+        out.contains("support:  WARN 1.3.0 was withdrawn by its publisher: loses rows; update to 1.3.2 (qd update)\n"),
+        "{out}"
+    );
+    assert!(out.contains("urgent:   1.3.2 does not wait"), "{out}");
+}

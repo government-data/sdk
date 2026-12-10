@@ -226,3 +226,25 @@ fn the_checked_out_trino_modules_agree_on_their_trino_release() {
     assert_eq!(needs.version, ships);
     assert!(module_manifest::skewed(&[engine, query]).is_empty());
 }
+
+#[test]
+fn a_release_whose_module_needs_another_core_is_named_before_an_update() {
+    let core = |v: &str| Manifest::parse(&format!("name: core\nversion: {v}\n")).unwrap();
+    let quality = |range: &str| {
+        Manifest::parse(&format!(
+            "name: quality\nversion: 0.2.0\nrequires:\n  core: \"{range}\"\n"
+        ))
+        .unwrap()
+    };
+    let check = module_manifest::core_unmet_in_release;
+    // The release's own core is the one it will run with.
+    assert!(check(&[core("1.5.0"), quality(">=1.5.0")], Some(&core("1.4.0"))).is_empty());
+    assert_eq!(
+        check(&[core("1.4.0"), quality(">=1.5.0")], None),
+        ["quality 0.2.0 requires the core >=1.5.0, and the core would be 1.4.0"]
+    );
+    // Without a core in the release, the installed one.
+    assert_eq!(check(&[quality(">=1.5.0")], Some(&core("1.4.0"))).len(), 1);
+    assert!(check(&[quality(">=1.4.0")], Some(&core("1.4.0"))).is_empty());
+    assert!(check(&[quality(">=1.4.0")], None)[0].contains("none is installed"));
+}

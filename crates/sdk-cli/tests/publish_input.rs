@@ -134,3 +134,19 @@ fn an_upgrade_from_that_admits_a_version_below_the_floor_is_refused() {
     }
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn a_last_supported_day_is_read_and_must_be_a_day() {
+    let d = with_packages("input-support");
+    let text = file("").replace("notes =", "supported_until = \"2027-06-30\"\nnotes =");
+    let r = parse(&text, &d).unwrap();
+    assert_eq!(r.version.supported_until.as_deref(), Some("2027-06-30"));
+    assert_eq!(r.version.withdrawn, None, "never withdrawn when published");
+    let bad = file("").replace("notes =", "supported_until = \"june\"\nnotes =");
+    assert!(parse(&bad, &d).unwrap_err().contains("supported_until"));
+    assert!(parse(&file(""), &d)
+        .unwrap()
+        .version
+        .supported_until
+        .is_none());
+}

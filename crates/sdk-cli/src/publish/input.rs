@@ -8,6 +8,7 @@
 //! upgrade_from = ">=1.3.0, <1.4.0"   # admits nothing below UPGRADE_FROM_FLOOR
 //! reversible = true          # default true
 //! urgent = false             # default false
+//! supported_until = "2027-06-30"   # optional: its last supported day (UTC)
 //! notes = "What is new."
 //! min_agent = "0.2.0"        # optional: the oldest agent of the channel
 //!
@@ -90,6 +91,10 @@ struct Input {
     urgent: bool,
     #[serde(default)]
     paused: bool,
+    /// Its last supported day, `YYYY-MM-DD` (decision 0029); `qsdk
+    /// support` changes it later.
+    #[serde(default)]
+    supported_until: Option<String>,
     #[serde(default)]
     notes: String,
     /// The oldest agent enrolled in the channel, as a person knows it
@@ -154,6 +159,13 @@ pub fn read(path: &Path) -> Result<Release, String> {
 pub fn parse(text: &str, dir: &Path) -> Result<Release, String> {
     let input: Input = toml::from_str(text).map_err(|e| e.to_string())?;
     check_upgrade_from(&input.upgrade_from)?;
+    if let Some(d) = input
+        .supported_until
+        .as_deref()
+        .filter(|d| !index_model::is_date(d))
+    {
+        return Err(format!("supported_until {d:?} is not a day (YYYY-MM-DD)"));
+    }
     let mut pilots = Vec::with_capacity(input.rollout.pilots.len());
     for id in &input.rollout.pilots {
         agent::config::check_installation(id).map_err(|e| format!("pilot: {e}"))?;
@@ -199,6 +211,8 @@ pub fn parse(text: &str, dir: &Path) -> Result<Release, String> {
         reversible: input.reversible,
         urgent: input.urgent,
         paused: input.paused,
+        withdrawn: None,
+        supported_until: input.supported_until,
         rollout: Rollout {
             pilots,
             percent: input.rollout.percent,
