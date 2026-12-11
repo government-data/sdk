@@ -282,6 +282,41 @@ pub fn round(host: &dyn ConfigHost) -> Result<Option<Current>, String> {
     }
 }
 
+/// For `qd module add`: when `module` imports a release's dashboards and
+/// the last release applied had them imported into it, a module added
+/// again (after a purge, its database new) holds none of them: the line
+/// that says so and how to import them again (the same release applied
+/// again; the core takes the same version with the same bytes).
+pub fn dashboards_after_add(
+    paths: &crate::paths::Paths,
+    manifest: Option<&module_manifest::Manifest>,
+) -> Option<String> {
+    let m = manifest?;
+    if m.configuration.as_ref()?.consumes != "dashboards" {
+        return None;
+    }
+    let files = files::ConfigFiles::new(paths);
+    let current = state::ConfigState::load(&files.state_file())
+        .ok()?
+        .current?;
+    match (&current.phase, &current.dashboards) {
+        (state::ConfigPhase::Done, Some(state::Dashboards::Imported { module, .. }))
+            if *module == m.name =>
+        {
+            let package = files.package(&current.version, &current.sha256);
+            Some(format!(
+                "{} holds none of configuration release {}'s dashboards: import them again \
+                 with qd config apply {} --sha256 {}",
+                m.name,
+                current.version,
+                package.display(),
+                current.sha256
+            ))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]

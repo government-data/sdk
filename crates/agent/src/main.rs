@@ -682,7 +682,23 @@ fn module(paths: &Paths, rest: &[String]) -> ExitCode {
             (action, name, Box::new(move |h, m| purge(h, m, &typed)))
         }
         [action, name] => match action.as_str() {
-            "add" => (action, name, Box::new(|h, m| add(h, m).map(print_gets))),
+            "add" => (
+                action,
+                name,
+                Box::new({
+                    let paths = paths.clone();
+                    move |h, m| {
+                        use agent::modules::ModuleHost;
+                        let mut warnings = add(h, m).map(print_gets)?;
+                        let manifest = h.manifest(m).ok().flatten();
+                        warnings.extend(agent::configuration::dashboards_after_add(
+                            &paths,
+                            manifest.as_ref(),
+                        ));
+                        Ok(warnings)
+                    }
+                }),
+            ),
             "remove" => (action, name, Box::new(|h, m| remove(h, m))),
             "rotate" => (action, name, Box::new(|h, m| rotate(h, m))),
             other => return usage(&format!("module {other:?}: add, remove, rotate or purge")),

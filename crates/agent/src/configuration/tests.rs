@@ -405,3 +405,50 @@ fn a_damaged_archive_is_refused() {
     bytes.truncate(n / 2);
     assert!(applied(&host, &bytes).is_err());
 }
+
+#[test]
+fn a_dashboards_module_added_again_is_told_to_import_the_last_release_again() {
+    let root = std::env::temp_dir().join(format!("agent-config-readd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = crate::paths::Paths::under(&root);
+    let bi = module_manifest::Manifest::parse(
+        "name: bi\nversion: 1.0.0\nconfiguration: { consumes: dashboards, service: config, path: /run/c }\n",
+    )
+    .unwrap();
+    let other = module_manifest::Manifest::parse("name: docs\nversion: 1.0.0\n").unwrap();
+    // No release applied: nothing to say.
+    assert_eq!(super::dashboards_after_add(&paths, Some(&bi)), None);
+    let files = super::files::ConfigFiles::new(&paths);
+    let state = ConfigState {
+        current: Some(super::state::Current {
+            version: "0.1.0".into(),
+            sha256: "ab".repeat(32),
+            repository: REPOSITORY.into(),
+            source_tag: "v0.1.0".into(),
+            source_commit: "c".into(),
+            operator: "root".into(),
+            phase: ConfigPhase::Done,
+            detail: String::new(),
+            main_commit: None,
+            dashboards: Some(Dashboards::Imported {
+                module: "bi".into(),
+                uuids: vec![],
+            }),
+            reported: true,
+        }),
+        received: BTreeMap::new(),
+    };
+    state.save(&files.state_file()).unwrap();
+    let line = super::dashboards_after_add(&paths, Some(&bi)).unwrap();
+    assert!(line.contains("configuration release 0.1.0"), "{line}");
+    assert!(
+        line.contains(&format!(
+            "qd config apply {}",
+            files.package("0.1.0", &"ab".repeat(32)).display()
+        )),
+        "{line}"
+    );
+    // A module that imports no dashboards: nothing.
+    assert_eq!(super::dashboards_after_add(&paths, Some(&other)), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
