@@ -407,19 +407,16 @@ fn a_damaged_archive_is_refused() {
 }
 
 #[test]
-fn a_dashboards_module_added_again_is_told_to_import_the_last_release_again() {
-    let root = std::env::temp_dir().join(format!("agent-config-readd-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let paths = crate::paths::Paths::under(&root);
+fn a_dashboards_module_added_again_gets_the_last_release_s_dashboards_again() {
     let bi = module_manifest::Manifest::parse(
-        "name: bi\nversion: 1.0.0\nconfiguration: { consumes: dashboards, service: config, path: /run/c }\n",
+        "name: bi-superset\nversion: 1.0.0\nconfiguration: { consumes: dashboards, service: config, path: /run/c }\n",
     )
     .unwrap();
     let other = module_manifest::Manifest::parse("name: docs\nversion: 1.0.0\n").unwrap();
-    // No release applied: nothing to say.
-    assert_eq!(super::dashboards_after_add(&paths, Some(&bi)), None);
-    let files = super::files::ConfigFiles::new(&paths);
-    let state = ConfigState {
+    let host = Fake::new();
+    // No release applied: nothing to do.
+    assert_eq!(super::dashboards_after_add(&host, Some(&bi)), None);
+    *host.state.borrow_mut() = ConfigState {
         current: Some(super::state::Current {
             version: "0.1.0".into(),
             sha256: "ab".repeat(32),
@@ -431,24 +428,33 @@ fn a_dashboards_module_added_again_is_told_to_import_the_last_release_again() {
             detail: String::new(),
             main_commit: None,
             dashboards: Some(Dashboards::Imported {
-                module: "bi".into(),
+                module: "bi-superset".into(),
                 uuids: vec![],
             }),
             reported: true,
         }),
         received: BTreeMap::new(),
     };
-    state.save(&files.state_file()).unwrap();
-    let line = super::dashboards_after_add(&paths, Some(&bi)).unwrap();
-    assert!(line.contains("configuration release 0.1.0"), "{line}");
+    // A module that imports no dashboards: nothing.
+    assert_eq!(super::dashboards_after_add(&host, Some(&other)), None);
+    assert_eq!(host.imported.get(), 0);
+    let line = super::dashboards_after_add(&host, Some(&bi)).unwrap();
     assert!(
-        line.contains(&format!(
-            "qd config apply {}",
-            files.package("0.1.0", &"ab".repeat(32)).display()
-        )),
+        line.contains("imported again into bi-superset (1 objects)"),
         "{line}"
     );
-    // A module that imports no dashboards: nothing.
-    assert_eq!(super::dashboards_after_add(&paths, Some(&other)), None);
-    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!((host.imported.get(), host.reported.get()), (1, 1));
+    let kept = host.state.borrow().current.clone().unwrap();
+    assert_eq!(kept.phase, ConfigPhase::Done);
+    assert!(
+        matches!(kept.dashboards, Some(Dashboards::Imported { ref uuids, .. }) if uuids.len() == 1)
+    );
+    // A failed import says so; the state keeps what it had.
+    *host.crash.borrow_mut() = Some("import");
+    let line = super::dashboards_after_add(&host, Some(&bi)).unwrap();
+    assert!(
+        line.contains("importing them again failed (crash at import)"),
+        "{line}"
+    );
+    assert_eq!(host.imported.get(), 1);
 }

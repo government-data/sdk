@@ -282,39 +282,84 @@ pub fn round(host: &dyn ConfigHost) -> Result<Option<Current>, String> {
     }
 }
 
-/// For `qd module add`: when `module` imports a release's dashboards and
-/// the last release applied had them imported into it, a module added
-/// again (after a purge, its database new) holds none of them: the line
-/// that says so and how to import them again (the same release applied
-/// again; the core takes the same version with the same bytes).
+/// For `qd module add`: when the added module imports a release's
+/// dashboards and the last release applied had them imported into it, a
+/// module added again (after a purge, its database new) holds none of them.
+/// They are imported again from the release kept here (applying the same
+/// release again does not: a release is done once), the core told, the
+/// state updated. The line that says what happened; none when nothing was
+/// to do.
 pub fn dashboards_after_add(
-    paths: &crate::paths::Paths,
+    host: &dyn ConfigHost,
     manifest: Option<&module_manifest::Manifest>,
 ) -> Option<String> {
     let m = manifest?;
     if m.configuration.as_ref()?.consumes != "dashboards" {
         return None;
     }
-    let files = files::ConfigFiles::new(paths);
-    let current = state::ConfigState::load(&files.state_file())
-        .ok()?
-        .current?;
-    match (&current.phase, &current.dashboards) {
+    let mut state = host.load().ok()?;
+    let mut c = state.current.clone()?;
+    match (&c.phase, &c.dashboards) {
         (state::ConfigPhase::Done, Some(state::Dashboards::Imported { module, .. }))
-            if *module == m.name =>
-        {
-            let package = files.package(&current.version, &current.sha256);
-            Some(format!(
-                "{} holds none of configuration release {}'s dashboards: import them again \
-                 with qd config apply {} --sha256 {}",
-                m.name,
-                current.version,
-                package.display(),
-                current.sha256
+            if *module == m.name => {}
+        _ => return None,
+    }
+    let again = host
+        .import_dashboards(&c.version)
+        .and_then(|d| {
+            host.report_dashboards(&c.version, &c.sha256, &d)?;
+            Ok(d)
+        })
+        .and_then(|d| {
+            c.dashboards = Some(d.clone());
+            state.current = Some(c.clone());
+            host.save(&state)?;
+            Ok(d)
+        });
+    Some(match again {
+        Ok(state::Dashboards::Imported { uuids, .. }) => format!(
+            "configuration release {}'s dashboards imported again into {} ({} objects)",
+            c.version,
+            m.name,
+            uuids.len()
+        ),
+        Ok(_) => format!(
+            "configuration release {} has no dashboards for {} any more",
+            c.version, m.name
+        ),
+        Err(e) => format!(
+            "{} holds none of configuration release {}'s dashboards: importing them again \
+             failed ({e}); qd module add {} again tries again",
+            m.name, c.version, m.name
+        ),
+    })
+}
+
+/// [`dashboards_after_add`] with the real host (quality-data's API); a
+/// warning when it cannot be built.
+pub fn dashboards_after_add_here(
+    paths: &crate::paths::Paths,
+    manifest: Option<&module_manifest::Manifest>,
+) -> Option<String> {
+    let m = manifest?;
+    m.configuration
+        .as_ref()
+        .filter(|c| c.consumes == "dashboards")?;
+    let api = match crate::update::client(paths) {
+        Ok(api) => api,
+        Err(e) => {
+            return Some(format!(
+                "the configuration's dashboards were not looked at: {e}"
             ))
         }
-        _ => None,
-    }
+    };
+    files::with_api(paths, &api, |host| Ok(dashboards_after_add(host, Some(m)))).unwrap_or_else(
+        |e| {
+            Some(format!(
+                "the configuration's dashboards were not looked at: {e}"
+            ))
+        },
+    )
 }
 
 #[cfg(test)]

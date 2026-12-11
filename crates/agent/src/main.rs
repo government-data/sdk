@@ -691,7 +691,7 @@ fn module(paths: &Paths, rest: &[String]) -> ExitCode {
                         use agent::modules::ModuleHost;
                         let mut warnings = add(h, m).map(print_gets)?;
                         let manifest = h.manifest(m).ok().flatten();
-                        warnings.extend(agent::configuration::dashboards_after_add(
+                        warnings.extend(agent::configuration::dashboards_after_add_here(
                             &paths,
                             manifest.as_ref(),
                         ));

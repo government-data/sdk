@@ -72,9 +72,9 @@ commands:
             capabilities met; route, menu entry, health), or remove one
             (refused while another requires what only it provides, or
             while an approved machine holds one of its roles; its data
-            kept). A module added again after a purge is told when the
-            last configuration release's dashboards were imported into it,
-            with the qd config apply that imports them again. Refused
+            kept). A module added again after a purge gets the last
+            configuration release's dashboards imported again when they
+            had been imported into it (the release kept here). Refused
             while the service runs (stop it first)
   module rotate NAME
             new values of the secrets the agent issues for a module (its
