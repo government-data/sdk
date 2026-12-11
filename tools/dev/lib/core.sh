@@ -53,9 +53,27 @@ EOF
   QD_API_IMAGE="qd-dev/core-api:$tag" CORE_WEB_IMAGE="qd-dev/core-web:$tag" CORE_FILES_DIR="$dir"
 }
 
+# The nginx the checkout's own web image runs on (infra/docker/web.Dockerfile's
+# runtime stage, pinned by digest), with Alpine's packages upgraded as that
+# Dockerfile does: qd-dev/core-web-base:<its digest's first 12>. Nothing when
+# the checkout has no such stage (an older core: the local qd-web then).
+core_web_base() { # DIR
+  local from tag ctx="$DEV/build/core/web-base"
+  from="$(sed -n 's/^FROM \([^ ]*\) AS runtime$/\1/p' "$1/infra/docker/web.Dockerfile" 2>/dev/null | head -1)"
+  [ -n "$from" ] || return 0
+  tag="qd-dev/core-web-base:$(printf '%s' "${from##*:}" | cut -c1-12)"
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    mkdir -p "$ctx"
+    printf 'FROM %s\nUSER root\nRUN apk upgrade --no-cache\nUSER 101\n' "$from" >"$ctx/Dockerfile"
+    docker build -q -t "$tag" "$ctx" >/dev/null || return 0
+  fi
+  printf '%s\n' "$tag"
+}
+
 core_checkout_web() { # DIR VERSION TAG: qd-dev/core-web:TAG
   local dir=$1 v=$2 tag=$3 ctx="$DEV/build/core/web" base pnpm
-  base="${QD_DEV_WEB_BASE:-$(docker image ls --format '{{.Repository}}:{{.Tag}}' qd-web | head -1)}"
+  base="${QD_DEV_WEB_BASE:-$(core_web_base "$dir")}"
+  [ -n "$base" ] || base="$(docker image ls --format '{{.Repository}}:{{.Tag}}' qd-web | head -1)"
   [ -n "$base" ] || die "no local qd-web image to take nginx from: --core-image REF once, or QD_DEV_WEB_BASE"
   pnpm="${QD_DEV_CORE_PNPM:-$HOME/.cache/node/corepack/v1/pnpm/9.15.4/bin/pnpm.cjs}"
   [ -f "$pnpm" ] || die "no pnpm at $pnpm (QD_DEV_CORE_PNPM)"

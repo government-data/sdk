@@ -10,7 +10,7 @@ repository. No AWS, no account; `sudo` on the guest, not here.
 | `qd-master` | 10.80.0.10 | 8 vCPU, 16 GiB, 100 GB | 1: the core, every module, and the lake and the Trino worker as containers (the platform's stand-ins) |
 | `lake-1` | 10.80.0.11 | off (2 vCPU, 3 GiB, 20 GB + 4×10 GB data disks) | 2: its own machine, once the offline path has a node agent |
 | `trino-worker` | 10.80.0.12 | off (2 vCPU, 6 GiB, 20 GB) | 2 |
-| `lake-2` | 10.80.0.13 | absent (e.g. 2 vCPU, 3 GiB, 20 GB + 2×10 GB) | a second lake pool, see below |
+| `lake-2` | 10.80.0.13 | absent (e.g. 2 vCPU, 3 GiB, 20 GB + 2×10 GB) | a second lake pool, or the lake's DRBD replica (1×10 GB), see below |
 
 The lake machines' data disks (virtio, `/dev/vdb` on) are left blank: the
 lake's join formats them (core decision 0108: XFS labelled
@@ -39,6 +39,23 @@ and run its join command on `lake-2`, then approve it. The pool forms when
 it is approved with its drives; every lake machine then restarts RustFS
 with both pools within a minute or two. A formed pool stays: there is no
 decommission, so take it out with a reinstall.
+
+### The lake's DRBD replica (`lake-2`)
+
+With the lake on DRBD (core decision 0109: one data disk per lake
+machine), `lake-2` is its replica: give `lake` and `lake-2` one data disk
+each.
+
+```hcl
+lake   = { enabled = true, vcpu = 2, memory_mib = 3072, root_gb = 20, data_disks = 1, data_disk_gb = 10 }
+lake-2 = { enabled = true, vcpu = 2, memory_mib = 3072, root_gb = 20, data_disks = 1, data_disk_gb = 10 }
+```
+
+Join `lake-1` as `lake` as usual (its one blank disk becomes the DRBD
+device), then `lake-2` with a join token of role `lake-replica`
+(`{"role": "lake-replica"}`) and approve it: it syncs the whole device and
+the master becomes the diskless tiebreaker. Settings → Lake shows the
+copies.
 
 cloud-init installs Docker from Docker's repository at the versions
 `packaging/docker-apt.sh` pins, `jq`, `openssl`, `gh`, `rsync`, a C
