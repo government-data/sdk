@@ -19,6 +19,27 @@
 
 # QD_DEV_CORE_BUILD=TAG names the build of qd-node (`qd-node version`,
 # what a joined machine reports), so two builds of one version are told apart.
+# The lake's DRBD kit (core decision 0109), as the core's api.Dockerfile
+# serves it: the debs infra/lake/kit/SOURCES names, checked against its
+# SHA256SUMS, kept under $DEV/lake-kit/<the sums' hash> so a rebuild does not
+# fetch them again. Copied into DEST (an empty folder when the checkout
+# names no kit: the image then serves none, as before).
+core_lake_kit() { # DIR DEST
+  local dir=$1 dest=$2 sums cache url
+  mkdir -p "$dest"
+  sums="$dir/infra/lake/kit/SHA256SUMS"
+  [ -f "$sums" ] || return 0
+  cache="$DEV/lake-kit/$(sha256sum "$sums" | cut -c1-16)"
+  if ! (cd "$cache" 2>/dev/null && sha256sum -c --strict --quiet SHA256SUMS >/dev/null 2>&1); then
+    rm -rf -- "$cache" && mkdir -p "$cache" && cp "$sums" "$cache/"
+    grep -v '^#' "$dir/infra/lake/kit/SOURCES" | grep . | while read -r url; do
+      curl -fsSL --retry 3 -o "$cache/$(basename "$url")" "$url" || die "the lake kit's $url did not download"
+    done
+    (cd "$cache" && sha256sum -c --strict --quiet SHA256SUMS) || die "the lake kit does not match $sums"
+  fi
+  cp "$cache"/* "$dest/" && chmod 0644 "$dest"/*
+}
+
 core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
   local dir=$1 v ctx="$DEV/build/core" tag
   v="$(tr -d '[:space:]' <"$dir/version.txt")"
@@ -38,10 +59,12 @@ core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
     docker run --rm -v qd-dev-target-core:/target:ro "$PIN_BUSYBOX" cat "/target/release/$b" >"$ctx/api/$b"
     chmod 0755 "$ctx/api/$b"
   done
+  core_lake_kit "$dir" "$ctx/api/lake-kit"
   cat >"$ctx/api/Dockerfile" <<EOF
 FROM $DISTROLESS
 WORKDIR /app
 COPY server qd-node /usr/local/bin/
+COPY lake-kit /usr/share/qd/lake-kit
 COPY --chown=65532:65532 settings /var/lib/quality-data/settings
 EXPOSE 8080
 USER nonroot
