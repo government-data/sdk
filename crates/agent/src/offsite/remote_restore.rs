@@ -327,8 +327,10 @@ pub fn run(paths: &Paths, name: &str, from: Option<Which>) -> Result<Vec<String>
         crate::host::Database::restore(&pg, &dir)?;
         let mut done = vec!["databases, volumes and keys restored".to_string()];
         if crate::installation_files::list(&dir)?.is_some() {
-            let n =
-                crate::installation_files::restore(&dir, paths.install_dir(), paths.config_dir())?;
+            let n = crate::installation_files::restore(
+                &dir,
+                &crate::installation_files::Roots::of(paths),
+            )?;
             done.push(format!("{n} of the installation's files restored"));
         }
         done.extend(rebind(paths, &crate::command::System)?);
@@ -420,7 +422,7 @@ pub fn stage(paths: &Paths, name: &str, from: Option<Which>) -> Result<Vec<Strin
         duration_ms = crate::log_tail::millis(t),
         "a copy read back for a new server"
     );
-    let n = crate::installation_files::restore(&dir, paths.install_dir(), paths.config_dir())?;
+    let n = crate::installation_files::restore(&dir, &crate::installation_files::Roots::of(paths))?;
     let r = Restoring {
         name: name.clone(),
         platform: m.platform.clone(),

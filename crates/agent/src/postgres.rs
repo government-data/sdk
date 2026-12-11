@@ -44,6 +44,8 @@ pub struct Postgres {
     pub backups: PathBuf,
     /// `/etc/quality-data`: its `configuration.yaml` is backed up.
     pub config: PathBuf,
+    /// `/var/lib/quality-data`: its `configuration/` is backed up.
+    pub data_dir: PathBuf,
     pub runner: Box<dyn Runner>,
     /// How long the database's service may take to be healthy.
     pub wait_secs: u64,
@@ -98,6 +100,7 @@ impl Postgres {
             service: "postgres".into(),
             backups: paths.backups_dir(),
             config: paths.config_dir().to_path_buf(),
+            data_dir: paths.data_dir().to_path_buf(),
             runner: Box::new(crate::command::System),
             wait_secs: 300,
             data: ModuleData::new(paths, helper),
@@ -252,7 +255,14 @@ impl Postgres {
         }
         let pieces = self.data.back_up_into(dir, &databases, dump)?;
         tracing::info!(pieces, "module data backed up");
-        let files = crate::installation_files::back_up(&self.install, &self.config, dir)?;
+        let files = crate::installation_files::back_up(
+            &crate::installation_files::Roots {
+                install: &self.install,
+                config: &self.config,
+                data: &self.data_dir,
+            },
+            dir,
+        )?;
         tracing::info!(files, "the installation's files backed up");
         let list = format!("{}\n", databases.join("\n"));
         std::fs::write(dir.join("databases"), list)

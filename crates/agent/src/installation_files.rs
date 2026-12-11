@@ -9,7 +9,10 @@
 //! - the core's `ca/` (the machines' CA: the joined machines trust it and
 //!   the restored database names their certificates) and `certs/` (the
 //!   web's certificate that CA signed);
-//! - `/etc/quality-data/configuration.yaml` (`qd config init`).
+//! - `/etc/quality-data/configuration.yaml` (`qd config init`);
+//! - `/var/lib/quality-data/configuration/`: the configuration releases
+//!   the agent applied, their archives and its state (`qd config status`,
+//!   and the release whose dashboards a module added again imports).
 //!
 //! Each file is copied into `installation/` of the backup with its owner,
 //! group and mode listed in [`LIST`], and each folder holding one with its
@@ -41,6 +44,27 @@ pub enum Root {
     Install,
     /// `/etc/quality-data`.
     Config,
+    /// `/var/lib/quality-data`.
+    Data,
+}
+
+/// The three folders a backup takes files from.
+#[derive(Debug, Clone, Copy)]
+pub struct Roots<'a> {
+    pub install: &'a Path,
+    pub config: &'a Path,
+    pub data: &'a Path,
+}
+
+impl<'a> Roots<'a> {
+    /// The installation's own folders.
+    pub fn of(paths: &'a crate::paths::Paths) -> Self {
+        Self {
+            install: paths.install_dir(),
+            config: paths.config_dir(),
+            data: paths.data_dir(),
+        }
+    }
 }
 
 /// A file or a folder, as it was.
@@ -79,12 +103,16 @@ pub struct VolumeName {
     pub file: String,
 }
 
-fn root_dir<'a>(root: Root, install: &'a Path, config: &'a Path) -> &'a Path {
+fn root_dir<'a>(root: Root, roots: &Roots<'a>) -> &'a Path {
     match root {
-        Root::Install => install,
-        Root::Config => config,
+        Root::Install => roots.install,
+        Root::Config => roots.config,
+        Root::Data => roots.data,
     }
 }
+
+/// The agent's configuration releases, under the data folder.
+const CONFIGURATION: &str = "configuration";
 
 /// A listed path that stays under its root: plain segments only.
 fn plain(path: &str) -> Result<PathBuf, String> {
@@ -130,12 +158,12 @@ fn walk(base: &Path, rel: &Path, dirs: &mut Vec<PathBuf>, files: &mut Vec<PathBu
     }
 }
 
-/// What is backed up of `install` and `config`: `(dirs, files)` relative
-/// to their roots.
 /// Paths under their root.
 type Rooted = Vec<(Root, PathBuf)>;
 
-fn chosen(install: &Path, config: &Path) -> (Rooted, Rooted) {
+/// What is backed up of the roots: `(dirs, files)` relative to their roots.
+fn chosen(roots: &Roots<'_>) -> (Rooted, Rooted) {
+    let (install, config) = (roots.install, roots.config);
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut modules: Vec<PathBuf> = std::fs::read_dir(install)
@@ -168,6 +196,13 @@ fn chosen(install: &Path, config: &Path) -> (Rooted, Rooted) {
     if config.join("configuration.yaml").is_file() {
         files.push((Root::Config, PathBuf::from("configuration.yaml")));
     }
+    let mut d = Vec::new();
+    let mut f = Vec::new();
+    walk(roots.data, Path::new(CONFIGURATION), &mut d, &mut f);
+    if !f.is_empty() {
+        dirs.extend(d.into_iter().map(|p| (Root::Data, p)));
+        files.extend(f.into_iter().map(|p| (Root::Data, p)));
+    }
     (dirs, files)
 }
 
@@ -175,21 +210,21 @@ fn copy_name(root: Root, path: &str) -> String {
     let r = match root {
         Root::Install => "opt",
         Root::Config => "etc",
+        Root::Data => "var",
     };
     format!("{DIR}/{r}/{path}")
 }
 
 /// The installation's files copied into the backup at `dir` and listed in
 /// [`LIST`]: how many files.
-pub fn back_up(install: &Path, config: &Path, dir: &Path) -> Result<usize, String> {
-    let (dirs, files) = chosen(install, config);
+pub fn back_up(roots: &Roots<'_>, dir: &Path) -> Result<usize, String> {
+    let (dirs, files) = chosen(roots);
     let mut list = List::default();
     for (root, rel) in &dirs {
-        list.dirs
-            .push(entry(*root, root_dir(*root, install, config), rel)?);
+        list.dirs.push(entry(*root, root_dir(*root, roots), rel)?);
     }
     for (root, rel) in &files {
-        let base = root_dir(*root, install, config);
+        let base = root_dir(*root, roots);
         let e = entry(*root, base, rel)?;
         let from = base.join(rel);
         let to = dir.join(copy_name(*root, &e.path));
@@ -237,7 +272,7 @@ pub fn volumes(dir: &Path) -> Result<Vec<VolumeName>, String> {
 /// Every file [`LIST`] names put back with its owner, group and mode, its
 /// folders made (or set) as they were: how many files. Owners are set
 /// only when running as root (tests run as a person).
-pub fn restore(dir: &Path, install: &Path, config: &Path) -> Result<usize, String> {
+pub fn restore(dir: &Path, roots: &Roots<'_>) -> Result<usize, String> {
     let Some(list) = list(dir)? else {
         return Err(format!(
             "{} has no {LIST}: a backup from before the installation's files were in it; \
@@ -247,7 +282,7 @@ pub fn restore(dir: &Path, install: &Path, config: &Path) -> Result<usize, Strin
     };
     let root = nix_root();
     for d in &list.dirs {
-        let target = root_dir(d.root, install, config).join(plain(&d.path)?);
+        let target = root_dir(d.root, roots).join(plain(&d.path)?);
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -258,7 +293,7 @@ pub fn restore(dir: &Path, install: &Path, config: &Path) -> Result<usize, Strin
     for f in &list.files {
         plain(&f.path)?;
         let from = dir.join(copy_name(f.root, &f.path));
-        let target = root_dir(f.root, install, config).join(&f.path);
+        let target = root_dir(f.root, roots).join(&f.path);
         if let Some(parent) = target.parent() {
             std::fs::DirBuilder::new()
                 .recursive(true)
