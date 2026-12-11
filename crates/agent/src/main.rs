@@ -748,7 +748,10 @@ fn renew(paths: &Paths, force: bool) -> ExitCode {
     use agent::api::renew::Renewal;
     let renewed = agent::service::lock(paths)
         .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
-        .and_then(|lock| Ok((lock, agent::service::renewer(paths)?)))
+        .and_then(|lock| {
+            agent::origin::refuse_during_update(paths)?;
+            Ok((lock, agent::service::renewer(paths)?))
+        })
         .and_then(|(_lock, renewer)| {
             let done = if force {
                 renewer

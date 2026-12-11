@@ -66,7 +66,7 @@ commands:
             host in rounds, until stopped (needs [api] in agent.toml)
   renew     renew the internal certificate when due (less than 30 days
             left), or now with --force; refused while the service runs
-            (stop it first)
+            (stop it first) or an update is under way
   module add|remove NAME
             add a module of the installed platform version (its required
             capabilities met; route, menu entry, health), or remove one
@@ -196,13 +196,14 @@ commands:
             0600, from the files given) copied to
             /etc/quality-data/origin/previous/ first; the helper image
             pulled from the new registry. Refused while the service runs
-            (stop it first, start it after). The service takes an
+            (stop it first, start it after) or an update is under way. The
+            service takes an
             announced move by itself, probed the same way
   origin revert
             go back to the origin before the last switch (the one left is
             kept, so revert again goes forward); an announced move gone
             back from is not taken again by the service. Refused while
-            the service runs
+            the service runs or an update is under way
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,

@@ -296,6 +296,21 @@ fn a_move_waits_for_an_update_under_way() {
     let prober = Answer::default();
     assert_eq!(round(&paths, &prober, Utc::now()), Round::Waits);
     assert!(prober.probed.borrow().is_empty());
+    // By hand too: `origin set`, `origin revert` and `renew` are refused.
+    let refused = super::refuse_during_update(&paths).unwrap_err();
+    assert!(refused.contains("backing_up"), "{refused}");
+    let out = super::cli::run(&paths, &["revert".to_string()]).unwrap_err();
+    assert!(out.contains("an update is under way"), "{out}");
+    cleanup(&paths);
+}
+
+#[test]
+fn a_prepared_or_idle_update_lets_a_move_by_hand_go_on() {
+    let paths = installation("prepared");
+    assert_eq!(super::update_under_way(&paths), None);
+    let state = updater::state::State::new("1.4.0");
+    state.save(&paths.state_file()).unwrap();
+    assert_eq!(super::update_under_way(&paths), None);
     cleanup(&paths);
 }
 

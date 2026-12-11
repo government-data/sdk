@@ -52,6 +52,7 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
             let _lock = crate::service::lock(paths).map_err(|e| {
                 format!("{e}: stop the service first (systemctl stop quality-data-agent)")
             })?;
+            super::refuse_during_update(paths)?;
             let (target, given) = target(paths, args)?;
             let prober = prober(paths, given.clone());
             let p = prober.probe(&target)?;
@@ -79,6 +80,7 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
             let _lock = crate::service::lock(paths).map_err(|e| {
                 format!("{e}: stop the service first (systemctl stop quality-data-agent)")
             })?;
+            super::refuse_during_update(paths)?;
             let moved = revert(paths)?;
             Ok(format!(
                 "origin    {} (back from {})\nnext      start the service \
