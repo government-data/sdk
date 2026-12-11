@@ -155,6 +155,9 @@ fn status(paths: &Paths) -> Result<Vec<String>, String> {
                 let s = State::load_for(paths, *which);
                 match s.copied.get(&name) {
                     Some(t) => format!("{} {}", which.name(), t.format("%H:%M:%S")),
+                    None if s.removed.contains(&name) => {
+                        format!("{} removed by retention", which.name())
+                    }
                     None => format!("{} not copied", which.name()),
                 }
             })

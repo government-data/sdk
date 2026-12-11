@@ -172,6 +172,10 @@ pub struct State {
     /// Each local backup copied whole, and when.
     #[serde(default)]
     pub copied: BTreeMap<String, DateTime<Utc>>,
+    /// Each local backup whose copy the retention removed (not copied
+    /// again: `qd backup status` says so).
+    #[serde(default)]
+    pub removed: std::collections::BTreeSet<String>,
     /// The last time the target answered, and the last failure.
     #[serde(default)]
     pub reached: Option<DateTime<Utc>>,
@@ -309,8 +313,10 @@ fn volumes_to_dump(paths: &Paths, config: &crate::config::Config) -> Vec<updater
     }
 }
 
-/// Every local whole backup not copied yet copied (newest first), then the
-/// retention applied: what was done, one line each.
+/// Every local whole backup not copied yet copied (newest first), but
+/// none the retention would delete at once (past the newest `keep`, or
+/// older than `keep_days`), then the retention applied: what was done, one
+/// line each.
 pub fn sync(
     paths: &Paths,
     target: &Target,
@@ -322,6 +328,7 @@ pub fn sync(
     let mut lines = Vec::new();
     let local = local_backups(paths);
     state.copied.retain(|n, _| local.contains(n));
+    state.removed.retain(|n| local.contains(n));
     let remote: Vec<String> = retention::remotes(store, &target.prefix)?
         .into_iter()
         .filter(|r| r.whole)
@@ -329,19 +336,30 @@ pub fn sync(
         .collect();
     state.reached = Some(now);
     let about = about(paths)?;
+    // The copies at the target among the newest local backups.
+    let mut there = 0usize;
     for name in local.iter().rev() {
         if state.copied.contains_key(name) {
+            there += 1;
             continue;
         }
         if remote.contains(name) {
             state.copied.insert(name.clone(), now);
+            state.removed.remove(name);
+            there += 1;
             continue;
         }
-        // A copy older than retention keeps would be deleted at once.
+        if state.removed.contains(name) {
+            continue;
+        }
+        // A copy the retention keeps no more would be deleted at once: one
+        // past the newest `keep` (a first copy to a new target takes only
+        // those), or older than `keep_days`.
+        let too_many = target.keep > 0 && there >= target.keep;
         let too_old = target.keep_days > 0
             && retention::taken(name)
                 .is_some_and(|t| now - t > chrono::Duration::days(i64::from(target.keep_days)));
-        if too_old {
+        if too_many || too_old {
             continue;
         }
         let t = std::time::Instant::now();
@@ -362,10 +380,14 @@ pub fn sync(
             target.describe()
         ));
         state.copied.insert(name.clone(), Utc::now());
+        there += 1;
     }
     for gone in retention::prune(store, &target.prefix, now, target.keep, target.keep_days)? {
         tracing::info!(backup = %gone, "off-host copy removed by retention");
         lines.push(format!("removed {gone} (retention)"));
+        if state.copied.remove(&gone).is_some() || local.contains(&gone) {
+            state.removed.insert(gone);
+        }
     }
     Ok(lines)
 }
