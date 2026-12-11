@@ -197,6 +197,59 @@ fn ensure(paths: &Paths, old: Option<&Target>) -> Result<Option<(Target, bool)>,
     Ok(Some((new, changed)))
 }
 
+/// The target with its `connect` moved to where `hosts` (the core's
+/// machines answer, which the agent writes as the modules' `hosts.yml`)
+/// puts the endpoint's name: the lake's stable name `qd-lake` follows the
+/// machine holding the lake, or the lake's own address once one is set
+/// (core decision 0109). `None` when it already connects there, or the
+/// hosts do not name it.
+pub fn followed(t: &Target, hosts: &[crate::module_hosts::Host]) -> Option<Target> {
+    let endpoint = t.endpoint.as_deref()?;
+    let rest = endpoint.strip_prefix("https://")?;
+    let (name, port) = match rest.rsplit_once(':') {
+        Some((n, p)) if !n.contains(']') || n.ends_with(']') => (n, p.parse::<u16>().ok()?),
+        _ => (rest, 443),
+    };
+    let address = hosts
+        .iter()
+        .find(|h| h.names.iter().any(|n| n.eq_ignore_ascii_case(name)))?
+        .address
+        .clone();
+    let address = if address.contains(':') {
+        format!("[{address}]")
+    } else {
+        address
+    };
+    let connect = format!("{address}:{port}");
+    if t.connect.as_deref() == Some(connect.as_str()) {
+        return None;
+    }
+    let mut new = t.clone();
+    new.connect = Some(connect);
+    Some(new)
+}
+
+/// [`followed`] on the lake's target file, written again when it moved:
+/// the backups reach the lake where it is now (a switch to the replica,
+/// the lake's address set), and a recovery kit written after names it.
+pub fn follow(paths: &Paths, hosts: &[crate::module_hosts::Host]) {
+    let file = lake_file(paths);
+    let Ok(Some(old)) = Target::load_file(&file) else {
+        return;
+    };
+    let Some(new) = followed(&old, hosts) else {
+        return;
+    };
+    match write_secret(&file, new.to_toml().as_bytes()) {
+        Ok(()) => tracing::info!(
+            from = old.connect.as_deref().unwrap_or("-"),
+            to = new.connect.as_deref().unwrap_or("-"),
+            "the backups follow the lake to its address"
+        ),
+        Err(err) => tracing::warn!("the lake's backups target did not follow the lake: {err}"),
+    }
+}
+
 /// The agent's own TLS files' folder (`/etc/quality-data/internal`).
 pub fn tls_dir(paths: &Paths) -> std::path::PathBuf {
     paths
@@ -261,6 +314,39 @@ mod tests {
             port: 443,
             address: "10.80.0.11".into(),
         }
+    }
+
+    #[test]
+    fn the_target_follows_the_lake_s_stable_name_to_its_address() {
+        let host = |names: &[&str], address: &str| crate::module_hosts::Host {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            address: address.into(),
+        };
+        let mut t = Target::new(BUCKET, "id", "secret");
+        t.endpoint = Some("https://qd-lake".into());
+        t.connect = Some("10.80.0.11:443".into());
+        let hosts = vec![
+            host(&["lake-1", "admin.lake-1"], "10.80.0.11"),
+            host(&["qd-lake", "admin.qd-lake"], "10.80.0.20"),
+        ];
+        let moved = followed(&t, &hosts).unwrap();
+        assert_eq!(moved.connect.as_deref(), Some("10.80.0.20:443"));
+        assert_eq!(
+            (moved.bucket.as_str(), moved.secret_access_key.as_str()),
+            (BUCKET, "secret")
+        );
+        assert!(followed(&moved, &hosts).is_none(), "already there");
+        // Another port, an IPv6 address.
+        t.endpoint = Some("https://qd-lake:8443".into());
+        let v6 = vec![host(&["qd-lake"], "fd00::20")];
+        assert_eq!(
+            followed(&t, &v6).unwrap().connect.as_deref(),
+            Some("[fd00::20]:8443")
+        );
+        // Not named: left alone; no endpoint: left alone.
+        assert!(followed(&t, &hosts[..1]).is_none());
+        t.endpoint = None;
+        assert!(followed(&t, &hosts).is_none());
     }
 
     #[test]

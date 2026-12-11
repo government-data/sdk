@@ -270,6 +270,7 @@ pub fn sync_module_hosts(paths: &Paths) {
             return;
         }
     };
+    crate::offsite::lake::follow(paths, &hosts);
     let mut compose = DockerCompose::new(paths);
     compose.helper = Some(helper);
     match compose.sync_hosts(&hosts) {
