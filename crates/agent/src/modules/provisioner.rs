@@ -212,13 +212,18 @@ impl Provision for Provisioner {
     }
     /// Asked again, every [`LAKE_WAIT_EVERY`] and [`LAKE_WAIT_TIMES`] times
     /// at most, while the lake is `unavailable`: a lake machine just
-    /// approved starts its services within a minute or two of it.
+    /// approved starts its services within a minute or two of it. The
+    /// master's modules take the other machines' names first and before
+    /// each new try: the core reaches a lake on DRBD by its stable name
+    /// (`qd-lake`, core decision 0109), which only those names resolve, and
+    /// the lake's first DRBD report may come while this waits.
     fn put_lake_stores(
         &self,
         module: &str,
         stores: &std::collections::BTreeMap<String, super::lake::StoreKeys>,
     ) -> Result<Vec<super::lake::StoreAnswer>, String> {
         let api = self.api()?;
+        crate::service::sync_module_hosts(&self.paths);
         let mut answers = api.put_lake_stores(module, stores)?;
         for _ in 1..LAKE_WAIT_TIMES {
             let unavailable = answers.iter().any(|a| {
@@ -232,6 +237,7 @@ impl Provision for Provisioner {
             }
             tracing::info!(%module, "the lake does not answer yet: its stores asked again");
             std::thread::sleep(LAKE_WAIT_EVERY);
+            crate::service::sync_module_hosts(&self.paths);
             answers = api.put_lake_stores(module, stores)?;
         }
         Ok(answers)
