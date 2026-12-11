@@ -30,6 +30,9 @@ pub(crate) struct FakeProvision {
     pub(crate) backup_fails: RefCell<bool>,
     /// What `GET /updater/v1/removal/{module}` answers.
     pub(crate) refusals: RefCell<Vec<crate::api::modules::RemovalRefusal>>,
+    /// The approved machines `GET /updater/v1/machines/rollout` lists, as
+    /// `(name, role)` (none: a core without `role-rollout`).
+    pub(crate) approved: RefCell<Option<Vec<(String, String)>>>,
     /// What `GET /updater/v1/lake` answers (none: no lake approved yet).
     pub(crate) lake: RefCell<Option<BTreeMap<String, String>>>,
     /// Every body of `PUT …/lake-stores`, the keys exposed.
@@ -269,6 +272,12 @@ impl Provision for FakeProvision {
         }
         self.note(format!("removal {module}"));
         Ok(self.refusals.borrow().clone())
+    }
+    fn approved_machines(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        if *self.core_down.borrow() {
+            return Err("quality-data does not answer".into());
+        }
+        Ok(self.approved.borrow().clone())
     }
     fn drop_database(&self, role: &str, dbs: &[String]) -> Result<(), String> {
         self.note(format!("drop_database {role} {}", dbs.join(",")));

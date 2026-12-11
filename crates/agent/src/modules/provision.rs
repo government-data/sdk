@@ -102,6 +102,10 @@ pub trait Provision {
         &self,
         module: &str,
     ) -> Result<Vec<crate::api::modules::RemovalRefusal>, String>;
+    /// The joined machines the core counts as approved (they must follow
+    /// the installed version), as `(name, role)`; `None` from a core
+    /// without `role-rollout`, which cannot say.
+    fn approved_machines(&self) -> Result<Option<Vec<(String, String)>>, String>;
     /// The databases dropped with their sessions, then the role.
     fn drop_database(&self, role: &str, databases: &[String]) -> Result<(), String>;
     /// The module's Compose volumes, then its folder, removed.

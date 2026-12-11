@@ -274,6 +274,19 @@ impl Provision for Provisioner {
     ) -> Result<Vec<crate::api::modules::RemovalRefusal>, String> {
         self.api()?.removal_refusals(module)
     }
+    fn approved_machines(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        let api = self.api()?;
+        if !api.features()?.has(Features::ROLE_ROLLOUT) {
+            return Ok(None);
+        }
+        Ok(Some(
+            api.rollout()?
+                .into_iter()
+                .filter(|m| m.required)
+                .map(|m| (m.name, m.role))
+                .collect(),
+        ))
+    }
     fn drop_database(&self, role: &str, databases: &[String]) -> Result<(), String> {
         self.postgres.drop_module(role, databases)
     }
