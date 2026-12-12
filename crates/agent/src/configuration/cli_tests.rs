@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use config_model::sha256_hex;
 
-use super::cli::{parse_apply, run_apply, status, ApplyArgs, Checksum};
+use super::cli::{parse_apply, run_apply, status, status_json, ApplyArgs, Checksum};
 use super::tests::{archive, Fake};
 
 fn args(rest: &[&str]) -> Result<(String, Checksum, bool, bool), String> {
@@ -70,6 +70,26 @@ fn apply_shows_the_release_asks_and_applies() {
     let st = status(&host).unwrap();
     assert_eq!(st[0], "repository  example-org/example-config");
     assert_eq!(st[1], "release     0.1.0 done");
+    // A summary, not the dashboards' raw JSON.
+    assert!(
+        st.iter().any(|l| l
+            == "dashboards  1 objects (dashboards, charts and datasets) imported into bi-superset"),
+        "{st:?}"
+    );
+    assert!(st.iter().all(|l| !l.contains('{')), "{st:?}");
+    assert!(st.iter().any(|l| l.starts_with("applied by  ")), "{st:?}");
+    // The whole state behind --json.
+    let json = status_json(&host).unwrap().join("\n");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["repository"], "example-org/example-config");
+    assert_eq!(v["current"]["version"], "0.1.0");
+    assert_eq!(
+        v["current"]["dashboards"]["uuids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
