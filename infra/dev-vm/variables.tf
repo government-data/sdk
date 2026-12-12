@@ -35,7 +35,7 @@ variable "ssh_public_key" {
 }
 
 variable "machines" {
-  description = "The machines (decision 0012): which run, vCPUs, memory (MiB), root disk and data disks (GB, virtio: /dev/vdb on). Phase 1 runs the master only: the dev platform plays the lake and the worker as containers on it. The lake's data disks are left blank: the join formats them (core decision 0108), one RustFS drive each. An optional `lake-2` (absent or disabled by default) is a second lake machine at .13 for a second pool of the lake, joined with a pool token naming lake_pool_name; give it at least two data disks."
+  description = "The machines (decision 0012): which run, vCPUs, memory (MiB), root disk and data disks (GB, virtio: /dev/vdb on). Phase 1 runs the master only: the dev platform plays the lake and the worker as containers on it. The lake's data disks are left blank: the join formats them (core decision 0108), one RustFS drive each. An optional `lake-2` (absent or disabled by default) is a second lake machine at .13: for a second pool of the lake, joined with a pool token naming lake_pool_name, give it and the lake at least two data disks; as the lake's DRBD replica (core decision 0109: one data disk per lake machine, joined as `lake-replica`), give each exactly one."
   type = map(object({
     enabled      = bool
     vcpu         = number
@@ -54,8 +54,8 @@ variable "machines" {
     error_message = "machines names master, lake and trino-worker, and optionally lake-2; the master is enabled."
   }
   validation {
-    condition     = !try(var.machines["lake-2"].enabled, false) || (try(var.machines["lake-2"].data_disks, 0) >= 2 && try(var.machines.lake.enabled, false) && try(var.machines.lake.data_disks, 0) >= 2)
-    error_message = "lake-2 holds a pool of its own beside the lake's: it needs the lake enabled with at least two data disks, and two or more of its own (RustFS needs two drives in a one-node pool)."
+    condition     = !try(var.machines["lake-2"].enabled, false) || (try(var.machines.lake.enabled, false) && ((try(var.machines["lake-2"].data_disks, 0) >= 2 && try(var.machines.lake.data_disks, 0) >= 2) || (try(var.machines["lake-2"].data_disks, 0) == 1 && try(var.machines.lake.data_disks, 0) == 1)))
+    error_message = "lake-2 needs the lake enabled, and either holds a pool of its own beside the lake's (two or more data disks on each: RustFS needs two drives in a one-node pool) or is the lake's DRBD replica (one data disk on each, core decision 0109)."
   }
   validation {
     condition     = alltrue([for m in values(var.machines) : m.data_disks >= 0 && m.data_disks <= 8 && (m.data_disks == 0 || m.data_disk_gb >= 1)])

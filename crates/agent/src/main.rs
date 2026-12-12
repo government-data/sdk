@@ -682,7 +682,23 @@ fn module(paths: &Paths, rest: &[String]) -> ExitCode {
             (action, name, Box::new(move |h, m| purge(h, m, &typed)))
         }
         [action, name] => match action.as_str() {
-            "add" => (action, name, Box::new(|h, m| add(h, m).map(print_gets))),
+            "add" => (
+                action,
+                name,
+                Box::new({
+                    let paths = paths.clone();
+                    move |h, m| {
+                        use agent::modules::ModuleHost;
+                        let mut warnings = add(h, m).map(print_gets)?;
+                        let manifest = h.manifest(m).ok().flatten();
+                        warnings.extend(agent::configuration::dashboards_after_add_here(
+                            &paths,
+                            manifest.as_ref(),
+                        ));
+                        Ok(warnings)
+                    }
+                }),
+            ),
             "remove" => (action, name, Box::new(|h, m| remove(h, m))),
             "rotate" => (action, name, Box::new(|h, m| rotate(h, m))),
             other => return usage(&format!("module {other:?}: add, remove, rotate or purge")),
@@ -732,7 +748,10 @@ fn renew(paths: &Paths, force: bool) -> ExitCode {
     use agent::api::renew::Renewal;
     let renewed = agent::service::lock(paths)
         .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
-        .and_then(|lock| Ok((lock, agent::service::renewer(paths)?)))
+        .and_then(|lock| {
+            agent::origin::refuse_during_update(paths)?;
+            Ok((lock, agent::service::renewer(paths)?))
+        })
         .and_then(|(_lock, renewer)| {
             let done = if force {
                 renewer

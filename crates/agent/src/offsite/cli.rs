@@ -64,8 +64,9 @@ fn now(paths: &Paths) -> Result<Vec<String>, String> {
         Err(e) if e.contains("another agent runs") => {
             super::write_secret(&request_file(paths), Utc::now().to_rfc3339().as_bytes())?;
             return Ok(vec![
-                "the service runs: it takes the backup and copies it at its next round \
-                 (within a minute); qd backup status says how it went"
+                "another agent holds the lock (the service, or another qd command): the \
+                 backup is asked of the service, which takes it and copies it at its next \
+                 round (within a minute while it runs); qd backup status says how it went"
                     .into(),
             ]);
         }
@@ -155,6 +156,9 @@ fn status(paths: &Paths) -> Result<Vec<String>, String> {
                 let s = State::load_for(paths, *which);
                 match s.copied.get(&name) {
                     Some(t) => format!("{} {}", which.name(), t.format("%H:%M:%S")),
+                    None if s.removed.contains(&name) => {
+                        format!("{} removed by retention", which.name())
+                    }
                     None => format!("{} not copied", which.name()),
                 }
             })

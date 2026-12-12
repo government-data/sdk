@@ -159,7 +159,8 @@ impl DockerCompose {
     /// others' removed ([`crate::routes::sync`]).
     pub fn sync_routes(&self) -> Result<(), String> {
         let installed = self.installed_manifests()?;
-        crate::routes::sync(&self.routes, &installed, &self.site())
+        crate::routes::sync(&self.routes, &installed, &self.site())?;
+        crate::routes::core_internal(&self.install, &self.routes).map(|_| ())
     }
 
     /// The installed modules and their manifests, in their order.

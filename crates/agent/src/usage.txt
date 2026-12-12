@@ -66,12 +66,16 @@ commands:
             host in rounds, until stopped (needs [api] in agent.toml)
   renew     renew the internal certificate when due (less than 30 days
             left), or now with --force; refused while the service runs
-            (stop it first)
+            (stop it first) or an update is under way
   module add|remove NAME
             add a module of the installed platform version (its required
             capabilities met; route, menu entry, health), or remove one
-            (refused while another requires what only it provides; its
-            data kept). Refused while the service runs (stop it first)
+            (refused while another requires what only it provides, or
+            while an approved machine holds one of its roles; its data
+            kept). A module added again after a purge gets the last
+            configuration release's dashboards imported again when they
+            had been imported into it (the release kept here). Refused
+            while the service runs (stop it first)
   module rotate NAME
             new values of the secrets the agent issues for a module (its
             OIDC clients' and its database role's), the previous OIDC
@@ -146,7 +150,8 @@ commands:
             access key's secret read from standard input. Makes the backup
             key when there is none, then checks the target. The service
             copies every whole backup, sealed (AES-256-GCM), keeps N copies
-            and D days (0: no limit), and takes a backup of its own every H
+            and D days (0: no limit; a backup the retention would remove at
+            once is not copied), and takes a backup of its own every H
             hours (default 24; 0: never)
   backup remote check
             the named target listed and a probe written, read and deleted
@@ -191,13 +196,14 @@ commands:
             0600, from the files given) copied to
             /etc/quality-data/origin/previous/ first; the helper image
             pulled from the new registry. Refused while the service runs
-            (stop it first, start it after). The service takes an
+            (stop it first, start it after) or an update is under way. The
+            service takes an
             announced move by itself, probed the same way
   origin revert
             go back to the origin before the last switch (the one left is
             kept, so revert again goes forward); an announced move gone
             back from is not taken again by the service. Refused while
-            the service runs
+            the service runs or an update is under way
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,

@@ -182,6 +182,35 @@ fn tcp_only(module: &str, hosts: &[InternalHost], site: &Site) -> String {
     )
 }
 
+/// The core's `internal.yml` (its routers on the internal entry point)
+/// taken again from the core's package in use
+/// (`<install>/core/current/infra/traefik/internal.yml`) when it differs
+/// from the one Traefik reads in `dir`: install.sh writes it once, so a
+/// release that changed it reached no installed master. Only replaced, set
+/// aside and renamed (Traefik reads a whole file); never made here (it
+/// waits for the internal certificate, install.sh's step). Whether it was.
+pub fn core_internal(install: &Path, dir: &Path) -> Result<bool, String> {
+    let src = install.join("core/current/infra/traefik/internal.yml");
+    let dst = dir.join("internal.yml");
+    let (Ok(want), Ok(have)) = (std::fs::read(&src), std::fs::read(&dst)) else {
+        return Ok(false);
+    };
+    if want == have {
+        return Ok(false);
+    }
+    let aside = dir.join(".internal.yml.new");
+    std::fs::write(&aside, &want).map_err(|e| format!("{}: {e}", aside.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o644))
+            .map_err(|e| format!("{}: {e}", aside.display()))?;
+    }
+    std::fs::rename(&aside, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    tracing::info!("the core's internal routes taken from its package in use");
+    Ok(true)
+}
+
 /// Write the route of every module of `installed` whose manifest has one
 /// into `dir`, on `site` (its error returned only when a file is to be
 /// written), and remove every other module's route file there. A route

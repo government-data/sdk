@@ -730,6 +730,33 @@ pub trait Prober {
     fn pull_tools(&self, probed: &probe::Probed) -> Result<(), String>;
 }
 
+/// The phase of an update under way (neither idle nor prepared), which a
+/// move of the origin, by the service or by hand, and a renewal by hand
+/// wait for: a rollback pulls the old images from the origin it began on,
+/// and the update's calls present the certificate it began with.
+pub fn update_under_way(paths: &Paths) -> Option<String> {
+    updater::state::State::load(&paths.state_file())
+        .ok()
+        .flatten()
+        .filter(|s| {
+            !matches!(
+                s.phase,
+                updater::state::Phase::Idle | updater::state::Phase::Prepared { .. }
+            )
+        })
+        .map(|s| s.phase.name().to_string())
+}
+
+/// [`update_under_way`] as a refusal for a command run by hand.
+pub fn refuse_during_update(paths: &Paths) -> Result<(), String> {
+    match update_under_way(paths) {
+        Some(phase) => Err(format!(
+            "an update is under way ({phase}): run it again once it ended"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The service's round, before the engine's: an interrupted switch undone;
 /// an announced move, not declined, probed and taken while no update is
 /// under way (idle or prepared), a failed one again after
@@ -750,16 +777,7 @@ pub fn round(paths: &Paths, prober: &dyn Prober, at: DateTime<Utc>) -> Round {
     if state.declined.contains(&fingerprint) {
         return Round::Nothing;
     }
-    let busy = updater::state::State::load(&paths.state_file())
-        .ok()
-        .flatten()
-        .is_some_and(|s| {
-            !matches!(
-                s.phase,
-                updater::state::Phase::Idle | updater::state::Phase::Prepared { .. }
-            )
-        });
-    if busy {
+    if update_under_way(paths).is_some() {
         return Round::Waits;
     }
     let recent = state.failed.as_ref().is_some_and(|f| {

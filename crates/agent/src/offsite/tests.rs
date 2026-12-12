@@ -351,15 +351,29 @@ fn sync_copies_each_whole_backup_once_newest_first_and_applies_retention() {
     let store = Memory::default();
     let mut state = State::default();
     let lines = sync(&paths, &t, &key, &store, &mut state, now).unwrap();
-    // The three copied (newest first), then the oldest pruned (keep 2).
-    assert_eq!(lines.len(), 4, "{lines:?}");
+    // The newest two copied (newest first); the oldest, which keep 2 would
+    // delete at once, not uploaded.
+    assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[0].contains(&names[0]), "{lines:?}");
-    assert!(lines[3].starts_with("removed") && lines[3].contains(&names[2]));
-    assert_eq!(state.copied.len(), 3);
+    assert!(lines[1].contains(&names[1]), "{lines:?}");
+    assert_eq!(state.copied.len(), 2);
+    assert!(!state.copied.contains_key(&names[2]));
     // Again: nothing to do.
     assert!(sync(&paths, &t, &key, &store, &mut state, now)
         .unwrap()
         .is_empty());
+    // Keep 1: the older copy removed, remembered as removed, not copied
+    // again.
+    t.keep = 1;
+    let lines = sync(&paths, &t, &key, &store, &mut state, now).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("removed") && lines[0].contains(&names[1]));
+    assert!(state.removed.contains(&names[1]));
+    assert!(!state.copied.contains_key(&names[1]));
+    assert!(sync(&paths, &t, &key, &store, &mut state, now)
+        .unwrap()
+        .is_empty());
+    t.keep = 2;
     // The target down: an error, nothing remembered as copied.
     *store.down.borrow_mut() = Some("connection refused".into());
     let n = (now - chrono::Duration::minutes(1))
