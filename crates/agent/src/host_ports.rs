@@ -169,6 +169,11 @@ pub trait Api {
     fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
         Err("this API does not say what the joined machines run".into())
     }
+    /// `GET /updater/v1/lake/drbd`'s `disks`: each lake machine's disks
+    /// ([`crate::lake_room`]); none from an API without them.
+    fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
+        Ok(Vec::new())
+    }
     /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
     fn role_backup(
         &self,

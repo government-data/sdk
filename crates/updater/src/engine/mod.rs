@@ -158,6 +158,14 @@ pub trait Host {
     fn report_replica_refused(&self, outcome: &Outcome);
 
     fn free_space(&self) -> Result<(), String>;
+    /// Whether the joined machines have room for the role backups the
+    /// update takes (the machine holding the lake: the lake's dump), asked
+    /// before maintenance; the reason names the machine and the bytes.
+    /// Not known: it goes ahead (each machine checks again before it
+    /// stops anything).
+    fn role_backup_room(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// Download one module's package of `offer` and check its SHA-256;
     /// returns where it was left.
     fn download_package(&self, offer: &Offer, package: &OfferedPackage) -> Result<PathBuf, String>;

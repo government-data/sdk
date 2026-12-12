@@ -8,9 +8,9 @@ web_open_to_internet = true                     # 443 open (Let's Encrypt and th
 # Starting size of 2026-12-09. Horizontal: add trino-worker-2 = {...}; vertical: change the types.
 machines = {
   qd-master    = { role = "master", instance_type = "m6i.2xlarge", root_gb = 100, data_disks = 0, data_disk_gb = 0 }
-  lake-1       = { role = "lake", instance_type = "m6i.large", root_gb = 40, data_disks = 4, data_disk_gb = 50 }
+  lake-1       = { role = "lake", instance_type = "m6i.large", root_gb = 450, data_disks = 4, data_disk_gb = 50 }
   trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40, data_disks = 0, data_disk_gb = 0 }
 }
 # Horizontal lake step (off by default): a second lake machine at .13 with a pool of its own
-# (2 data disks unless set). Then `join.sh lake-2:lake:pool-2` (README, "A second lake pool").
+# (2 data disks and a 240 GB root unless set; its root at least 10 GB + 2.2 x its data disks). Then `join.sh lake-2:lake:pool-2` (README, "A second lake pool").
 # lake_pool = { name = "lake-2", pool = "pool-2", instance_type = "m6i.large", data_disks = 2, data_disk_gb = 50 }

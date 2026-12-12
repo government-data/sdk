@@ -109,6 +109,7 @@ fn leaving_is_written_only_after_joining_and_nothing_without_a_lake() {
         lake: None,
         tool: None,
         kit: None,
+        disks: Vec::new(),
     };
     assert_eq!(look(&none, &core, &d), Ok(Done::Nothing));
     std::fs::remove_dir_all(&d).unwrap();

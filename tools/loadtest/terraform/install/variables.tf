@@ -29,6 +29,10 @@ variable "ssh_public_key" {
 # one `lake` (lake_name at .11; join.sh formats its blank data disks, one
 # RustFS drive each), one or more `trino-worker`. The machine's key is its
 # host name. A second lake machine, a pool of its own, is `lake_pool`.
+# A lake machine's root disk holds the role backup qd-node keeps from the
+# last update (a dump of its drives) and the next one beside it: at least
+# 10 GB plus 2.2 times its data disks (450 GB for 4 x 50 GB); its data
+# disks hold the lake and 30 days of locked backups.
 variable "machines" {
   type = map(object({
     role          = string
@@ -39,7 +43,7 @@ variable "machines" {
   }))
   default = {
     master       = { role = "master", instance_type = "m6i.2xlarge", root_gb = 100, data_disks = 0, data_disk_gb = 0 }
-    lake         = { role = "lake", instance_type = "m6i.large", root_gb = 40, data_disks = 4, data_disk_gb = 50 }
+    lake         = { role = "lake", instance_type = "m6i.large", root_gb = 450, data_disks = 4, data_disk_gb = 50 }
     trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40, data_disks = 0, data_disk_gb = 0 }
   }
   validation {
@@ -49,6 +53,10 @@ variable "machines" {
   validation {
     condition     = alltrue([for m in values(var.machines) : m.data_disks >= 0 && m.data_disks <= 8 && (m.data_disks == 0 || m.data_disk_gb >= 1)])
     error_message = "Each machine has 0 to 8 data disks, each of at least 1 GB."
+  }
+  validation {
+    condition     = alltrue([for m in values(var.machines) : m.role != "lake" || m.root_gb >= 10 + 2.2 * m.data_disks * m.data_disk_gb])
+    error_message = "The lake machine's root disk is at least 10 GB plus 2.2 times its data disks (the role backup kept from the last update and the next one beside it)."
   }
 }
 
@@ -63,7 +71,7 @@ variable "lake_pool" {
     name          = optional(string, "lake-2")
     pool          = optional(string, "pool-2")
     instance_type = optional(string, "m6i.large")
-    root_gb       = optional(number, 40)
+    root_gb       = optional(number, 240)
     data_disks    = optional(number, 2)
     data_disk_gb  = optional(number, 50)
   })
@@ -71,6 +79,10 @@ variable "lake_pool" {
   validation {
     condition     = var.lake_pool == null || try(var.lake_pool.data_disks >= 2 && var.lake_pool.data_disks <= 8 && var.lake_pool.data_disk_gb >= 1, false)
     error_message = "lake_pool holds a pool of its own: 2 to 8 data disks (RustFS needs two drives in a one-node pool), each of at least 1 GB."
+  }
+  validation {
+    condition     = var.lake_pool == null || try(var.lake_pool.root_gb >= 10 + 2.2 * var.lake_pool.data_disks * var.lake_pool.data_disk_gb, false)
+    error_message = "lake_pool's root disk is at least 10 GB plus 2.2 times its data disks (the role backup kept from the last update and the next one beside it)."
   }
   validation {
     condition     = var.lake_pool == null || try(can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.lake_pool.name)) && can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.lake_pool.pool)) && var.lake_pool.pool != "main", false)

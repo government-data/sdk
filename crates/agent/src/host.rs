@@ -281,6 +281,13 @@ impl AgentHost {
                 ),
             )),
         }
+        if let Ok(disks) = self.adapters.api.lake_disks() {
+            let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
+            out.extend(crate::lake_room::doctor(
+                &disks,
+                crate::lake_room::full_percent(threshold.as_deref()),
+            ));
+        }
         out
     }
 
@@ -329,6 +336,15 @@ impl Host for AgentHost {
     }
     fn free_space(&self) -> Result<(), String> {
         self.adapters.packages.free_space()
+    }
+    fn role_backup_room(&self) -> Result<(), String> {
+        match self.adapters.api.lake_disks() {
+            Ok(disks) => crate::lake_room::before_update(&disks),
+            Err(e) => {
+                tracing::debug!("the lake machines' room was not asked: {e}");
+                Ok(())
+            }
+        }
     }
     fn download_package(&self, offer: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {
         self.adapters.cloud.download_package(offer, p)

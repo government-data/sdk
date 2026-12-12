@@ -169,6 +169,13 @@ impl Host for Fake {
         }
         Ok(())
     }
+    fn role_backup_room(&self) -> Result<(), String> {
+        self.note("role_backup_room");
+        if self.fails_at("room") {
+            return Err("lake-1, which holds the lake, has 12 bytes free".into());
+        }
+        Ok(())
+    }
     fn download_package(&self, o: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {
         self.note(format!("download_package:{}:{}", p.module, o.version));
         if self.fails_at("package") || self.fails_at(&format!("package:{}", p.module)) {
