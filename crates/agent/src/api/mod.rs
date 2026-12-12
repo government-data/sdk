@@ -20,6 +20,7 @@
 //! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
 //! | `GET /updater/v1/machines/rollout` | whether each joined machine runs the installed version (`machines` of the engine's host) |
 //! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
+//! | `GET`/`POST /updater/v1/machines/renew` | every machine's certificate renewed now ([`crate::renew_all`], `qd renew`) |
 //! | `GET /updater/v1/lake/drbd` | the master's part of the lake's DRBD ([`crate::lake_tiebreaker`], core decision 0109) |
 
 use std::time::Duration;
@@ -183,6 +184,32 @@ impl UpdaterApi {
             .trim_end()
             .to_string())
     }
+}
+
+/// The machines' renewals (`qd renew`): a core without the route answers
+/// 404, which `look` says as `None`.
+impl crate::renew_all::Machines for UpdaterApi {
+    fn look(&self) -> Result<Option<Vec<crate::renew_all::Line>>, String> {
+        match self.call("GET", "/machines/renew", None) {
+            Ok(v) => renewal_lines(v).map(Some),
+            Err(e) if e.contains("answered 404") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn ask(&self) -> Result<Vec<crate::renew_all::Line>, String> {
+        renewal_lines(self.call("POST", "/machines/renew", Some(&json!({})))?)
+    }
+}
+
+fn renewal_lines(v: Value) -> Result<Vec<crate::renew_all::Line>, String> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        machines: Vec<crate::renew_all::Line>,
+    }
+    serde_json::from_value::<Answer>(v)
+        .map(|a| a.machines)
+        .map_err(|e| format!("{PREFIX}/machines/renew: {e}"))
 }
 
 impl crate::lake_tiebreaker::Fetch for UpdaterApi {

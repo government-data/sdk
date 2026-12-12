@@ -1,6 +1,9 @@
 usage: qd [--root DIR] <command>
 
 qd is the short name of quality-data-agent, the installation's agent.
+It runs as root (sudo qd …): any other user gets that said and exit
+status 2 before anything is done; only version and code show run for
+anyone.
 
 commands:
   enrol     make this server's enrolment key (kept here, 0600,
@@ -29,8 +32,11 @@ commands:
             empty catalog), and its dashboards imported once approved.
             --dry-run: the compile check and the changes only. Refused
             while a platform update is in progress
-  config status
-            the repository and the last configuration release, where it is
+  config status [--json]
+            the repository and the last configuration release: where it
+            is, its tag and commit, who applied it, main's commit and how
+            many dashboards' objects were imported into which module;
+            --json prints the whole state as JSON
   admin-link EMAIL [--force]
             the administrator's one-time link to choose a password, from
             the running core (the first administrator, or a person locked
@@ -64,7 +70,19 @@ commands:
             once it is issued
   run       the agent as a service: run the update engine with the real
             host in rounds, until stopped (needs [api] in agent.toml)
-  renew     renew the internal certificate when due (less than 30 days
+  renew [--timeout MINUTES]
+            renew every certificate of the installation now: the agent's
+            own (here, or by the running service at its next round), the
+            master's machine certificate and every joined machine's (each
+            node agent asked through the core, within a minute); then wait,
+            one line per machine as its renewed certificate is in use, for
+            at most MINUTES (15; at most 20). A machine renewed less than
+            10 minutes ago is kept (its previous certificate still passes),
+            one offline or with an older node agent is not asked. Exit
+            status 1 when one was not renewed. Refused while an update is
+            under way
+  renew --agent-only [--force]
+            the agent's certificate only, when due (less than 30 days
             left), or now with --force; refused while the service runs
             (stop it first) or an update is under way
   module add|remove NAME
@@ -130,7 +148,10 @@ commands:
   backup status | list | verify NAME|latest [--from lake|remote]
             the targets, the key's id, the kit, the backups here and where
             they are copied; the copies at a target; a copy read back into
-            a scratch folder and checked (every seal and SHA-256)
+            a scratch folder and checked (every seal and SHA-256); a copy
+            this server's key does not open is tried with the keys
+            `key import --replace` kept beside it, and the one that
+            opened it named (by id, never the key)
   backup check [--from lake|remote]
             a target listed and a probe written, read and deleted
   backup kit --out FILE|-

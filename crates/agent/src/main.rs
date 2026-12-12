@@ -89,7 +89,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             other
                 if matches!(
                     a.command.as_deref(),
-                    Some("module" | "code" | "credentials" | "admin-link" | "restore" | "postgres")
+                    Some(
+                        "module"
+                            | "code"
+                            | "credentials"
+                            | "admin-link"
+                            | "restore"
+                            | "postgres"
+                            | "renew"
+                    )
                 ) =>
             {
                 a.rest.push(other.to_string())
@@ -105,6 +113,12 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(code) => return code,
     };
+    let rooted = std::env::args().skip(1).any(|x| x == "--root");
+    if agent::root::needs_root(a.command.as_deref(), rooted) && !agent::root::is_root() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        eprintln!("{}", agent::root::refusal(&args));
+        return ExitCode::from(2);
+    }
     let paths = &a.paths;
     match a.command.as_deref() {
         Some("enrol") => enrol(paths, a.installation.as_deref()),
@@ -125,7 +139,7 @@ fn main() -> ExitCode {
         Some("update") => update(paths, a.wait),
         Some("restore") => restore(paths, &a.rest),
         Some("backup") => backup(paths, &a.rest),
-        Some("renew") => renew(paths, a.force),
+        Some("renew") => renew(paths, a.force, &a.rest),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
         Some("doctor") => doctor(paths),
@@ -477,7 +491,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         if agent::service::origin_round(paths) {
             return true;
         }
-        agent::service::renew(&renewer, chrono::Utc::now());
+        agent::service::renew_round(paths, &renewer, chrono::Utc::now());
         host.keep_told(chrono::Utc::now());
         agent::service::flush_audit(paths);
         agent::service::disable_left_clients(paths);
@@ -742,9 +756,86 @@ fn confirmation(module: &str) -> String {
     typed.trim().to_string()
 }
 
+/// `qd renew [--timeout MINUTES]`: every certificate of the installation
+/// renewed now ([`agent::renew_all`]); `qd renew --agent-only [--force]`:
+/// the agent's own, as the command was.
+fn renew(paths: &Paths, force: bool, rest: &[String]) -> ExitCode {
+    let mut agent_only = false;
+    let mut minutes = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--agent-only" => agent_only = true,
+            "--timeout" => match it.next() {
+                Some(m) => minutes = Some(m.as_str()),
+                None => return usage("--timeout needs minutes"),
+            },
+            other => return usage(&format!("renew: unexpected argument {other:?}")),
+        }
+    }
+    if agent_only {
+        return renew_agent(paths, force);
+    }
+    let wait = match agent::renew_all::timeout(minutes) {
+        Ok(wait) => wait,
+        Err(e) => return usage(&e),
+    };
+    if let Err(err) = agent::origin::refuse_during_update(paths) {
+        eprintln!("error: {err}");
+        return ExitCode::FAILURE;
+    }
+    let api = match agent::update::client(paths) {
+        Ok(api) => api,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let own = OwnCertificate { paths };
+    let ended = agent::renew_all::run(&api, &own, wait, &mut std::thread::sleep, &mut |line| {
+        println!("{line}")
+    });
+    match ended {
+        Ok(agent::renew_all::Ended::Done) => ExitCode::SUCCESS,
+        Ok(agent::renew_all::Ended::Partly) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The agent's own certificate for [`agent::renew_all`]: renewed here
+/// under the agent's lock, or asked of the running service, which holds it.
+struct OwnCertificate<'a> {
+    paths: &'a Paths,
+}
+
+impl agent::renew_all::OwnCertificate for OwnCertificate<'_> {
+    fn serial(&self) -> Result<String, String> {
+        agent::service::renewer(self.paths)?.serial()
+    }
+
+    fn renew(&self) -> Result<bool, String> {
+        match agent::service::lock(self.paths) {
+            Ok(_lock) => {
+                agent::service::renewer(self.paths)?.renew_now()?;
+                Ok(true)
+            }
+            Err(e) if e.contains("another agent runs") => {
+                let file = agent::service::renew_request_file(self.paths);
+                std::fs::write(&file, format!("{}\n", chrono::Utc::now().to_rfc3339()))
+                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// The internal certificate renewed when due, or now with `force`, under
 /// the agent's lock (the service renews too).
-fn renew(paths: &Paths, force: bool) -> ExitCode {
+fn renew_agent(paths: &Paths, force: bool) -> ExitCode {
     use agent::api::renew::Renewal;
     let renewed = agent::service::lock(paths)
         .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
@@ -769,7 +860,8 @@ fn renew(paths: &Paths, force: bool) -> ExitCode {
         }
         Ok((Renewal::NotDue { not_after }, serial)) => {
             println!(
-                "not due: certificate {serial} until {not_after} (`qd renew --force` renews now)"
+                "not due: certificate {serial} until {not_after} (`qd renew --agent-only --force` \
+                 renews now)"
             );
             ExitCode::SUCCESS
         }
@@ -801,5 +893,9 @@ mod tests {
         );
         assert_eq!(rest(&["backup", "key", "show"]), ["key", "show"]);
         assert_eq!(rest(&["module", "add", "docs"]), ["add", "docs"]);
+        assert_eq!(
+            rest(&["renew", "--agent-only", "--timeout", "5"]),
+            ["--agent-only", "--timeout", "5"]
+        );
     }
 }
