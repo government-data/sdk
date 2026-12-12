@@ -155,6 +155,31 @@ pub fn key_file(paths: &Paths) -> PathBuf {
     config_dir(paths).join("backup.key")
 }
 
+/// The keys `backup key import --replace` and `backup kit import
+/// --replace` kept beside the key (`backup.key.<id>`), newest first; a
+/// file that is not a key, or not the one its name says, left out.
+pub fn kept_keys(paths: &Paths) -> Vec<BackupKey> {
+    let dir = config_dir(paths);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut kept: Vec<(std::time::SystemTime, BackupKey)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let id = name.strip_prefix("backup.key.")?;
+            let key = BackupKey::load(&e.path()).ok()?;
+            if key.id() != id {
+                return None;
+            }
+            let at = e.metadata().and_then(|m| m.modified()).ok()?;
+            Some((at, key))
+        })
+        .collect();
+    kept.sort_by_key(|k| std::cmp::Reverse(k.0));
+    kept.into_iter().map(|(_, k)| k).collect()
+}
+
 /// What the agent remembers of its copies.
 pub fn state_file(paths: &Paths) -> PathBuf {
     paths.data_dir().join("offsite/state.json")

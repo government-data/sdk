@@ -66,6 +66,34 @@ pub fn renewer(paths: &Paths) -> Result<Renewer, String> {
     Ok(Renewer::new(&api.url, Box::new(transport), files))
 }
 
+/// The file `qd renew` writes to ask the running service to renew the
+/// agent's certificate at its next round (the service holds the lock).
+pub fn renew_request_file(paths: &Paths) -> std::path::PathBuf {
+    paths.data_dir().join("updater/renew-requested")
+}
+
+/// Renew when due, or now when `qd renew` asked ([`renew_request_file`]),
+/// and say what happened; a failure is tried again at the next round (the
+/// certificate in use keeps working meanwhile).
+pub fn renew_round(paths: &Paths, renewer: &Renewer, now: chrono::DateTime<chrono::Utc>) {
+    let asked = renew_request_file(paths);
+    if !asked.exists() {
+        return renew(renewer, now);
+    }
+    match renewer.renew_now() {
+        Ok(not_after) => {
+            tracing::info!(%not_after, "the internal certificate was renewed, as qd renew asked");
+            if let Err(e) = std::fs::remove_file(&asked) {
+                tracing::warn!("{}: {e}", asked.display());
+            }
+        }
+        Err(err) => tracing::warn!(
+            "the internal certificate could not be renewed as qd renew asked, again at the next \
+             round: {err}"
+        ),
+    }
+}
+
 /// Renew when due, and say what happened; a failure is tried again at the
 /// next round (the certificate in use keeps working meanwhile).
 pub fn renew(renewer: &Renewer, now: chrono::DateTime<chrono::Utc>) {

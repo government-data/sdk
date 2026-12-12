@@ -198,17 +198,31 @@ fn verify(paths: &Paths, name: &str, from: Option<super::Which>) -> Result<Vec<S
     let scratch = paths
         .backups_dir()
         .join(format!(".verify-{name}-{}", std::process::id()));
-    let done = copy::download(&s3, &key, &target.prefix, name, &scratch);
+    let kept = super::kept_keys(paths);
+    let done = copy::download_any(&s3, &key, &kept, &target.prefix, name, &scratch);
     let _ = std::fs::remove_dir_all(&scratch);
-    let m = done?;
+    let (m, with) = done?;
     let bytes: u64 = m.files.iter().map(|f| f.size).sum();
-    Ok(vec![format!(
+    let mut lines = vec![format!(
         "{name}: {} files, {bytes} bytes, every part opened and every SHA-256 matched \
          (platform {}, installation {})",
         m.files.len(),
         m.platform,
         m.installation
-    )])
+    )];
+    lines.push(match with {
+        copy::OpenedWith::Current => format!("opened with this server's backup key {}", key.id()),
+        copy::OpenedWith::Kept(id) => format!(
+            "opened with the backup key {id} kept beside this server's ({}), not with \
+             this server's {}: a restore of this copy needs that key \
+             (qd backup key import --replace)",
+            key_file(paths)
+                .with_file_name(format!("backup.key.{id}"))
+                .display(),
+            key.id()
+        ),
+    });
+    Ok(lines)
 }
 
 /// One line of standard input, unechoed when it is a terminal.

@@ -5,7 +5,7 @@
 //! ```text
 //! qd config init OWNER/REPO [--replace]
 //! qd config apply ARCHIVE (--sha256 HEX | --sums SHA256SUMS) [--dry-run] [--yes]
-//! qd config status
+//! qd config status [--json]
 //! ```
 
 use std::path::Path;
@@ -189,10 +189,7 @@ pub fn phase(c: &Current) -> Vec<String> {
                 out.push(format!("main        {main}"));
             }
             if let Some(d) = &c.dashboards {
-                out.push(format!(
-                    "dashboards  {}",
-                    serde_json::to_string(d).unwrap_or_default()
-                ));
+                out.push(format!("dashboards  {}", dashboards(d)));
             }
         }
         ConfigPhase::Refused => out.push(format!("refused     {}", c.detail)),
@@ -201,8 +198,25 @@ pub fn phase(c: &Current) -> Vec<String> {
     out
 }
 
+/// What the dashboards' step did, in a line.
+fn dashboards(d: &super::state::Dashboards) -> String {
+    use super::state::Dashboards;
+    match d {
+        Dashboards::Skipped => "skipped: no installed module provides dashboards".into(),
+        Dashboards::Imported { module, uuids } => format!(
+            "{} objects (dashboards, charts and datasets) imported into {module}",
+            uuids.len()
+        ),
+    }
+}
+
+/// The first 12 characters of a commit or a SHA-256.
+fn short(hex: &str) -> &str {
+    hex.get(..12).unwrap_or(hex)
+}
+
 /// `qd config status`: the repository and the current release, from the
-/// files here.
+/// files here, as a person reads them.
 pub fn status(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
     let mut out = vec![format!(
         "repository  {}",
@@ -211,10 +225,45 @@ pub fn status(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
     )];
     let state = host.load()?;
     match &state.current {
-        Some(c) => out.extend(phase(c)),
+        Some(c) => {
+            out.extend(phase(c));
+            out.push(format!(
+                "source      {} (commit {}), archive sha256 {}",
+                c.source_tag,
+                short(&c.source_commit),
+                short(&c.sha256)
+            ));
+            out.push(format!("applied by  {}", c.operator));
+        }
         None => out.push("release     none applied".into()),
     }
+    if !state.received.is_empty() {
+        out.push(format!(
+            "received    {} release(s): {}",
+            state.received.len(),
+            state
+                .received
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     Ok(out)
+}
+
+/// `qd config status --json`: the same, whole, as one JSON object
+/// (`repository`, `current`, `received`).
+pub fn status_json(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
+    let state = host.load()?;
+    let v = serde_json::json!({
+        "repository": host.repository()?,
+        "current": state.current,
+        "received": state.received,
+    });
+    Ok(vec![
+        serde_json::to_string_pretty(&v).map_err(|e| format!("config status: {e}"))?
+    ])
 }
 
 /// `qd config init|apply|status`, on this installation's files and its
@@ -264,6 +313,9 @@ pub fn command_with(
             with_api(paths, api()?, |host| run_apply(host, &args, confirm))
         }
         [action] if action == "status" => with_api(paths, api()?, status),
+        [action, flag] if action == "status" && flag == "--json" => {
+            with_api(paths, api()?, status_json)
+        }
         [action] if action == "round" => with_api(paths, api()?, |host| {
             Ok(match super::round(host)? {
                 Some(c) => phase(&c),
@@ -272,7 +324,7 @@ pub fn command_with(
         }),
         _ => Err(
             "config needs init OWNER/REPO [--replace], apply ARCHIVE (--sha256 HEX | \
-                  --sums FILE) [--dry-run] [--yes], or status"
+                  --sums FILE) [--dry-run] [--yes], or status [--json]"
                 .into(),
         ),
     }
