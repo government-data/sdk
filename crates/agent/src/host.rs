@@ -165,10 +165,16 @@ impl AgentHost {
     /// when it fails.
     pub fn put_modules(&self) -> Result<(), String> {
         let compose = &self.adapters.compose;
-        let features = self.adapters.api.features().unwrap_or_else(|err| {
-            tracing::debug!("quality-data's features are not known ({err}): none");
-            Features::default()
-        });
+        // Its features unknown (its API just started and did not answer
+        // `/version` yet): not told, so the next round tells it again. Told
+        // with no features, the roles' secrets were never handed and the
+        // core, which keeps them in memory, gave the machines none: qd-node
+        // then removed the module's `secrets/` and could not start it.
+        let features = self
+            .adapters
+            .api
+            .features()
+            .map_err(|err| format!("quality-data's features are not known: {err}"))?;
         let i = compose.installed()?;
         let mut manifests = Vec::new();
         let modules = i
