@@ -36,6 +36,8 @@ struct World {
     /// quality-data lists `role-secrets`, and its manifest declares a role
     /// with a secret.
     role_secrets: Cell<bool>,
+    /// quality-data's `/version` does not answer (its API just started).
+    features_down: Cell<bool>,
     /// Each downloaded package's `module.yaml`, by its path.
     package_manifests: RefCell<BTreeMap<PathBuf, String>>,
 }
@@ -257,6 +259,9 @@ impl Api for FakeApi {
         Ok(())
     }
     fn features(&self) -> Result<Features, String> {
+        if self.0.features_down.get() {
+            return Err("connection refused".into());
+        }
         let listed = if self.0.role_secrets.get() {
             vec![Features::ROLE_SECRETS.to_string()]
         } else {
@@ -461,6 +466,23 @@ fn a_role_s_secrets_follow_the_modules_list_only_for_a_core_that_takes_them() {
     let calls = world.calls.borrow().clone();
     assert!(calls[0].starts_with("api:modules:"), "{calls:?}");
     assert_eq!(calls[1], "api:role-secrets:core:worker=invented-value");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn modules_are_not_told_while_the_core_s_features_are_unknown() {
+    let (world, host, root) = host("features-unknown");
+    world.role_secrets.set(true);
+    let dir = Paths::under(&root).install_dir().join("core/secrets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shared"), "invented-value").unwrap();
+    world.features_down.set(true);
+    host.tell_modules();
+    assert!(!world.did("api:modules"), "told without its features");
+    world.features_down.set(false);
+    host.tell_modules_if_untold();
+    assert!(world.did("api:modules"));
+    assert!(world.did("api:role-secrets:core:worker=invented-value"));
     std::fs::remove_dir_all(root).unwrap();
 }
 
