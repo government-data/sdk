@@ -157,8 +157,13 @@ resource "libvirt_domain" "machine" {
 
   # cloud-init runs on the first boot only: a changed seed does not
   # replace a running guest (replace it with -replace).
+  # The provider reads an interface's addresses back from DHCP leases only;
+  # the guests set theirs statically (network_config), so it reads [] and
+  # every plan would add the address again. The address still goes into
+  # the network's DHCP host entry when the guest is made, and a running
+  # guest keeps the address its first boot set whatever this says.
   lifecycle {
-    ignore_changes = [cloudinit]
+    ignore_changes = [cloudinit, network_interface[0].addresses]
   }
 }
 
