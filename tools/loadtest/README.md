@@ -63,6 +63,11 @@ labelled `qd-drive-<n>`, mounted under `/var/lib/qd-lake/drives`, one RustFS dri
 touches a disk that holds anything. Do not partition, RAID or mount them by hand. `join.sh` prints
 each machine's `drives`; lake-1 should say `drives=4`.
 
+A lake machine's root disk holds the role backup qd-node takes of its drives before each update
+(the one kept from the last update and the next one beside it): `variables.tf` asks for at least
+10 GB plus 2.2 times its data disks (lake-1: 450 GB for 4 × 50 GB; `lake_pool`: 240 GB for
+2 × 50 GB). The data disks hold the lake and the core's backups, locked for 30 days.
+
 `app_domain` points at the master's Elastic IP. Let's Encrypt issues once port 443 is open
 (`web_open_to_internet = true`) and the record resolves.
 

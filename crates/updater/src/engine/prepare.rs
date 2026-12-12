@@ -103,6 +103,10 @@ pub(super) fn waiting(
         refuse(host, s, target, &why, false)?;
         return Ok(false);
     }
+    if let Err(why) = host.role_backup_room() {
+        no_room(host, s, target, request, &why, now)?;
+        return Ok(false);
+    }
     let reason = format!("updating to {}", target.version);
     let lasts = Duration::from_secs(orders.policy.max_drain_secs) + MAINTENANCE;
     if let Err(err) = host.maintenance(Some(&reason), lasts) {
@@ -123,6 +127,32 @@ pub(super) fn waiting(
             request,
         },
     )
+}
+
+/// The joined machines' role backups would not fit (checked before
+/// anything stops): back to prepared, failed with the machine and the
+/// bytes, tried again at the next start once there is room.
+fn no_room(
+    host: &dyn Host,
+    s: &mut State,
+    target: Target,
+    request: Option<String>,
+    why: &str,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    if let Some(id) = request {
+        s.handled_request = Some(id);
+    }
+    let version = target.version.clone();
+    s.phase = Phase::Prepared { target };
+    let o = outcome(
+        s,
+        OutcomeKind::Failed,
+        &version,
+        format!("not updated: no room for a role backup: {why}"),
+        now,
+    );
+    finish(host, s, o)
 }
 
 /// Whether the moment came: a person, an "Update now", or the automatic

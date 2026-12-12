@@ -58,6 +58,10 @@ pub struct Answer {
     pub lake: Option<Part>,
     pub tool: Option<Served>,
     pub kit: Option<Served>,
+    /// What each lake machine says of the lake's disk and of its role
+    /// backups' room ([`crate::lake_room`]); none from an older core.
+    #[serde(default)]
+    pub disks: Vec<crate::lake_room::LakeDisk>,
 }
 
 /// Fetches a path of the core's API (`/install/...`) as bytes.
