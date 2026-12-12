@@ -710,3 +710,77 @@ fn a_restore_on_another_address_asks_once_for_the_joined_machines_repoint() {
     assert!(moved(&paths).unwrap().is_empty(), "asked once");
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn a_copy_sealed_with_a_kept_key_opens_with_it_and_names_it() {
+    let r = root("kept-key");
+    let src = r.join("20261209T010203004Z");
+    backup(&src);
+    let store = Memory::default();
+    let old = BackupKey::generate();
+    copy::upload(
+        &store,
+        &old,
+        "p",
+        &src,
+        "20261209T010203004Z",
+        &about(),
+        4096,
+    )
+    .unwrap();
+    let current = BackupKey::generate();
+    let (m, with) = copy::download_any(
+        &store,
+        &current,
+        &[BackupKey::generate(), old.clone()],
+        "p",
+        "20261209T010203004Z",
+        &r.join("a"),
+    )
+    .unwrap();
+    assert_eq!(with, copy::OpenedWith::Kept(old.id()));
+    assert!(!m.files.is_empty());
+    // Sealed with the server's key: the current one says so.
+    let (_, with) = copy::download_any(
+        &store,
+        &old,
+        std::slice::from_ref(&current),
+        "p",
+        "20261209T010203004Z",
+        &r.join("b"),
+    )
+    .unwrap();
+    assert_eq!(with, copy::OpenedWith::Current);
+    // No key opens it: the first error, and the kept ones tried by id.
+    let stray = BackupKey::generate();
+    let err = copy::download_any(
+        &store,
+        &current,
+        std::slice::from_ref(&stray),
+        "p",
+        "20261209T010203004Z",
+        &r.join("c"),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains(&old.id()) && err.contains(&stray.id()),
+        "{err}"
+    );
+    assert!(!err.contains(&stray.text()), "never the key itself");
+    assert!(!r.join("c").exists());
+}
+
+#[test]
+fn the_kept_keys_are_the_files_beside_the_key_that_are_what_they_say() {
+    let r = root("kept-files");
+    let paths = Paths::under(&r);
+    let dir = super::config_dir(&paths);
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = BackupKey::generate();
+    let b = BackupKey::generate();
+    std::fs::write(dir.join(format!("backup.key.{}", a.id())), a.text()).unwrap();
+    // Named for another key: left out.
+    std::fs::write(dir.join("backup.key.0123456789abcdef"), b.text()).unwrap();
+    std::fs::write(dir.join("backup.key.junk"), "nothing").unwrap();
+    assert_eq!(super::kept_keys(&paths), vec![a]);
+}

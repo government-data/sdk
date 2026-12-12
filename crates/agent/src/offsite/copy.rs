@@ -262,6 +262,45 @@ pub fn download(
     done.map(|()| m)
 }
 
+/// Which key opened a copy: the server's, or one kept beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedWith {
+    Current,
+    /// A key `backup key import --replace` kept (its id).
+    Kept(String),
+}
+
+/// [`download`] with `key`; when it does not open the copy, with each of
+/// `kept` (the keys kept beside it) in turn. The first error is the one
+/// said when none opens it, with the kept keys tried named by id.
+pub fn download_any(
+    store: &dyn Store,
+    key_: &BackupKey,
+    kept: &[BackupKey],
+    prefix: &str,
+    name: &str,
+    dest: &Path,
+) -> Result<(Manifest, OpenedWith), String> {
+    let first = match download(store, key_, prefix, name, dest) {
+        Ok(m) => return Ok((m, OpenedWith::Current)),
+        Err(e) => e,
+    };
+    let others: Vec<&BackupKey> = kept.iter().filter(|k| *k != key_).collect();
+    if others.is_empty() {
+        return Err(first);
+    }
+    for k in &others {
+        if let Ok(m) = download(store, k, prefix, name, dest) {
+            return Ok((m, OpenedWith::Kept(k.id())));
+        }
+    }
+    let ids: Vec<String> = others.iter().map(|k| k.id()).collect();
+    Err(format!(
+        "{first}; the kept key(s) {} do not open it either",
+        ids.join(", ")
+    ))
+}
+
 fn write_files(
     store: &dyn Store,
     key_: &BackupKey,
