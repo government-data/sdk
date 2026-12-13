@@ -43,7 +43,7 @@ fn add_waits_for_the_lake_and_is_refused_without_one() {
     // It says what to do: join and approve a lake machine, run it again.
     assert!(
         refused.contains("no lake machine is approved yet")
-            && refused.contains("join a lake machine in Settings → Execution, approve it")
+            && refused.contains("join a lake machine in Settings → Machines, approve it")
             && refused.contains("run the command again"),
         "{refused}"
     );

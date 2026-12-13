@@ -71,7 +71,7 @@ pub fn lake_env(p: &dyn Provision, m: &Manifest) -> Result<Vec<(String, String)>
     let values = p.lake_values()?.ok_or_else(|| {
         format!(
             "{} requires the lake, and no lake machine is approved yet: join a lake machine \
-             in Settings → Execution, approve it, then run the command again",
+             in Settings → Machines, approve it, then run the command again",
             m.name
         )
     })?;
