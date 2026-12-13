@@ -127,7 +127,10 @@ pub(super) fn restore(
     reason: String,
 ) -> Result<bool, String> {
     tracing::warn!("{reason}: restoring backup {}", backup.display());
-    let restore = || -> Result<(), String> {
+    let mut restore = || -> Result<(), String> {
+        // The lake first: the copy kept apart before the update takes it
+        // back, so the lake matches the database restored.
+        super::lake::revert(host, s)?;
         let t = std::time::Instant::now();
         host.restore_database(&backup)?;
         tracing::info!(

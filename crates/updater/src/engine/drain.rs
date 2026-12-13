@@ -99,15 +99,18 @@ pub(super) fn back_up(
     target: Target,
     _request: Option<String>,
 ) -> Result<bool, String> {
-    let dump = match to_dump(host) {
+    let mut dump = match to_dump(host) {
         Ok(dump) => dump,
         Err(why) => {
             refuse(host, s, target, &why, true)?;
             return Ok(false);
         }
     };
+    // The DRBD lake: a copy kept apart, or the lake dumped (and its room).
+    let kept = super::lake::keep(host, s, &target.version, &mut dump);
     let version = target.version.clone();
     let prepare = || -> Result<(PathBuf, Previous), String> {
+        kept?;
         let t = std::time::Instant::now();
         let backup = host.back_up(&dump)?;
         tracing::info!(

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+use super::lake;
 use super::order::apply_order;
 use super::replica::{refuse, to_dump};
 use super::{
@@ -103,7 +104,8 @@ pub(super) fn waiting(
         refuse(host, s, target, &why, false)?;
         return Ok(false);
     }
-    if let Err(why) = host.role_backup_room() {
+    let lake_apart = lake::planned(host, &target.version);
+    if let Err(why) = host.role_backup_room(lake_apart) {
         no_room(host, s, target, request, &why, now)?;
         return Ok(false);
     }

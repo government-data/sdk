@@ -174,6 +174,20 @@ pub trait Api {
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
         Ok(Vec::new())
     }
+    /// `GET /updater/v1/lake/drbd`'s `rollback_point`: how an update would
+    /// keep the lake now; [`LakePoint::None`] from an API without it.
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        Ok(updater::engine::LakePoint::None)
+    }
+    /// `POST /updater/v1/lake/drbd/rollback`: an update's rollback point
+    /// of the lake; [`LakePoint::None`] from an API without it.
+    fn lake_rollback(
+        &self,
+        _id: &str,
+        _action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        Ok(updater::engine::LakePoint::None)
+    }
     /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
     fn role_backup(
         &self,

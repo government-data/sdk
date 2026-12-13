@@ -283,9 +283,15 @@ impl AgentHost {
         }
         if let Ok(disks) = self.adapters.api.lake_disks() {
             let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
+            let point = self
+                .adapters
+                .api
+                .lake_point()
+                .unwrap_or(updater::engine::LakePoint::None);
             out.extend(crate::lake_room::doctor(
                 &disks,
                 crate::lake_room::full_percent(threshold.as_deref()),
+                &point,
             ));
         }
         out
@@ -337,7 +343,21 @@ impl Host for AgentHost {
     fn free_space(&self) -> Result<(), String> {
         self.adapters.packages.free_space()
     }
-    fn role_backup_room(&self) -> Result<(), String> {
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        self.adapters.api.lake_point()
+    }
+    fn lake_rollback(
+        &self,
+        id: &str,
+        action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        self.adapters.api.lake_rollback(id, action)
+    }
+    fn role_backup_room(&self, lake_apart: bool) -> Result<(), String> {
+        if lake_apart {
+            // A copy is kept apart instead: the lake is not dumped.
+            return Ok(());
+        }
         match self.adapters.api.lake_disks() {
             Ok(disks) => crate::lake_room::before_update(&disks),
             Err(e) => {

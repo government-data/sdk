@@ -12,6 +12,7 @@ use crate::state::Module;
 
 mod agent;
 mod database;
+mod lake;
 mod machines;
 mod packages;
 mod preparing;
@@ -66,6 +67,11 @@ struct Fake {
     /// nothing to upgrade), and what `database_note` says.
     upgraded: RefCell<Option<String>>,
     database_note: RefCell<Option<String>>,
+    /// What `lake_point` answers (none: [`LakePoint::None`]).
+    lake_point: RefCell<Option<LakePoint>>,
+    /// What `lake_rollback` answers, one each time it is asked; when one
+    /// is left it is answered again; none: [`LakePoint::None`].
+    lake: RefCell<VecDeque<Result<LakePoint, String>>>,
 }
 
 impl Fake {
@@ -169,9 +175,25 @@ impl Host for Fake {
         }
         Ok(())
     }
-    fn role_backup_room(&self) -> Result<(), String> {
-        self.note("role_backup_room");
-        if self.fails_at("room") {
+    fn lake_point(&self) -> Result<LakePoint, String> {
+        Ok(self.lake_point.borrow().clone().unwrap_or(LakePoint::None))
+    }
+    fn lake_rollback(&self, id: &str, action: LakeAction) -> Result<LakePoint, String> {
+        self.note(format!("lake:{}:{id}", action.as_str()));
+        let mut q = self.lake.borrow_mut();
+        if q.len() > 1 {
+            q.pop_front().unwrap()
+        } else {
+            q.front().cloned().unwrap_or(Ok(LakePoint::None))
+        }
+    }
+    fn role_backup_room(&self, lake_apart: bool) -> Result<(), String> {
+        self.note(if lake_apart {
+            "role_backup_room:apart"
+        } else {
+            "role_backup_room"
+        });
+        if !lake_apart && self.fails_at("room") {
             return Err("lake-1, which holds the lake, has 12 bytes free".into());
         }
         Ok(())
