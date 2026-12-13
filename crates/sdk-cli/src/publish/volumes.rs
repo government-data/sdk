@@ -134,7 +134,7 @@ pub fn check(
 }
 
 /// `read` on `p`'s files, extracted into a folder of its own.
-fn with_files<T>(
+pub(super) fn with_files<T>(
     p: &LocalPackage,
     read: impl FnOnce(&Path) -> Result<T, String>,
 ) -> Result<T, String> {
