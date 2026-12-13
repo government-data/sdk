@@ -32,7 +32,7 @@
 # Environment:
 #   QD_AGENT_BIN       the agent (default target/debug/quality-data-agent)
 #   QD_POSTGRES_IMAGE  default postgres:16-alpine (the core's)
-#   QD_S3_IMAGE        default rustfs/rustfs:1.0.5 (the lake's)
+#   QD_S3_IMAGE        default rustfs/rustfs:1.0.7 (the lake's)
 #
 # Needs: docker with Compose, curl 7.75 or later (--aws-sigv4).
 
@@ -41,7 +41,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 QD_BIN="${QD_AGENT_BIN:-$HERE/target/debug/quality-data-agent}"
 PG_IMAGE="${QD_POSTGRES_IMAGE:-postgres:16-alpine}"
-S3_IMAGE="${QD_S3_IMAGE:-rustfs/rustfs:1.0.5}"
+S3_IMAGE="${QD_S3_IMAGE:-docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c}"
 P="qs-verify-offsite-$$"
 WORK="$(mktemp -d)"
 chmod 700 "$WORK"
