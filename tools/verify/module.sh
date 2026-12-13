@@ -150,7 +150,7 @@ for p in "$OBS" lake-rustfs "$LAKEP"; do
 done
 [ -z "$(docker volume ls -q --filter "name=^${OBS}_")" ] || { echo "volumes ${OBS}_* exist"; exit 2; }
 docker image inspect "$HELPER" >/dev/null 2>&1 || docker pull -q "$HELPER" >/dev/null
-I_RUSTFS="$(digest rustfs/rustfs:1.0.5)" I_TRAEFIK="$(digest traefik:v3.7.13)"
+I_RUSTFS="$(digest rustfs/rustfs:1.0.7)" I_TRAEFIK="$(digest traefik:v3.7.13)"
 I_GRAFANA="$(digest grafana/grafana:13.2.5)" I_LOKI="$(digest grafana/loki:3.7.9)"
 I_MIMIR="$(digest grafana/mimir:3.2.4)" I_ALLOY="$(digest grafana/alloy:v1.21.3)"
 for i in I_RUSTFS I_TRAEFIK I_GRAFANA I_LOKI I_MIMIR I_ALLOY; do [ -n "${!i}" ] || { echo "$i: pull it first"; exit 2; }; done
