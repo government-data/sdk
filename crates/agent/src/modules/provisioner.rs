@@ -243,11 +243,18 @@ impl Provision for Provisioner {
         Ok(answers)
     }
     /// Asked every [`LAKE_WAIT_EVERY`], [`LAKE_WAIT_TIMES`] times at most,
-    /// while no lake machine is approved.
+    /// while no lake machine is approved. Once given, the master's modules
+    /// take the other machines' names again: the values may name the lake's
+    /// stable name (`qd-lake`, core decision 0109), which the core lists
+    /// among those names from the lake's first DRBD report on, and a module
+    /// with no store of its own (engine-trino) would otherwise start with
+    /// names written before that report and never reach the lake (seen on a
+    /// clean VM cycle: superset-init's Trino reads 502, the install stopped).
     fn lake_values(&self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
         let api = self.api()?;
         for i in 0..LAKE_WAIT_TIMES {
             if let Some(values) = api.lake_values()? {
+                crate::service::sync_module_hosts(&self.paths);
                 return Ok(Some(values));
             }
             if i == 0 {
