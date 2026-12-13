@@ -253,7 +253,7 @@ impl Provision for Provisioner {
             if i == 0 {
                 tracing::info!(
                     "waiting for a lake machine to be approved (up to {} minutes): join a lake \
-                     machine in Settings → Execution and approve it; this goes on by itself",
+                     machine in Settings → Machines and approve it; this goes on by itself",
                     (LAKE_WAIT_EVERY * LAKE_WAIT_TIMES).as_secs() / 60
                 );
             }
