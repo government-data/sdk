@@ -23,6 +23,7 @@
 //! Every step can run again: a failed publication is published again.
 
 pub mod agents;
+pub mod icons;
 pub mod images;
 pub mod input;
 pub mod logs;
@@ -237,6 +238,7 @@ pub fn publish(
     shared::check(&version.to_string(), &shared_images, &manifests)?;
     logs::check(&release.packages)?;
     volumes::check(&release.packages, &manifests)?;
+    icons::check(&release.packages, &manifests)?;
     images::check(registry, added)?;
 
     let reported = agents::oldest_reported(store, channel)?;
