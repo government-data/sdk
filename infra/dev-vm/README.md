@@ -23,8 +23,8 @@ joined with (`drives`: 1 for `lake-1` under DRBD).
 
 A lake machine's data disks hold the lake and the core's backups, kept
 locked for 30 days in its `backups` store (sdk decision 0034): at least
-30 GB in all. Before each update qd-node dumps the lake's volume on the
-machine holding the lake to its root disk (`/var/lib/qd-node/backups`)
+30 GB in all. Before each update without an up-to-date replica qd-node dumps the
+lake's volume on the machine holding the lake to its root disk (`/var/lib/qd-node/backups`)
 and keeps the newest dump, so the root disk holds the last dump and the
 next one beside it: at least 10 GB plus 2.2 times the data disks. The
 defaults (80 GB root, one 30 GB data disk) meet both, and `variables.tf`
@@ -32,28 +32,6 @@ refuses a lake machine that does not. `qd doctor` warns when a lake
 machine's root has no room for the next dump or the lake is over 80 %
 full, and an update refuses before it stops anything when the machine
 holding the lake has no room for its dump.
-
-### A second lake pool (`lake-2`)
-
-Off by default. Add `lake-2` to `machines` in `terraform.tfvars` (enabled,
-at least two data disks; the lake enabled with two or more, its root
-sized for them) to try growing
-the lake by a pool:
-
-```hcl
-lake-2 = { enabled = true, vcpu = 2, memory_mib = 3072, root_gb = 150, data_disks = 2, data_disk_gb = 30 }
-```
-
-`terraform apply` makes it at `.13` (`lake_pool_name`, `lake-2` unless
-set), names it in the network's DNS and in the lake's `/etc/hosts` (a
-running `lake-1` keeps its first boot's: add `10.80.0.13 lake-2` there by
-hand), and adds it to `.ssh/config`. Once the installation is up, make a
-pool token in the core (`POST /api/machines/join-tokens` with
-`{"role": "lake", "pool": "pool-2", "nodes": ["lake-2"], "node": "lake-2"}`)
-and run its join command on `lake-2`, then approve it. The pool forms when
-it is approved with its drives; every lake machine then restarts RustFS
-with both pools within a minute or two. A formed pool stays: there is no
-decommission, so take it out with a reinstall.
 
 ### The lake's DRBD replica (`lake-2`)
 
@@ -70,7 +48,16 @@ Join `lake-1` as `lake` as usual (its one blank disk becomes the DRBD
 device), then `lake-2` with a join token of role `lake-replica`
 (`{"role": "lake-replica"}`) and approve it: it syncs the whole device and
 the master becomes the diskless tiebreaker. Settings → Lake shows the
-copies.
+copies. With the replica up to date, an update keeps it apart as the
+rollback point instead of dumping the lake (core 0109, 2026-12-14).
+
+### The lake's pool of four (`lake-p1` to `lake-p4`)
+
+A pool beside a one-disk lake does not form (core decision 0110): the
+lake first moves, once, into a pool of four machines with one data disk
+each (EC:2). Add all four to `machines` (1 vCPU, one data disk each, at
+`.31` to `.34`), plan the move in Settings → Lake ("Move into pools"),
+and run its join commands on them. Later pools are four machines too.
 
 cloud-init installs Docker from Docker's repository at the versions
 `packaging/docker-apt.sh` pins, `jq`, `openssl`, `gh`, `rsync`, a C

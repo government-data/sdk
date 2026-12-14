@@ -35,7 +35,7 @@ variable "ssh_public_key" {
 }
 
 variable "machines" {
-  description = "The machines (decision 0012): which run, vCPUs, memory (MiB), root disk and data disks (GB, virtio: /dev/vdb on). Phase 1 runs the master only: the dev platform plays the lake and the worker as containers on it. The lake's data disks are left blank: the join formats them (core decision 0108), one RustFS drive each. An optional `lake-2` (absent or disabled by default) is a second lake machine at .13: for a second pool of the lake, joined with a pool token naming lake_pool_name, give it and the lake at least two data disks; as the lake's DRBD replica (core decision 0109: one data disk per lake machine, joined as `lake-replica`), give each exactly one. Optional `lake-p1` to `lake-p4` (all four, at .31 to .34) are the pool of four the lake moves into (core decision 0110): 1 vCPU, one data disk each, joined with the move's join commands. A lake machine's data disks hold the lake and 30 days of locked backups (at least 30 GB in all); its root disk holds the role backup qd-node keeps from the last update and the next one beside it: at least 10 GB plus 2.2 times its data disks (80 GB for one 30 GB disk)."
+  description = "The machines (decision 0012): which run, vCPUs, memory (MiB), root disk and data disks (GB, virtio: /dev/vdb on). Phase 1 runs the master only: the dev platform plays the lake and the worker as containers on it. The lake's one data disk is left blank: the join puts it under DRBD (core decision 0109). An optional `lake-2` (absent or disabled by default) is a second lake machine at .13, named lake_pool_name: the lake's DRBD replica, joined as `lake-replica`, with one data disk as the lake. A pool beside a one-disk lake no longer forms (core decision 0110: the lake moves into pools first). Optional `lake-p1` to `lake-p4` (all four, at .31 to .34) are the pool of four the lake moves into (core decision 0110): 1 vCPU, one data disk each, joined with the move's join commands. A lake machine's data disks hold the lake and 30 days of locked backups (at least 30 GB in all); its root disk holds the role backup qd-node keeps from the last update and the next one beside it: at least 10 GB plus 2.2 times its data disks (80 GB for one 30 GB disk)."
   type = map(object({
     enabled      = bool
     vcpu         = number
@@ -61,8 +61,8 @@ variable "machines" {
     error_message = "The pool's machines (core decision 0110) are lake-p1 to lake-p4, all four or none, each with 1 vCPU and one data disk (of at least 15 GB: the pool holds two of its four disks' worth, EC:2)."
   }
   validation {
-    condition     = !try(var.machines["lake-2"].enabled, false) || (try(var.machines.lake.enabled, false) && ((try(var.machines["lake-2"].data_disks, 0) >= 2 && try(var.machines.lake.data_disks, 0) >= 2) || (try(var.machines["lake-2"].data_disks, 0) == 1 && try(var.machines.lake.data_disks, 0) == 1)))
-    error_message = "lake-2 needs the lake enabled, and either holds a pool of its own beside the lake's (two or more data disks on each: RustFS needs two drives in a one-node pool) or is the lake's DRBD replica (one data disk on each, core decision 0109)."
+    condition     = !try(var.machines["lake-2"].enabled, false) || (try(var.machines.lake.enabled, false) && try(var.machines["lake-2"].data_disks, 0) == 1 && try(var.machines.lake.data_disks, 0) == 1)
+    error_message = "lake-2 is the lake's DRBD replica (core decision 0109): it needs the lake enabled, and one data disk on each."
   }
   validation {
     condition = alltrue([for k, m in var.machines : !m.enabled || !contains(["lake", "lake-2", "lake-p1", "lake-p2", "lake-p3", "lake-p4"], k) || (
@@ -89,7 +89,7 @@ variable "lake_name" {
 }
 
 variable "lake_pool_name" {
-  description = "The second lake machine's host name (machines' optional lake-2), the one its pool token names."
+  description = "The second lake machine's host name (machines' optional lake-2, the lake's DRBD replica)."
   type        = string
   default     = "lake-2"
   validation {
