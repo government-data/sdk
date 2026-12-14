@@ -41,6 +41,12 @@ impl crate::host::Compose for DockerCompose {
     /// Going back recreates only the modules that came up with the new
     /// version. Then each module's route is written from its manifest and
     /// the routes of modules no longer there removed.
+    fn start_module(&self, module: &str) -> Result<(), String> {
+        self.start_one(module)
+            .map(|_| ())
+            .map_err(|e| self.failed(module, e))
+    }
+
     fn start(&self) -> Result<(), String> {
         let r = self.record_or_error()?;
         for module in r.stopping.iter().rev() {

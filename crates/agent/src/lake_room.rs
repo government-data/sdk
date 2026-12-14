@@ -19,6 +19,8 @@
 
 use serde::Deserialize;
 
+use updater::engine::LakePoint;
+
 use crate::doctor::{Finding, Outcome};
 
 /// How full the lake's file system may be before the doctor warns.
@@ -45,6 +47,34 @@ pub struct LakeDisk {
     pub backups_bytes: Option<u64>,
     #[serde(default)]
     pub backups_free_bytes: Option<u64>,
+}
+
+/// The core's `rollback_point` (`GET /updater/v1/lake/drbd`, `POST
+/// …/lake/drbd/rollback`): `path` `none`, `dump` (with `why`) or `replica`
+/// (with `machine` and `state`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PointAnswer {
+    pub path: String,
+    #[serde(default)]
+    pub machine: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub why: Option<String>,
+}
+
+impl PointAnswer {
+    /// As the update engine reads it; a path it does not know is `none`.
+    pub fn point(self) -> LakePoint {
+        match (self.path.as_str(), self.machine) {
+            ("replica", Some(machine)) => LakePoint::Replica {
+                machine,
+                state: self.state.unwrap_or_default(),
+            },
+            ("dump", _) => LakePoint::Dump(self.why.unwrap_or_default()),
+            _ => LakePoint::None,
+        }
+    }
 }
 
 /// The lake's file system as the machine holding it says: (that machine,
@@ -75,7 +105,7 @@ fn gb(bytes: u64) -> String {
 
 /// The doctor's findings: the lake's fill, and each lake machine's room for
 /// the lake's role backup. None when no lake machine reported its disks.
-pub fn doctor(disks: &[LakeDisk], full_percent: u64) -> Vec<Finding> {
+pub fn doctor(disks: &[LakeDisk], full_percent: u64, point: &LakePoint) -> Vec<Finding> {
     let Some((holder, used, size)) = lake(disks) else {
         return Vec::new();
     };
@@ -103,7 +133,20 @@ pub fn doctor(disks: &[LakeDisk], full_percent: u64) -> Vec<Finding> {
             ),
         }
     });
+    out.extend(rollback_finding(point));
     let need = needed(used);
+    if let LakePoint::Replica { machine, .. } = point {
+        out.push(Finding {
+            check: "lake backup room",
+            outcome: Outcome::Pass,
+            detail: format!(
+                "not needed: an update keeps the lake's copy on {machine} apart as its rollback \
+                 point instead of dumping the lake ({} would be needed without that copy)",
+                gb(need)
+            ),
+        });
+        return out;
+    }
     let mut short = Vec::new();
     let mut least: Option<(&str, u64)> = None;
     for d in disks.iter().filter(|d| !d.stale) {
@@ -146,6 +189,39 @@ pub fn doctor(disks: &[LakeDisk], full_percent: u64) -> Vec<Finding> {
         });
     }
     out
+}
+
+/// How an update keeps the lake (the user's ruling of 2026-12-13): a copy
+/// up to date kept apart, or a dump; a copy kept apart now, outside an
+/// update, warns.
+fn rollback_finding(point: &LakePoint) -> Option<Finding> {
+    let (outcome, detail) = match point {
+        LakePoint::None => return None,
+        LakePoint::Dump(why) => (
+            Outcome::Pass,
+            format!("an update dumps the lake on the machine holding it ({why})"),
+        ),
+        LakePoint::Replica { machine, state } if state == "candidate" => (
+            Outcome::Pass,
+            format!(
+                "an update keeps the lake's copy on {machine} apart as its rollback point; no \
+                 dump"
+            ),
+        ),
+        LakePoint::Replica { machine, state } => (
+            Outcome::Warn,
+            format!(
+                "the lake's copy on {machine} is kept apart for an update ({state}); it \
+                 reconnects when that update ends (qd status); with no update under way, the \
+                 next update puts it back"
+            ),
+        ),
+    };
+    Some(Finding {
+        check: "lake rollback point",
+        outcome,
+        detail,
+    })
 }
 
 /// Before an update stops anything: the machine holding the lake must have

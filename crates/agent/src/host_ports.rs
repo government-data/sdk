@@ -38,6 +38,11 @@ pub trait Compose {
     fn put_version(&self, version: &str, modules: &Modules, order: &[String])
         -> Result<(), String>;
     fn start(&self) -> Result<(), String>;
+    /// `module` alone brought up as a start brings it up (the core, so the
+    /// lake is put back before the others start); nothing by default.
+    fn start_module(&self, _module: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Every module stopped: nothing connected while the database is
     /// restored.
     fn stop(&self) -> Result<(), String>;
@@ -173,6 +178,20 @@ pub trait Api {
     /// ([`crate::lake_room`]); none from an API without them.
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
         Ok(Vec::new())
+    }
+    /// `GET /updater/v1/lake/drbd`'s `rollback_point`: how an update would
+    /// keep the lake now; [`LakePoint::None`] from an API without it.
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        Ok(updater::engine::LakePoint::None)
+    }
+    /// `POST /updater/v1/lake/drbd/rollback`: an update's rollback point
+    /// of the lake; [`LakePoint::None`] from an API without it.
+    fn lake_rollback(
+        &self,
+        _id: &str,
+        _action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        Ok(updater::engine::LakePoint::None)
     }
     /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
     fn role_backup(

@@ -59,6 +59,18 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                     a.version
                 ));
             }
+            // The DRBD lake during the update under way.
+            if let Some(lake) = &s.lake {
+                out.push_str(&match (&lake.machine, &lake.why) {
+                    (Some(m), _) if lake.reverted => {
+                        format!("lake:     taken back from the copy on {m}\n")
+                    }
+                    (Some(m), _) => {
+                        format!("lake:     the copy on {m} is kept apart ({})\n", lake.id)
+                    }
+                    (None, why) => format!("lake:     dumped ({})\n", why.as_deref().unwrap_or("")),
+                });
+            }
             if let Some(last) = &s.last {
                 out.push_str(&format!(
                     "last:     {:?} {} (from {}) at {}\n",
@@ -70,6 +82,11 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                 // Why it did not update: the cause and the failing
                 // containers' last lines, indented under it.
                 let failed = !matches!(last.kind, updater::state::OutcomeKind::Updated);
+                if !failed {
+                    if let Some(lake) = last.detail.lines().find_map(|l| l.strip_prefix("Lake: ")) {
+                        out.push_str(&format!("lake:     {lake}\n"));
+                    }
+                }
                 if failed || matches!(s.phase, updater::state::Phase::Critical { .. }) {
                     let mut lines = last.detail.lines();
                     out.push_str(&format!("why:      {}\n", lines.next().unwrap_or_default()));

@@ -577,6 +577,16 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
         .and_then(|lock| {
             let backup = agent::restore::backup(paths, arg)?;
             let host = agent::service::assemble(paths)?;
+            // The registry's token too, as the service hands it: the lake
+            // machines report again only once the restarted core grants
+            // their role.
+            let host = match agent::service::registry(paths) {
+                Ok(registry) => host.with_registry(registry),
+                Err(e) => {
+                    tracing::warn!("the registry's token cannot be handed from here: {e}");
+                    host
+                }
+            };
             let ended = agent::restore::retry(&host, &paths.state_file(), backup);
             drop(lock);
             ended

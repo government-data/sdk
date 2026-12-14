@@ -289,3 +289,33 @@ fn the_names_of_an_override_are_read_back_and_shared_network_services_found() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn changed_names_with_a_container_not_running_have_the_module_recreated_at_its_next_start() {
+    let (r, _fake, mut c) = setup(
+        "stopped",
+        // The coordinator runs, the runner was stopped (going back stops
+        // every module before it starts them again).
+        Fake::default()
+            .answer("docker ps ", Ok("aaa111\tengine\tcoordinator\n"))
+            .answer("docker inspect ", Err("no such container")),
+    );
+    c.helper = Some("r/tools/busybox@sha256:b0b".into());
+    let started = c.record.with_file_name("started.json");
+    std::fs::write(&started, r#"{"engine":"f1","lake":"f2"}"#).unwrap();
+
+    // The lake moved to its copy: engine's names changed.
+    let _ = c.sync_hosts(&[host(&["qd-lake"], "10.0.0.13")]).unwrap();
+    let kept: std::collections::BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&started).unwrap()).unwrap();
+    assert!(!kept.contains_key("engine"), "{kept:?}");
+    assert_eq!(kept.get("lake").map(String::as_str), Some("f2"));
+
+    // Unchanged names: nothing forgotten.
+    std::fs::write(&started, r#"{"engine":"f1"}"#).unwrap();
+    let _ = c.sync_hosts(&[host(&["qd-lake"], "10.0.0.13")]).unwrap();
+    assert!(std::fs::read_to_string(&started)
+        .unwrap()
+        .contains("engine"));
+    std::fs::remove_dir_all(r).unwrap();
+}

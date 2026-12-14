@@ -131,3 +131,27 @@ fn a_withdrawn_version_and_an_urgent_one_are_said() {
     );
     assert!(out.contains("urgent:   1.3.2 does not wait"), "{out}");
 }
+
+#[test]
+fn the_lake_path_is_said_during_and_after_an_update() {
+    let dir = root("lake");
+    let paths = Paths::under(&dir);
+    write(paths.installed_record(), RECORD);
+    write(
+        paths.state_file(),
+        r#"{"phase": "idle", "installed_version": "1.3.0",
+        "lake": {"id": "update-1.4.0-1", "machine": "lake-2"},
+        "last": {"kind": "updated", "version": "1.3.0", "from": "1.2.0",
+        "at": "2026-12-09T10:00:00Z",
+        "detail": "updated from 1.2.0 to 1.3.0\nLake: the copy on lake-2 was kept apart."}}"#,
+    );
+    let out = report(&paths).unwrap();
+    assert!(
+        out.contains("lake:     the copy on lake-2 is kept apart (update-1.4.0-1)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("lake:     the copy on lake-2 was kept apart.\n"),
+        "{out}"
+    );
+}

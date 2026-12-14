@@ -51,7 +51,7 @@ pub fn assemble(paths: &Paths) -> Result<AgentHost, String> {
         )),
         clock: Box::new(SystemClock),
     };
-    Ok(AgentHost::new(adapters, paths.state_file()))
+    Ok(AgentHost::new(adapters, paths.state_file()).with_names(paths))
 }
 
 /// The renewal of the agent's certificate for the `internal` entry point,

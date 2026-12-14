@@ -79,6 +79,9 @@ pub struct AgentHost {
     self_update: Option<crate::self_update::SelfUpdate>,
     /// It put the release's agent in its place: the service stops.
     restart: Cell<bool>,
+    /// Where the modules' names of the other machines are written from
+    /// the core's (the service and `qd restore`); none: not written.
+    names: Option<crate::paths::Paths>,
 }
 
 /// The registry's token: when it is due, where it comes from and goes.
@@ -105,6 +108,7 @@ impl AgentHost {
             machine_logs: RefCell::default(),
             self_update: None,
             restart: Cell::new(false),
+            names: None,
         }
     }
 
@@ -115,6 +119,13 @@ impl AgentHost {
     }
 
     /// The service's host: it keeps the registry's token handed.
+    /// The modules' names of the other machines written again from the
+    /// core's when the lake moves to its copy (a restore).
+    #[must_use]
+    pub fn with_names(mut self, paths: &crate::paths::Paths) -> Self {
+        self.names = Some(paths.clone());
+        self
+    }
     pub fn with_registry(
         mut self,
         pair: (crate::source::images::BoxedImages, crate::api::UpdaterApi),
@@ -283,9 +294,15 @@ impl AgentHost {
         }
         if let Ok(disks) = self.adapters.api.lake_disks() {
             let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
+            let point = self
+                .adapters
+                .api
+                .lake_point()
+                .unwrap_or(updater::engine::LakePoint::None);
             out.extend(crate::lake_room::doctor(
                 &disks,
                 crate::lake_room::full_percent(threshold.as_deref()),
+                &point,
             ));
         }
         out
@@ -337,7 +354,21 @@ impl Host for AgentHost {
     fn free_space(&self) -> Result<(), String> {
         self.adapters.packages.free_space()
     }
-    fn role_backup_room(&self) -> Result<(), String> {
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        self.adapters.api.lake_point()
+    }
+    fn lake_rollback(
+        &self,
+        id: &str,
+        action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        self.adapters.api.lake_rollback(id, action)
+    }
+    fn role_backup_room(&self, lake_apart: bool) -> Result<(), String> {
+        if lake_apart {
+            // A copy is kept apart instead: the lake is not dumped.
+            return Ok(());
+        }
         match self.adapters.api.lake_disks() {
             Ok(disks) => crate::lake_room::before_update(&disks),
             Err(e) => {
@@ -570,6 +601,41 @@ impl Host for AgentHost {
                 "{failed}; stopping every module after it failed too ({stop})"
             )),
         }
+    }
+    /// The core's module alone, as a start brings it up, then waited for
+    /// until it answers (at most 3 minutes), told the installed modules and
+    /// handed the registry's token (the service's host, or `qd restore`'s):
+    /// the lake's copy kept apart takes the lake back through it before the
+    /// other modules start, and the lake machines only report (their DRBD
+    /// state, which the core moves the copy on from) once it can grant
+    /// their role again (a core just restarted holds no registry token
+    /// until told).
+    fn lake_moved(&self) {
+        if let Some(paths) = &self.names {
+            crate::service::sync_module_hosts(paths);
+        }
+    }
+    fn start_core(&self) -> Result<(), String> {
+        self.adapters.compose.start_module(crate::CORE)?;
+        let mut last = String::new();
+        for _ in 0..36 {
+            match self.put_modules() {
+                Ok(()) => {
+                    self.modules_untold.set(false);
+                    self.told_anew.set(true);
+                    if let Some(r) = &self.registry {
+                        r.supply.again_now();
+                        crate::service::supply_registry(&r.supply, &r.pair, Utc::now());
+                    }
+                    return Ok(());
+                }
+                Err(e) => last = e,
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        Err(format!(
+            "the core did not answer or was not told the modules in 3 minutes ({last})"
+        ))
     }
     /// A new PostgreSQL major (sdk decision 0030): planned (refused with
     /// nothing stopped), every module stopped so nothing writes, then the

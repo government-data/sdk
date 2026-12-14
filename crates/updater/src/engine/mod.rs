@@ -38,6 +38,7 @@ use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State, S
 
 mod apply;
 mod drain;
+mod lake;
 mod machines;
 mod order;
 mod prepare;
@@ -47,6 +48,7 @@ mod role_backup;
 
 use apply::{apply, verify};
 use drain::{back_up, drain};
+pub use lake::{LakeAction, LakePoint, APART_WITHIN, LAKE_POLL, REVERT_WITHIN};
 pub use machines::{Machine, MachineState, MACHINES_GRACE, MACHINES_POLL};
 pub use order::apply_order;
 use prepare::waiting;
@@ -162,9 +164,22 @@ pub trait Host {
     /// update takes (the machine holding the lake: the lake's dump), asked
     /// before maintenance; the reason names the machine and the bytes.
     /// Not known: it goes ahead (each machine checks again before it
-    /// stops anything).
-    fn role_backup_room(&self) -> Result<(), String> {
+    /// stops anything). `lake_apart`: a copy of the DRBD lake is to be
+    /// kept apart instead of dumping the lake, so the lake's dump needs no
+    /// room.
+    fn role_backup_room(&self, _lake_apart: bool) -> Result<(), String> {
         Ok(())
+    }
+    /// How the core would keep the lake under DRBD for an update now
+    /// ([`LakePoint`]); [`LakePoint::None`] when it does not say.
+    fn lake_point(&self) -> Result<LakePoint, String> {
+        Ok(LakePoint::None)
+    }
+    /// Ask the core to keep, read, release or revert the update `id`'s
+    /// rollback point of the lake ([`lake`]); [`LakePoint::None`] from a
+    /// core without it.
+    fn lake_rollback(&self, _id: &str, _action: LakeAction) -> Result<LakePoint, String> {
+        Ok(LakePoint::None)
     }
     /// Download one module's package of `offer` and check its SHA-256;
     /// returns where it was left.
@@ -243,6 +258,18 @@ pub trait Host {
         Ok(None)
     }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
+    /// The core's own module started alone, after its database was
+    /// restored and before any other module: the lake's copy kept apart
+    /// takes the lake back through it before anything else writes to the
+    /// lake. By default nothing to start.
+    fn start_core(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// The lake is back on the copy kept apart, a machine at another
+    /// address: the modules' names of the other machines (`qd-lake`)
+    /// written again before they start, else they would start on the old
+    /// holder's address. By default nothing to write.
+    fn lake_moved(&self) {}
     /// After `version`'s packages and modules were put and before anything
     /// is provisioned or started: when the PostgreSQL major the core's new
     /// package declares is newer than its data's, the data dumped from the
@@ -456,6 +483,13 @@ fn finish(host: &dyn Host, s: &mut State, mut outcome: Outcome) -> Result<(), St
     // The failing containers' last lines end a failed outcome; asked
     // anyway so none is left for the next attempt.
     let logs = host.failure_logs();
+    // The lake's copy kept apart reconnects, unless it went critical; the
+    // path the lake took ends the summary.
+    if outcome.kind != OutcomeKind::Postponed {
+        if let Some(lake) = lake::end(host, s, outcome.kind) {
+            outcome.detail = format!("{}\n{lake}", outcome.detail);
+        }
+    }
     if !matches!(outcome.kind, OutcomeKind::Updated | OutcomeKind::Postponed) {
         outcome.detail = with_logs(&outcome.detail, &logs);
     }

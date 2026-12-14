@@ -14,9 +14,21 @@ fn mark_failed(s: &mut State, version: &str) {
 }
 
 /// Every module back to its previous package and the previous version
-/// put, without starting anything.
+/// put, without starting anything. The packages are put in the update's
+/// order (a module after those it requires), the order the modules then
+/// start in: the saved ones are listed by name, and a module started before
+/// what it needs (Superset's init before Trino) may not come up in time.
 fn put_previous(host: &dyn Host, target: &Target, previous: &Previous) -> Result<(), String> {
-    for saved in &previous.packages {
+    let at = |module: &str| {
+        target
+            .packages
+            .iter()
+            .position(|p| p.module == module)
+            .unwrap_or(usize::MAX)
+    };
+    let mut saved_in_order: Vec<_> = previous.packages.iter().collect();
+    saved_in_order.sort_by_key(|saved| at(&saved.module));
+    for saved in saved_in_order {
         // What the new one brought and the previous one did not have.
         let new = target
             .packages
@@ -127,7 +139,7 @@ pub(super) fn restore(
     reason: String,
 ) -> Result<bool, String> {
     tracing::warn!("{reason}: restoring backup {}", backup.display());
-    let restore = || -> Result<(), String> {
+    let mut restore = || -> Result<(), String> {
         let t = std::time::Instant::now();
         host.restore_database(&backup)?;
         tracing::info!(
@@ -137,6 +149,10 @@ pub(super) fn restore(
             duration_ms = super::millis(t),
             "backup restored"
         );
+        // Then the lake, before any module that writes to it starts: the
+        // core alone, on its restored database (taken once the copy was
+        // apart, so it records it), has the copy take the lake back.
+        super::lake::revert(host, s)?;
         let t = std::time::Instant::now();
         host.start()?;
         host.healthy(None)?;

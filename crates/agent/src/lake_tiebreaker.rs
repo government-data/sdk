@@ -62,6 +62,10 @@ pub struct Answer {
     /// backups' room ([`crate::lake_room`]); none from an older core.
     #[serde(default)]
     pub disks: Vec<crate::lake_room::LakeDisk>,
+    /// How an update would keep the lake now (the user's ruling of
+    /// 2026-12-13); none from an older core.
+    #[serde(default)]
+    pub rollback_point: Option<crate::lake_room::PointAnswer>,
 }
 
 /// Fetches a path of the core's API (`/install/...`) as bytes.
