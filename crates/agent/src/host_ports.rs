@@ -38,6 +38,11 @@ pub trait Compose {
     fn put_version(&self, version: &str, modules: &Modules, order: &[String])
         -> Result<(), String>;
     fn start(&self) -> Result<(), String>;
+    /// `module` alone brought up as a start brings it up (the core, so the
+    /// lake is put back before the others start); nothing by default.
+    fn start_module(&self, _module: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Every module stopped: nothing connected while the database is
     /// restored.
     fn stop(&self) -> Result<(), String>;

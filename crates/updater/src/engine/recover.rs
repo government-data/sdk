@@ -128,9 +128,6 @@ pub(super) fn restore(
 ) -> Result<bool, String> {
     tracing::warn!("{reason}: restoring backup {}", backup.display());
     let mut restore = || -> Result<(), String> {
-        // The lake first: the copy kept apart before the update takes it
-        // back, so the lake matches the database restored.
-        super::lake::revert(host, s)?;
         let t = std::time::Instant::now();
         host.restore_database(&backup)?;
         tracing::info!(
@@ -140,6 +137,10 @@ pub(super) fn restore(
             duration_ms = super::millis(t),
             "backup restored"
         );
+        // Then the lake, before any module that writes to it starts: the
+        // core alone, on its restored database (taken once the copy was
+        // apart, so it records it), has the copy take the lake back.
+        super::lake::revert(host, s)?;
         let t = std::time::Instant::now();
         host.start()?;
         host.healthy(None)?;

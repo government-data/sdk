@@ -188,7 +188,16 @@ fn a_restored_backup_takes_the_lake_back_from_the_copy_first() {
         .iter()
         .position(|c| c == "restore:/backups/quality-data-1")
         .unwrap();
-    assert!(revert < restore, "the lake before the database");
+    let pos = |name: &str| f.calls.borrow().iter().position(|c| c == name).unwrap();
+    assert!(restore < pos("start_core"), "the database first");
+    assert!(pos("start_core") < revert, "then the core alone");
+    let started = f
+        .calls
+        .borrow()
+        .iter()
+        .rposition(|c| c.starts_with("start:"))
+        .unwrap();
+    assert!(revert < started, "the lake before the other modules");
     assert!(detail(&s)
         .contains("\nLake: put back from the copy on lake-2, kept apart before the update."));
     assert!(s.lake.is_none());
@@ -210,9 +219,14 @@ fn a_copy_that_does_not_take_the_lake_back_goes_critical_and_stays_apart() {
     run(&f, &mut s, Who::Person);
 
     assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::Critical);
+    let calls = f.calls.borrow().clone();
+    let restore = calls
+        .iter()
+        .position(|c| c == "restore:/backups/quality-data-1")
+        .expect("the database is restored first");
     assert!(
-        !f.did("restore:/backups/quality-data-1"),
-        "not without the lake"
+        !calls[restore..].iter().any(|c| c.starts_with("start:")),
+        "no module but the core starts without the lake"
     );
     assert!(!lake_calls(&f).contains(&"release".to_string()));
     assert!(detail(&s).contains(
@@ -248,4 +262,45 @@ fn a_lake_not_under_drbd_changes_nothing() {
     assert_eq!(s.installed_version, "1.3.0");
     assert_eq!(lake_calls(&f), ["set_aside"]);
     assert!(!detail(&s).contains("Lake:"));
+}
+
+#[test]
+fn a_core_still_starting_is_asked_again_to_put_the_lake_back() {
+    let f = Fake::new()
+        .failing("healthy:1.3.0")
+        .failing("healthy:previous");
+    lake_in_sync(&f, 3);
+    *f.lake.borrow_mut() = vec![
+        replica("lake-2", "asked"),
+        replica("lake-2", "apart"),
+        // The core just started on its restored database: its proxy has
+        // no route yet (404, read as no point), then it does not answer.
+        Ok(LakePoint::None),
+        Err("connection refused".into()),
+        // It answers, but the copy's report it holds is the backup's.
+        replica("lake-2", "apart"),
+        replica("lake-2", "reverting"),
+        replica("lake-2", "reverted"),
+        replica("lake-2", "reverted"),
+    ]
+    .into();
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+
+    assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::Restored);
+    assert_eq!(
+        lake_calls(&f),
+        [
+            "set_aside",
+            "read",
+            "revert",
+            "revert",
+            "revert",
+            "revert",
+            "read",
+            "release"
+        ]
+    );
+    assert!(detail(&s)
+        .contains("\nLake: put back from the copy on lake-2, kept apart before the update."));
 }

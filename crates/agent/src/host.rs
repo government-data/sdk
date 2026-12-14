@@ -591,6 +591,36 @@ impl Host for AgentHost {
             )),
         }
     }
+    /// The core's module alone, as a start brings it up, then waited for
+    /// until it answers (at most 3 minutes), told the installed modules and
+    /// handed the registry's token (the service's host, or `qd restore`'s):
+    /// the lake's copy kept apart takes the lake back through it before the
+    /// other modules start, and the lake machines only report (their DRBD
+    /// state, which the core moves the copy on from) once it can grant
+    /// their role again (a core just restarted holds no registry token
+    /// until told).
+    fn start_core(&self) -> Result<(), String> {
+        self.adapters.compose.start_module(crate::CORE)?;
+        let mut last = String::new();
+        for _ in 0..36 {
+            match self.put_modules() {
+                Ok(()) => {
+                    self.modules_untold.set(false);
+                    self.told_anew.set(true);
+                    if let Some(r) = &self.registry {
+                        r.supply.again_now();
+                        crate::service::supply_registry(&r.supply, &r.pair, Utc::now());
+                    }
+                    return Ok(());
+                }
+                Err(e) => last = e,
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        Err(format!(
+            "the core did not answer or was not told the modules in 3 minutes ({last})"
+        ))
+    }
     /// A new PostgreSQL major (sdk decision 0030): planned (refused with
     /// nothing stopped), every module stopped so nothing writes, then the
     /// dump and reload; a failure leaves every module stopped for going

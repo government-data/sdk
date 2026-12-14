@@ -179,9 +179,40 @@ pub(super) fn keep(
     host.save(s)
 }
 
-/// The backup is restored: the copy kept apart takes the lake back, and
-/// the machine that held it resyncs from it. Nothing to do when the lake
-/// was dumped (its dump is a person's `qd-node restore`).
+/// Ask the core to have the copy take the lake back until it has begun:
+/// the core was just started on its restored database, so until it answers
+/// (an error, or a 404 from its proxy read as no point) and until the copy
+/// has reported again (its report in the restored database is as old as
+/// the backup, and the core moves nothing on an old report) it is asked
+/// again, at most `within`. A copy no longer apart cannot take it back.
+fn ask_revert(host: &dyn Host, id: &str, within: Duration) -> Result<(), String> {
+    let since = host.now();
+    loop {
+        let why = match host.lake_rollback(id, LakeAction::Revert) {
+            Ok(LakePoint::Replica { state, .. }) if state == "lost" => {
+                return Err("the lake's copy kept apart is no longer apart".into())
+            }
+            Ok(LakePoint::Replica { state, .. }) if state == "asked" || state == "apart" => {
+                format!("the copy has not begun to take it back ({state})")
+            }
+            Ok(LakePoint::Replica { .. }) => return Ok(()),
+            Ok(LakePoint::Dump(why)) => why,
+            Ok(LakePoint::None) => "the core does not answer for it yet".into(),
+            Err(e) => e,
+        };
+        if (host.now() - since).to_std().unwrap_or_default() >= within {
+            return Err(format!(
+                "the core did not have the lake's copy take the lake back ({why})"
+            ));
+        }
+        host.wait(LAKE_POLL);
+    }
+}
+
+/// The backup is restored: the core alone is started on its restored
+/// database, then the copy kept apart takes the lake back, and the machine
+/// that held it resyncs from it; the other modules start after. Nothing to
+/// do when the lake was dumped (its dump is a person's `qd-node restore`).
 pub(super) fn revert(host: &dyn Host, s: &mut State) -> Result<(), String> {
     let Some(kept) = s.lake.clone() else {
         return Ok(());
@@ -193,7 +224,9 @@ pub(super) fn revert(host: &dyn Host, s: &mut State) -> Result<(), String> {
         return Ok(());
     }
     let t = std::time::Instant::now();
-    host.lake_rollback(&kept.id, LakeAction::Revert)?;
+    host.start_core()
+        .map_err(|e| format!("the core did not start to put the lake back: {e}"))?;
+    ask_revert(host, &kept.id, REVERT_WITHIN)?;
     match wait_for(host, &kept.id, REVERT_WITHIN, |st| st == "reverted")? {
         LakePoint::Replica { state, .. } if state == "reverted" || state == "released" => {
             tracing::warn!(

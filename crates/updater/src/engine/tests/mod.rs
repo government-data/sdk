@@ -391,6 +391,10 @@ impl Host for Fake {
         }
         Ok(())
     }
+    fn start_core(&self) -> Result<(), String> {
+        self.note("start_core");
+        Ok(())
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String> {
         self.note(format!("restore:{}", backup.display()));
         if self.fails_at("restore") {

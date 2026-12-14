@@ -258,6 +258,13 @@ pub trait Host {
         Ok(None)
     }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
+    /// The core's own module started alone, after its database was
+    /// restored and before any other module: the lake's copy kept apart
+    /// takes the lake back through it before anything else writes to the
+    /// lake. By default nothing to start.
+    fn start_core(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// After `version`'s packages and modules were put and before anything
     /// is provisioned or started: when the PostgreSQL major the core's new
     /// package declares is newer than its data's, the data dumped from the
