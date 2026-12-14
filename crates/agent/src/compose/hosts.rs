@@ -82,8 +82,101 @@ impl DockerCompose {
                 }
                 Err(e) => failed.push((w.module.clone(), e)),
             }
+            // A container Docker keeps starting again takes back, at each
+            // start, the names it was created with: written in place they
+            // never last. One that keeps failing on old names is recreated.
+            if self.restarting(&w.module) && self.made_with_old_names(&w.module) {
+                tracing::warn!(
+                    module = %w.module,
+                    "a container of it keeps restarting on other machines' names than it has \
+                     now: it is recreated"
+                );
+                if let Err(e) = self.up_recreated(&w.module) {
+                    failed.push((w.module.clone(), e));
+                }
+            }
         }
         Ok(failed)
+    }
+
+    /// Whether a container of `module` is restarting.
+    fn restarting(&self, module: &str) -> bool {
+        let project = format!("label=com.docker.compose.project={module}");
+        self.runner
+            .run(&Cmd::new(
+                "docker",
+                [
+                    "ps",
+                    "--quiet",
+                    "--filter",
+                    project.as_str(),
+                    "--filter",
+                    "status=restarting",
+                ],
+            ))
+            .is_ok_and(|out| !out.trim().is_empty())
+    }
+
+    /// Whether a container of `module` (any state) that gets the other
+    /// machines' names was created without every one `hosts.yml` gives now:
+    /// Docker rebuilds its hosts file from those at each start. `false` when
+    /// it has no usable `hosts.yml` or Docker cannot say.
+    pub(crate) fn made_with_old_names(&self, module: &str) -> bool {
+        if !module_hosts::fits(&self.install, module) {
+            return false;
+        }
+        let Ok(text) = std::fs::read_to_string(module_hosts::path(&self.install, module)) else {
+            return false;
+        };
+        let wanted = module_hosts::pairs_in(&text);
+        let Ok(on_master) = self.on_master(module) else {
+            return false;
+        };
+        let path = self.install.join(module).join("current/compose.yml");
+        let Ok(compose) = std::fs::read_to_string(&path) else {
+            return false;
+        };
+        let Ok(services) = module_hosts::services(&compose, &|s| on_master.runs(s)) else {
+            return false;
+        };
+        let project = format!("label=com.docker.compose.project={module}");
+        let Ok(listed) = self.runner.run(&Cmd::new(
+            "docker",
+            [
+                "ps",
+                "--all",
+                "--filter",
+                project.as_str(),
+                "--format",
+                "{{.ID}}\t{{.Label \"com.docker.compose.service\"}}",
+            ],
+        )) else {
+            return false;
+        };
+        let ids: Vec<&str> = listed
+            .lines()
+            .filter_map(|l| l.trim().split_once('\t'))
+            .filter(|(id, service)| !id.is_empty() && services.iter().any(|s| s == service))
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        let mut args = vec!["inspect", "--format", "{{json .HostConfig.ExtraHosts}}"];
+        args.extend(ids);
+        let Ok(out) = self.runner.run(&Cmd::new("docker", args)) else {
+            return false;
+        };
+        out.lines().filter(|l| !l.trim().is_empty()).any(|l| {
+            let made: BTreeSet<String> = serde_json::from_str::<Option<Vec<String>>>(l.trim())
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+                .iter()
+                .map(|e| module_hosts::pair(e))
+                .collect();
+            !wanted.is_subset(&made)
+        })
     }
 
     /// A module whose names changed with a container of it not running

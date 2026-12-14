@@ -563,3 +563,61 @@ fn a_settings_sync_moves_the_kept_fingerprint_so_the_next_start_keeps_the_module
     assert_eq!(c.started().get("observability"), None);
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn an_unchanged_module_started_again_is_recreated_when_its_containers_have_old_names() {
+    let r = root("old-names");
+    let m = r.join("opt/quality-data/observability");
+    std::fs::create_dir_all(m.join("1.0.0")).unwrap();
+    std::os::unix::fs::symlink("1.0.0", m.join("current")).unwrap();
+    std::fs::write(
+        m.join("1.0.0/compose.yml"),
+        "services:\n  loki: { image: l }\n",
+    )
+    .unwrap();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:1\n").unwrap();
+    std::fs::write(
+        m.join("hosts.yml"),
+        "services:\n  loki:\n    extra_hosts:\n      - \"qd-lake:10.0.0.31\"\n",
+    )
+    .unwrap();
+    let ran = |made_with: &'static str| {
+        std::rc::Rc::new(
+            Fake::default()
+                .answer(
+                    " ps --all --format json",
+                    Ok(r#"{"Service":"loki","State":"exited","Health":""}"#),
+                )
+                .answer("docker ps --all", Ok("aaa111\tloki\n"))
+                .answer("{{json .HostConfig.ExtraHosts}}", Ok(made_with)),
+        )
+    };
+    let mut c = compose(&r, Fake::default());
+    let f = c.fingerprint("observability").unwrap();
+    c.set_started("observability", Some(&f)).unwrap();
+
+    // Made with the lake's old holder: recreated, not only started.
+    let fake = ran("[\"qd-lake:10.0.0.11\"]\n");
+    c.runner = Box::new(Shared(fake.clone()));
+    assert!(c.start_one("observability").unwrap());
+    let ups: Vec<String> = fake
+        .lines()
+        .into_iter()
+        .filter(|l| l.contains(" up "))
+        .collect();
+    assert_eq!(ups.len(), 1, "{ups:?}");
+    assert!(ups[0].contains("--force-recreate"), "{ups:?}");
+
+    // Made with the names it has now: started again, as before.
+    let fake = ran("[\"qd-lake:10.0.0.31\"]\n");
+    c.runner = Box::new(Shared(fake.clone()));
+    assert!(!c.start_one("observability").unwrap());
+    let ups: Vec<String> = fake
+        .lines()
+        .into_iter()
+        .filter(|l| l.contains(" up "))
+        .collect();
+    assert_eq!(ups.len(), 1, "{ups:?}");
+    assert!(ups[0].contains("--no-recreate"), "{ups:?}");
+    std::fs::remove_dir_all(r).unwrap();
+}

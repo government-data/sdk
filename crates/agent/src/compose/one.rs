@@ -20,7 +20,7 @@ impl DockerCompose {
     }
 
     /// [`Self::up_one`], saying whether anything of `module` runs here.
-    fn up_recreated(&self, module: &str) -> Result<bool, String> {
+    pub(super) fn up_recreated(&self, module: &str) -> Result<bool, String> {
         let fingerprint = self.fingerprint(module);
         self.set_started(module, None)?;
         if !self.up_args(module, true)? {
@@ -63,6 +63,23 @@ impl DockerCompose {
         if sick.is_empty() {
             tracing::info!(%module, step = "kept", duration_ms = ms(), "unchanged: left running");
             return Ok(false);
+        }
+        // Started again, Docker rebuilds each container's hosts file from
+        // the names it was created with: after a machine joined or was
+        // retired (written in place, not recreated) those are the old ones,
+        // the lake's old holder among them (a restore after a lake move
+        // left Loki failing on the retired lake machine, 2026-12-14). Down
+        // anyway, it is recreated on the names it has now.
+        if self.made_with_old_names(module) {
+            let recreated = self.up_recreated(module)?;
+            tracing::info!(
+                %module,
+                step = "recreated",
+                duration_ms = ms(),
+                "recreated: its containers were made with other machines' names than it has now ({})",
+                sick.join("; ")
+            );
+            return Ok(recreated);
         }
         if self.up_args(module, false)? {
             self.settled(module)?;

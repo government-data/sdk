@@ -319,3 +319,70 @@ fn changed_names_with_a_container_not_running_have_the_module_recreated_at_its_n
         .contains("engine"));
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn an_extra_host_reads_the_same_whichever_way_docker_keeps_it() {
+    assert_eq!(pair("Lake-1:10.0.0.11"), "lake-1:10.0.0.11");
+    assert_eq!(pair("lake-1=10.0.0.11"), "lake-1:10.0.0.11");
+    let text = "services:\n  coordinator:\n    extra_hosts:\n      - \"lake-1:10.0.0.11\"\n  \
+        runner:\n    extra_hosts: []\n";
+    assert_eq!(
+        pairs_in(text).into_iter().collect::<Vec<_>>(),
+        ["lake-1:10.0.0.11"]
+    );
+    assert!(pairs_in("services: [").is_empty());
+}
+
+/// A container made before the lake moved, which Docker keeps starting
+/// again (each start takes back the names it was created with).
+fn restarting_on(made_with: &'static str) -> Fake {
+    Fake::default()
+        .answer("status=restarting", Ok("aaa111\n"))
+        .answer(
+            "docker ps --all",
+            Ok("aaa111\tcoordinator\nbbb222\tlake-proxy\n"),
+        )
+        .answer("{{json .HostConfig.ExtraHosts}}", Ok(made_with))
+}
+
+#[test]
+fn a_container_restarting_on_old_names_is_recreated_and_one_on_the_current_ones_is_not() {
+    let hosts = [host(&["qd-lake", "lake-p1"], "10.0.0.31")];
+    let (r, fake, mut c) = setup(
+        "restart-old",
+        restarting_on("[\"qd-lake:10.0.0.11\",\"lake-1:10.0.0.11\"]\n"),
+    );
+    c.helper = Some("r/tools/busybox@sha256:b0b".into());
+    assert!(c.sync_hosts(&hosts).unwrap().is_empty());
+    assert!(c.made_with_old_names("engine"));
+    let lines = fake.lines();
+    let inspected = lines
+        .iter()
+        .find(|l| l.contains("{{json .HostConfig.ExtraHosts}}"))
+        .unwrap();
+    assert!(
+        inspected.ends_with(" aaa111"),
+        "the coordinator only: {inspected}"
+    );
+    let up = lines
+        .iter()
+        .find(|l| l.contains(" up "))
+        .expect("recreated");
+    assert!(up.contains("--force-recreate"), "{up}");
+    std::fs::remove_dir_all(r).unwrap();
+
+    // Made with the names it has now (Docker's `=` form): left to Docker.
+    let (r, fake, mut c) = setup(
+        "restart-new",
+        restarting_on("[\"qd-lake=10.0.0.31\",\"lake-p1:10.0.0.31\"]\n"),
+    );
+    c.helper = Some("r/tools/busybox@sha256:b0b".into());
+    assert!(c.sync_hosts(&hosts).unwrap().is_empty());
+    assert!(!c.made_with_old_names("engine"));
+    assert!(
+        !fake.lines().iter().any(|l| l.contains(" up ")),
+        "{:#?}",
+        fake.lines()
+    );
+    std::fs::remove_dir_all(r).unwrap();
+}
