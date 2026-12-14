@@ -221,6 +221,7 @@ pub(super) fn revert(host: &dyn Host, s: &mut State) -> Result<(), String> {
         return Ok(());
     };
     if kept.reverted {
+        host.lake_moved();
         return Ok(());
     }
     let t = std::time::Instant::now();
@@ -240,7 +241,9 @@ pub(super) fn revert(host: &dyn Host, s: &mut State) -> Result<(), String> {
                 reverted: true,
                 ..kept
             });
-            host.save(s)
+            host.save(s)?;
+            host.lake_moved();
+            Ok(())
         }
         LakePoint::Replica { state, .. } => Err(format!(
             "the lake's copy on {machine} did not take the lake back ({state})"

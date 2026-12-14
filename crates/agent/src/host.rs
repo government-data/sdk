@@ -79,6 +79,9 @@ pub struct AgentHost {
     self_update: Option<crate::self_update::SelfUpdate>,
     /// It put the release's agent in its place: the service stops.
     restart: Cell<bool>,
+    /// Where the modules' names of the other machines are written from
+    /// the core's (the service and `qd restore`); none: not written.
+    names: Option<crate::paths::Paths>,
 }
 
 /// The registry's token: when it is due, where it comes from and goes.
@@ -105,6 +108,7 @@ impl AgentHost {
             machine_logs: RefCell::default(),
             self_update: None,
             restart: Cell::new(false),
+            names: None,
         }
     }
 
@@ -115,6 +119,13 @@ impl AgentHost {
     }
 
     /// The service's host: it keeps the registry's token handed.
+    /// The modules' names of the other machines written again from the
+    /// core's when the lake moves to its copy (a restore).
+    #[must_use]
+    pub fn with_names(mut self, paths: &crate::paths::Paths) -> Self {
+        self.names = Some(paths.clone());
+        self
+    }
     pub fn with_registry(
         mut self,
         pair: (crate::source::images::BoxedImages, crate::api::UpdaterApi),
@@ -599,6 +610,11 @@ impl Host for AgentHost {
     /// state, which the core moves the copy on from) once it can grant
     /// their role again (a core just restarted holds no registry token
     /// until told).
+    fn lake_moved(&self) {
+        if let Some(paths) = &self.names {
+            crate::service::sync_module_hosts(paths);
+        }
+    }
     fn start_core(&self) -> Result<(), String> {
         self.adapters.compose.start_module(crate::CORE)?;
         let mut last = String::new();

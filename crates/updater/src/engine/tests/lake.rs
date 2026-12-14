@@ -198,6 +198,10 @@ fn a_restored_backup_takes_the_lake_back_from_the_copy_first() {
         .rposition(|c| c.starts_with("start:"))
         .unwrap();
     assert!(revert < started, "the lake before the other modules");
+    assert!(
+        revert < pos("lake_moved") && pos("lake_moved") < started,
+        "the modules' names follow the lake before they start"
+    );
     assert!(detail(&s)
         .contains("\nLake: put back from the copy on lake-2, kept apart before the update."));
     assert!(s.lake.is_none());

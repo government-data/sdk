@@ -395,6 +395,9 @@ impl Host for Fake {
         self.note("start_core");
         Ok(())
     }
+    fn lake_moved(&self) {
+        self.note("lake_moved");
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String> {
         self.note(format!("restore:{}", backup.display()));
         if self.fails_at("restore") {

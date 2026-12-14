@@ -265,6 +265,11 @@ pub trait Host {
     fn start_core(&self) -> Result<(), String> {
         Ok(())
     }
+    /// The lake is back on the copy kept apart, a machine at another
+    /// address: the modules' names of the other machines (`qd-lake`)
+    /// written again before they start, else they would start on the old
+    /// holder's address. By default nothing to write.
+    fn lake_moved(&self) {}
     /// After `version`'s packages and modules were put and before anything
     /// is provisioned or started: when the PostgreSQL major the core's new
     /// package declares is newer than its data's, the data dumped from the
