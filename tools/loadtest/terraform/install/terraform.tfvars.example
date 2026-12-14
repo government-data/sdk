@@ -5,12 +5,20 @@ ssh_public_key       = "ssh-ed25519 AAAA... qd-loadtest"  # $QD_LOADTEST_STATE/s
 app_domain           = "pilot.example.org"      # = QD_LOADTEST_DOMAIN; the only record touched
 zone_name            = "example.org"            # an existing Route 53 hosted zone
 web_open_to_internet = true                     # 443 open (Let's Encrypt and the browsers)
-# Starting size of 2026-12-09. Horizontal: add trino-worker-2 = {...}; vertical: change the types.
+# Starting size of 2026-12-09, the lake on ONE data disk (left blank: the join puts it under DRBD).
+# Horizontal: add trino-worker-2 = {...}; vertical: change the types.
 machines = {
-  qd-master    = { role = "master", instance_type = "m6i.2xlarge", root_gb = 100, data_disks = 0, data_disk_gb = 0 }
-  lake-1       = { role = "lake", instance_type = "m6i.large", root_gb = 450, data_disks = 4, data_disk_gb = 50 }
-  trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40, data_disks = 0, data_disk_gb = 0 }
+  qd-master    = { role = "master", instance_type = "m6i.2xlarge", root_gb = 100 }
+  lake-1       = { role = "lake", instance_type = "m6i.large", root_gb = 240, data_disk_gb = 100 }
+  trino-worker = { role = "trino-worker", instance_type = "r6i.xlarge", root_gb = 40 }
 }
-# Horizontal lake step (off by default): a second lake machine at .13 with a pool of its own
-# (2 data disks and a 240 GB root unless set; its root at least 10 GB + 2.2 x its data disks). Then `join.sh lake-2:lake:pool-2` (README, "A second lake pool").
-# lake_pool = { name = "lake-2", pool = "pool-2", instance_type = "m6i.large", data_disks = 2, data_disk_gb = 50 }
+# What the lake holds, for the disk rule: data disk >= 1.25 x (lake_gb + backups_gb) and 30 GB,
+# root >= 10 GB + 2.2 x the data disk (a pool machine: half the data disk, 15 GB at least).
+# lake_size = { lake_gb = 20, backups_gb = 60 }
+# The lake's DRBD replica (off by default): lake-2 at .13, same disks as the lake. Then
+# `join.sh lake-2:lake-replica` (README, "The lake").
+# lake_replica = { name = "lake-2", instance_type = "m6i.large", root_gb = 240, data_disk_gb = 100 }
+# The lake's pools of four (none by default): the first is the one the lake moves into, each later
+# one added; pool i's machines lake-p<4i+1> to lake-p<4i+4> at .31 + 4i on, one data disk each.
+# Then `join.sh lake-p{1..4}:lake:pool-1` (README, "The lake").
+# lake_pools = [{ name = "pool-1", instance_type = "m6i.large", root_gb = 130, data_disk_gb = 50 }]

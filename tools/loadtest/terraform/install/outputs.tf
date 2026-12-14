@@ -37,13 +37,15 @@ output "instance_ids" {
 
 output "master_eip" { value = aws_eip.master.public_ip }
 
-# With lake_pool: the body of the pool token (POST /api/machines/join-tokens)
-# that join.sh sends for `NAME:lake:POOL`. Null without it.
-output "lake_pool_token" {
-  value = var.lake_pool == null ? null : {
-    role  = "lake"
-    pool  = var.lake_pool.pool
-    nodes = [var.lake_pool.name]
-    node  = var.lake_pool.name
+# The lake machines by part: the lake, its DRBD replica (null without
+# lake_replica) and each pool's four machines, as join.sh takes them
+# (README, "The lake").
+output "lake_machines" {
+  value = {
+    lake    = var.lake_name
+    replica = var.lake_replica == null ? null : var.lake_replica.name
+    pools = {
+      for i, p in var.lake_pools : p.name => [for j in range(4) : "${var.lake_pool_prefix}${4 * i + j + 1}"]
+    }
   }
 }

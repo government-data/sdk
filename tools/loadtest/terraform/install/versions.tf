@@ -4,7 +4,7 @@
 # (run it from a copy under $QD_LOADTEST_STATE/tf/install, bin/tf.sh): destroying it
 # never touches the release side (terraform/release).
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.9" # variable validations read other variables
   required_providers {
     aws = {
       source  = "hashicorp/aws"

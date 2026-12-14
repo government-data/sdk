@@ -52,21 +52,30 @@ build-agent.sh                   # quality-data-agent for Ubuntu (Rust container
 
 ```bash
 cp $T/terraform/install/terraform.tfvars.example $S/tf/install/terraform.tfvars   # fill it in
-tf.sh install apply      # master (EIP), lake-1 (4 data disks), trino-worker, sqlserver, VPC, the A record
+tf.sh install apply      # master (EIP), lake-1 (one data disk), trino-worker, sqlserver, VPC, the A record
 prepare-hosts.sh         # ssh/config, xfsprogs on the lake machines, Docker everywhere, Mailpit on the master
 publish.sh               # images into ECR, index signed with the KMS key, published to the bucket
 sqlserver.sh all         # SQL Server 2022, Confiar's seed (~5.2 M transactions), loaded (qd_reader)
 ```
 
-The lake machines' data disks are left blank: the join formats them (core decision 0108: XFS,
-labelled `qd-drive-<n>`, mounted under `/var/lib/qd-lake/drives`, one RustFS drive each) and never
-touches a disk that holds anything. Do not partition, RAID or mount them by hand. `join.sh` prints
-each machine's `drives`; lake-1 should say `drives=4`.
+Each lake machine has ONE data disk, left blank (core decisions 0109 and 0110). On the lake and
+its replica the join names it and, once the machine is approved, qd-node puts it under DRBD 9
+(the installation's kit: dkms, the running kernel's headers from Ubuntu's mirror, so the lake
+machines reach the internet on 80/443) with XFS on the device; on a pool machine the join
+(`QD_JOIN_LAKE_DRIVES=xfs`, in the core's command) formats it as the pool's drive. Do not
+partition, RAID or mount it by hand. `join.sh` prints each machine's `drives`: 1 on every lake
+machine.
 
-A lake machine's root disk holds the role backup qd-node takes of its drives before each update
-(the one kept from the last update and the next one beside it): `variables.tf` asks for at least
-10 GB plus 2.2 times its data disks (lake-1: 450 GB for 4 × 50 GB; `lake_pool`: 240 GB for
-2 × 50 GB). The data disks hold the lake and the core's backups, locked for 30 days.
+The disks follow the lake machines' rule (`variables.tf` refuses others; `terraform init
+-backend=false && terraform test` in `terraform/install` checks it with a mock AWS provider, no
+credentials, nothing made): the data disk holds the lake and 30 days of
+the core's backups, locked in the lake's `backups` store, so at least 1.25 × (`lake_size.lake_gb`
++ `lake_size.backups_gb`) and 30 GB (default 20 + 60 GB → 100 GB; the 2026-12-09 lake was about
+13 GB); the root disk holds the role backup qd-node keeps from the last update and the next one
+beside it, at least 10 GB + 2.2 × the data disk (240 GB for 100 GB). With an up-to-date replica an
+update keeps the replica apart instead of dumping the lake, but the root keeps the room (the
+replica may be gone). A pool machine holds half the lake (EC:2 over four): data at least half the
+rule and 15 GB, root by the same 2.2 (defaults 50 GB and 130 GB).
 
 `app_domain` points at the master's Elastic IP. Let's Encrypt issues once port 443 is open
 (`web_open_to_internet = true`) and the record resolves.
@@ -109,28 +118,52 @@ V1 vertical (master m6i.4xlarge, lake m6i.xlarge).
   shares its network namespace.
 - **Other people on the installation:** warn them before any restart.
 
-#### A second lake pool (horizontal lake)
+#### The lake: a replica, then a pool of four
 
-Off by default. The lake grows by pools (core decision 0108): a second lake machine holds a pool
-of its own beside lake-1's (`main`, which needs at least two drives).
+Off by default; each part is its own variable (`terraform.tfvars.example`).
+
+**DRBD replica** (core decision 0109). `lake_replica = {}` adds `lake-2` at `.13` (m6i.large, the
+lake's disk shape) in the lake's group, with DRBD's port (`ports.drbd`, 7789) open between the lake
+machines and the master:
 
 ```bash
-# tfvars: lake_pool = {}   (lake-2 at .13, m6i.large, 2 × 50 GB; name, pool, size and disks settable)
-tf.sh install apply                  # lake-2 and its disks; lake-1 and lake-2 resolve each other,
-                                     # RustFS's peer port (ports.lake_peer, 9000, mTLS) open between them
+tf.sh install apply                  # lake-2 and its disk
 prepare-hosts.sh                     # ssh/config with lake-2, xfsprogs, Docker
-join.sh lake-2:lake:pool-2           # pool token {role: lake, pool, nodes: [lake-2], node: lake-2}
+join.sh lake-2:lake-replica          # token {role: lake-replica}; it copies the whole device
+```
+
+The master joins DRBD as the diskless tiebreaker (three votes: automatic failover). Settings →
+Lake shows the copies; with the replica up to date an update keeps it apart as the rollback point
+instead of dumping the lake. No floating address is set: `qd-lake` follows the primary through
+qd-node within a minute. An AWS `/etc/qd-node/lake-address-hook` (a secondary private address
+moved between the lake machines' interfaces) is described in the docs but not provided here and
+never tested; it would also need an instance profile with `ec2:AssignPrivateIpAddresses` /
+`UnassignPrivateIpAddresses`, which these machines do not have.
+
+**Pools of four** (core decision 0110). `lake_pools = [{ name = "pool-1" }]` adds `lake-p1` to
+`lake-p4` at `.31` to `.34`, one data disk each, in the lake's group, with RustFS's port
+(`ports.lake_peer`, 9000) open between the lake machines. They are four distinct machines (EC:2:
+the pool keeps writing with one down). The first pool is the one the DRBD lake moves into, once:
+
+```bash
+tf.sh install apply
+prepare-hosts.sh
+join.sh lake-p{1..4}:lake:pool-1     # POST /api/lake/move {pool-1, its four}, then a token per node
 stable.sh
 ```
 
-lake-1's `/etc/hosts` is written at its first boot: when lake-2 is added to a running test, add
-its line there by hand (`10.80.0.13 lake-2`; cloud-init does not run again). The pool forms when
-lake-2 is approved with its drives; `join.sh` then lists `lake pool pool-2: lake-2 formed, 2
-drives each`. Within a minute or two every lake machine takes its role again and restarts RustFS
-with both pools (a short lake outage: cuts and BI wait or fail meanwhile). Old objects stay in
-`main`; new writes land on either pool. Check it with RustFS's `/rustfs/admin/v3/pools/list` and
-the Infraestructura dashboard, then rerun the scenarios. A formed pool is for good: no
-decommission (see the decision), so take lake-2 out only with `tf.sh install destroy`.
+The core then drives the move (planned → replicating → frozen → switched → done; writes pause
+for the freeze) and shows it in Settings → Lake; `join.sh` ends with the move's state. Afterwards
+the lake runs on the pool: lake-1 (and lake-2) can be retired in the platform, then removed from
+tfvars (`machines` keeps a lake entry: leave it until the test ends). A later pool is one more
+entry (`{ name = "pool-2" }`: `lake-p5` to `lake-p8` at `.35` to `.38`), joined with `join.sh
+lake-p{5..8}:lake:pool-2` (its first token plans it with its four nodes); then rebalance and
+decommission from Settings → Lake. At most four pools here.
+
+The lake machines' `/etc/hosts` are written at their first boot (cloud-init's `user_data` is
+ignored afterwards): when a replica or a pool is added to a running test, add the new machines'
+lines (`terraform output private_ips`) to the older machines by hand. qd-node writes the names
+the containers need; the host lines are for the joins and ssh.
 
 ### 6. Sign-ins
 
@@ -140,6 +173,20 @@ ratelimit.sh 100000                       # test only: the limit raised (API rec
 login-run.sh l2-ramp ramp                 # 10 → 100 VUs, ~12 min
 ratelimit.sh default                      # always back
 ```
+
+### Cost of the lake parts (us-east-1, on demand, 2026-12)
+
+gp3 is about 0.08 USD per GB-month (≈ 0.00011 USD per GB-hour); m6i.large about 0.096 USD/h.
+
+| Part | Machines | Disks | ≈ USD/h |
+|---|---|---|---|
+| lake-1 (default) | 1 × m6i.large | 240 GB root + 100 GB data | 0.13 |
+| `lake_replica` | + 1 × m6i.large | 240 + 100 GB | + 0.13 |
+| each pool of `lake_pools` | + 4 × m6i.large | 4 × (130 + 50) GB | + 0.46 |
+
+The 2026-12-09 starting size (master, lake, one worker, SQL Server) was about 1 USD/h; the replica
+and one pool bring it to about 1.6 USD/h. The disks are charged while they exist, the machines
+while they run: destroy after the test.
 
 ### 7. Report
 
@@ -169,7 +216,7 @@ Keep `$S/secrets` and the results. The CA and the terraform state can go once ev
 | Path | What |
 |---|---|
 | `terraform/release/` | disposable release path: a trimmed copy of `infra/aws`, nothing shared with production |
-| `terraform/install/` | the machines, from `infra/test-installation`, plus the SQL Server source and the one record |
+| `terraform/install/` | the machines, from `infra/test-installation`, plus the SQL Server source and the one record; `tests/` the lake's layout and disk rule (`terraform test`, mock provider) |
 | `bin/env.sh` | sourced by everything: `QD_LOADTEST_*`, `$T $S $R $G`, `awsenv` |
 | `bin/s`, `bin/scpq` | ssh / scp with `$S/ssh/config` |
 | `bin/ca.sh` … `join.sh` | steps 1–4 above |

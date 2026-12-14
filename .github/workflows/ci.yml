@@ -29,13 +29,20 @@ jobs:
         with:
           terraform_version: 1.15.0
       # One job, the required check `terraform`, for every Terraform root.
-      - run: terraform fmt -check -recursive infra
+      - run: terraform fmt -check -recursive infra tools/loadtest/terraform
       - name: validate every root
         run: |
           set -euo pipefail
-          for root in infra/aws infra/test-installation; do
+          for root in infra/aws infra/test-installation tools/loadtest/terraform/install; do
             terraform -chdir="$root" init -backend=false -input=false
             terraform -chdir="$root" validate
+          done
+      # The lake's machines and the disk rule, against a mock AWS provider.
+      - name: test the test machines
+        run: |
+          set -euo pipefail
+          for root in infra/test-installation tools/loadtest/terraform/install; do
+            terraform -chdir="$root" test
           done
 
   rust:
