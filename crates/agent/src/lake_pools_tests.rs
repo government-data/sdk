@@ -19,7 +19,7 @@ fn the_move_is_advised_past_the_size() {
     let over = none.doctor(&[disk(1500, 2000)], 80);
     assert_eq!(over[0].outcome, Outcome::Warn);
     assert!(
-        over[0].detail.contains("Move into a pool"),
+        over[0].detail.contains("Move into pools"),
         "{}",
         over[0].detail
     );

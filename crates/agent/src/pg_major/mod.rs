@@ -302,11 +302,6 @@ impl Postgres {
             ))
         }
     }
-
-    /// The record's file, for `qd postgres`.
-    pub fn record_path(&self) -> &Path {
-        &self.record
-    }
 }
 
 /// Every `.yml` and `.yaml` file under `dir`.

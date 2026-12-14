@@ -84,7 +84,7 @@ impl LakePools {
                             Outcome::Warn,
                             format!(
                                 "the lake holds {}, over the {} the move into pools is advised \
-                                 at: Settings → Lake → Move into a pool (four machines of one \
+                                 at: Settings → Lake → Move into pools (a pool of four machines of one \
                                  disk; guide \"Lake pools\")",
                                 gb(used),
                                 gb(advise)
