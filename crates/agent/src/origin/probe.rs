@@ -170,9 +170,6 @@ pub struct OriginProber {
     pub given: super::Given,
 }
 
-/// Its name before decision 0033.
-pub type AwsProber = OriginProber;
-
 impl super::Prober for OriginProber {
     fn probe(&self, target: &ReleaseOrigin) -> Result<Probed, String> {
         let installed = updater::state::State::load(&self.paths.state_file())?
