@@ -2,9 +2,12 @@
 # source's SQL Server and one for the load generator. As in
 # sdk/infra/test-installation/rules.tf, plus: port 80 on the master from the
 # internet when open (Let's Encrypt's HTTP-01), 1433 on the SQL Server from
-# the master and the workers, the lake's 443 between lake nodes and, with
-# lake_pool (a second lake machine, in the lake's group), RustFS's peer port
-# (ports.lake_peer, 9000, mTLS) between the lake machines.
+# the master and the workers, and the lake machines' own flows. Every lake
+# machine (the lake, its replica, the pool's four) is in the lake's group:
+# 443 between them (the move's replication goes gate to gate); with
+# lake_replica DRBD (ports.drbd, 7789) between the lake machines and with
+# the master, its diskless tiebreaker; with lake_pools RustFS's port
+# (ports.lake_peer, 9000) between the lake machines (the pool's peers).
 locals {
   roles = ["master", "lake", "trino-worker"]
 }
@@ -47,8 +50,12 @@ locals {
     "lake-lake"          = { from = "lake", to = "lake", port = var.ports.lake }
     "master-sql"         = { from = "master", to = "sqlserver", port = 1433 }
     "worker-sql"         = { from = "trino-worker", to = "sqlserver", port = 1433 }
-    }, var.lake_pool == null ? {} : {
+    }, length(var.lake_pools) == 0 ? {} : {
     "lake-lake-peer" = { from = "lake", to = "lake", port = var.ports.lake_peer }
+    }, var.lake_replica == null ? {} : {
+    "lake-lake-drbd"   = { from = "lake", to = "lake", port = var.ports.drbd }
+    "master-lake-drbd" = { from = "master", to = "lake", port = var.ports.drbd }
+    "lake-master-drbd" = { from = "lake", to = "master", port = var.ports.drbd }
   })
   person = merge(
     { for name in keys(local.groups) : "${name}-ssh" => { to = name, port = 22, open = false } },

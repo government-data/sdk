@@ -20,37 +20,65 @@ locals {
   master_names = "${var.app_domain} ${var.master_name} lakegate.${var.master_name} trino.${var.master_name}"
   master_ip    = cidrhost(aws_subnet.public.cidr_block, 10)
   lake_ip      = cidrhost(aws_subnet.public.cidr_block, 11)
-  lake2_ip     = cidrhost(aws_subnet.public.cidr_block, 13)
+  replica_ip   = cidrhost(aws_subnet.public.cidr_block, 13)
   sql_ip       = cidrhost(aws_subnet.public.cidr_block, 20)
   first_lake   = [for k, m in var.machines : k if m.role == "lake"][0]
-  # Every machine: var.machines and, with lake_pool, the second lake machine
-  # (role lake, a pool of its own).
-  lake2 = var.lake_pool == null ? {} : {
-    (var.lake_pool.name) = {
-      role          = "lake"
-      instance_type = var.lake_pool.instance_type
-      root_gb       = var.lake_pool.root_gb
-      data_disks    = var.lake_pool.data_disks
-      data_disk_gb  = var.lake_pool.data_disk_gb
+  # The lake's DRBD replica (lake_replica), role lake-replica, in the lake's
+  # group: the same disk shape as the lake.
+  replica = var.lake_replica == null ? {} : {
+    (var.lake_replica.name) = {
+      role          = "lake-replica"
+      instance_type = var.lake_replica.instance_type
+      root_gb       = var.lake_replica.root_gb
+      data_disk_gb  = var.lake_replica.data_disk_gb
     }
   }
-  machines = merge(var.machines, local.lake2)
-  hosts_by_role = {
-    master = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}\n${local.sql_ip} sqlserver"
-    # With lake_pool the two lake machines resolve each other's name (RustFS's
-    # peers, ports.lake_peer).
-    lake           = join("\n", compact(["${local.master_ip} ${local.master_names}", var.lake_pool == null ? "" : "${local.lake2_ip} ${var.lake_pool.name}"]))
-    "trino-worker" = "${local.master_ip} ${local.master_names}\n${local.lake_ip} ${var.lake_name} admin.${var.lake_name}\n${local.sql_ip} sqlserver"
-  }
-  hosts = merge(
-    { for k, m in var.machines : k => local.hosts_by_role[m.role] },
-    { for k in keys(local.lake2) : k => "${local.master_ip} ${local.master_names}\n${local.lake_ip} ${var.lake_name}" },
-  )
+  # The pools (lake_pools): pool i's four machines <prefix><4i+1> to
+  # <prefix><4i+4> at .31 + 4i on, role lake (they join with their pool's
+  # tokens), in the lake's group.
+  pool_node = merge([
+    for i, p in var.lake_pools : {
+      for j in range(4) : "${var.lake_pool_prefix}${4 * i + j + 1}" => {
+        pool          = p.name
+        ip            = cidrhost(aws_subnet.public.cidr_block, 31 + 4 * i + j)
+        role          = "lake-pool"
+        instance_type = p.instance_type
+        root_gb       = p.root_gb
+        data_disk_gb  = p.data_disk_gb
+      }
+    }
+  ]...)
+  pool     = { for k, m in local.pool_node : k => { role = m.role, instance_type = m.instance_type, root_gb = m.root_gb, data_disk_gb = m.data_disk_gb } }
+  machines = merge(var.machines, local.replica, local.pool)
+  # Every lake machine (the lake, its replica, the pool's) is in the lake's
+  # security group.
+  group = { for k, m in local.machines : k => contains(["lake-replica", "lake-pool"], m.role) ? "lake" : m.role }
   private_ip = merge(
     { for k, m in var.machines : k => local.master_ip if m.role == "master" },
     { (local.first_lake) = local.lake_ip },
-    { for k in keys(local.lake2) : k => local.lake2_ip },
+    { for k in keys(local.replica) : k => local.replica_ip },
+    { for k, m in local.pool_node : k => m.ip },
   )
+  # Every lake machine's line, for the master and the lake machines
+  # (DRBD's peers, the pool's RustFS peers and the move's gates by name).
+  lake_lines = join("\n", concat(
+    ["${local.lake_ip} ${var.lake_name} admin.${var.lake_name}"],
+    [for k in keys(local.replica) : "${local.replica_ip} ${k}"],
+    [for k, m in local.pool_node : "${m.ip} ${k}"],
+  ))
+  hosts_by_role = {
+    master         = "${local.lake_lines}\n${local.sql_ip} sqlserver"
+    lake           = "${local.master_ip} ${local.master_names}\n${local.lake_lines}"
+    "lake-replica" = "${local.master_ip} ${local.master_names}\n${local.lake_lines}"
+    "lake-pool"    = "${local.master_ip} ${local.master_names}\n${local.lake_lines}"
+    "trino-worker" = "${local.master_ip} ${local.master_names}\n${local.lake_lines}\n${local.sql_ip} sqlserver"
+  }
+  # A machine does not name itself in /etc/hosts (cloud-init names it).
+  hosts = {
+    for k, m in local.machines : k => join("\n", [
+      for l in split("\n", local.hosts_by_role[m.role]) : l if !contains(split(" ", l), k)
+    ])
+  }
 }
 
 resource "aws_instance" "machine" {
@@ -59,7 +87,7 @@ resource "aws_instance" "machine" {
   instance_type          = each.value.instance_type
   subnet_id              = aws_subnet.public.id
   private_ip             = lookup(local.private_ip, each.key, null)
-  vpc_security_group_ids = [aws_security_group.role[each.value.role].id]
+  vpc_security_group_ids = [aws_security_group.role[local.group[each.key]].id]
   key_name               = aws_key_pair.person.key_name
   user_data = join("\n", [
     "#cloud-config",
@@ -85,30 +113,25 @@ resource "aws_instance" "machine" {
   lifecycle {
     ignore_changes = [ami, user_data]
     precondition {
-      condition     = var.lake_pool == null || var.machines[local.first_lake].data_disks >= 2
-      error_message = "A pool beside the first lake needs the first pool (main) to have at least two drives: give the lake machine two data disks or more."
+      condition     = length(setintersection(toset(keys(var.machines)), toset(keys(merge(local.replica, local.pool))))) == 0
+      error_message = "lake_replica's name, or a pool machine's name (lake_pool_prefix), is already a machine of machines."
     }
     precondition {
-      condition     = var.lake_pool == null || !contains(keys(var.machines), try(var.lake_pool.name, ""))
-      error_message = "lake_pool's name is already a machine of machines."
+      condition     = local.first_lake == var.lake_name
+      error_message = "The lake machine's key in machines is its host name, lake_name."
     }
   }
   tags = { Name = "${var.project}-${each.key}", Role = each.value.role }
 }
 
 locals {
-  # One entry per data disk ("lake-1-1" to "lake-1-4", with lake_pool
-  # "lake-2-1" on), attached as /dev/sdf on (NVMe disks on these types);
-  # join.sh formats the blank ones of a lake machine, one RustFS drive each.
-  data_disks = merge([
-    for name, m in local.machines : {
-      for i in range(m.data_disks) : "${name}-${i + 1}" => {
-        machine = name
-        gb      = m.data_disk_gb
-        device  = "/dev/sd${substr("fghijklm", i, 1)}"
-      }
-    }
-  ]...)
+  # A lake machine's ONE data disk, attached as /dev/sdf (an NVMe disk on
+  # these types), left blank: the join of the lake and its replica puts it
+  # under DRBD, a pool machine's join (QD_JOIN_LAKE_DRIVES=xfs) makes it the
+  # pool's drive.
+  data_disks = {
+    for name, m in local.machines : name => { machine = name, gb = m.data_disk_gb, device = "/dev/sdf" } if m.data_disk_gb > 0
+  }
 }
 
 resource "aws_ebs_volume" "data" {

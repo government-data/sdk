@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # prepare-hosts.sh: after `terraform apply` in terraform/install. Writes ssh/config and
 # public_ips.json from the outputs, waits for cloud-init, makes sure the lake machines can format
-# their data disks at the join (xfsprogs; the disks are left blank) and installs Docker on every
-# machine with sdk's packaging/docker-apt.sh.
+# their one data disk (xfsprogs; the disk is left blank) and installs Docker on every machine with
+# sdk's packaging/docker-apt.sh.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 (cd $S/tf/install && terraform output -json public_ips) > $S/public_ips.json
@@ -11,8 +11,10 @@ set -euo pipefail
   jq -r 'to_entries[]|"Host \(.key)\n  HostName \(.value)"' $S/public_ips.json; } > $S/ssh/config
 hosts=$(jq -r 'keys[]' $S/public_ips.json)
 for h in $hosts; do s -o ConnectTimeout=20 $h 'cloud-init status --wait >/dev/null; echo "$(hostname) $(nproc) vCPU"'; done
-# The lake machines' data disks stay blank: join.sh formats them (XFS, qd-drive-<n>, one RustFS
-# drive each; core decision 0108) and refuses any disk that holds something. Only xfsprogs here.
+# A lake machine's one data disk stays blank: on the lake and its replica the join names it and
+# qd-node puts it under DRBD (core decision 0109: DRBD 9 from the installation's kit, XFS on the
+# device); a pool machine's join (QD_JOIN_LAKE_DRIVES=xfs) formats it as the pool's drive (core
+# decision 0110). Never partition, RAID or mount it here. Only xfsprogs.
 for h in $hosts; do
   case $h in lake-*) s $h 'set -e; command -v mkfs.xfs >/dev/null && exit 0; sudo apt-get -qq update >/dev/null
     sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y xfsprogs >/dev/null' ;; esac
