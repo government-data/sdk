@@ -207,6 +207,36 @@ pub fn names_in(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Every `name:address` an override's text gives (any service; the agent
+/// writes the same list on each), lower-cased; none when it cannot be read.
+pub fn pairs_in(text: &str) -> BTreeSet<String> {
+    #[derive(Deserialize)]
+    struct File {
+        #[serde(default)]
+        services: Option<BTreeMap<String, Hosts>>,
+    }
+    #[derive(Deserialize)]
+    struct Hosts {
+        #[serde(default)]
+        extra_hosts: Vec<String>,
+    }
+    let Ok(file) = serde_saphyr::from_str::<File>(text) else {
+        return BTreeSet::new();
+    };
+    file.services
+        .unwrap_or_default()
+        .values()
+        .flat_map(|s| s.extra_hosts.iter())
+        .map(|e| pair(e))
+        .collect()
+}
+
+/// One extra host as `name:address`, lower-cased: Docker keeps what it was
+/// given, `name:address` or `name=address`.
+pub fn pair(entry: &str) -> String {
+    entry.trim().replacen('=', ":", 1).to_ascii_lowercase()
+}
+
 /// The first and last lines of the names the agent writes into a
 /// container's hosts file.
 pub const BEGIN: &str = "# Quality Data: the other machines (quality-data-agent)";
