@@ -247,6 +247,9 @@ impl Api for UpdaterApi {
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
         Ok(self.lake_drbd()?.map(|a| a.disks).unwrap_or_default())
     }
+    fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
+        Ok(self.lake_drbd()?.map(|a| a.pools).unwrap_or_default())
+    }
     fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
         Ok(self
             .lake_drbd()?

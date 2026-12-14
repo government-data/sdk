@@ -62,6 +62,9 @@ pub struct Answer {
     /// backups' room ([`crate::lake_room`]); none from an older core.
     #[serde(default)]
     pub disks: Vec<crate::lake_room::LakeDisk>,
+    /// The move into pools and the pools ([`crate::lake_pools`]).
+    #[serde(flatten)]
+    pub pools: crate::lake_pools::LakePools,
     /// How an update would keep the lake now (the user's ruling of
     /// 2026-12-13); none from an older core.
     #[serde(default)]

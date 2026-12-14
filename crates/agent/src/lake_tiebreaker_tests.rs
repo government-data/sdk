@@ -110,6 +110,7 @@ fn leaving_is_written_only_after_joining_and_nothing_without_a_lake() {
         tool: None,
         kit: None,
         disks: Vec::new(),
+        pools: Default::default(),
         rollback_point: None,
     };
     assert_eq!(look(&none, &core, &d), Ok(Done::Nothing));

@@ -179,6 +179,11 @@ pub trait Api {
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
         Ok(Vec::new())
     }
+    /// `GET /updater/v1/lake/drbd`'s move and pools ([`crate::lake_pools`]);
+    /// nothing from an API without them.
+    fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
+        Ok(crate::lake_pools::LakePools::default())
+    }
     /// `GET /updater/v1/lake/drbd`'s `rollback_point`: how an update would
     /// keep the lake now; [`LakePoint::None`] from an API without it.
     fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {

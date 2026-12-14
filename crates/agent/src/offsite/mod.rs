@@ -490,6 +490,10 @@ pub fn round(paths: &Paths) {
         }
     }
     for (which, target) in &targets {
+        if *which == Which::Lake && lake::writes_paused(paths) {
+            tracing::info!("the backups' copy into the lake waits: the lake's writes pause");
+            continue;
+        }
         copy_to(paths, *which, target, &key, now);
     }
 }
