@@ -304,6 +304,20 @@ pub fn refresh(paths: &Paths) {
     }
 }
 
+/// Whether the lake's writes pause now (core decision 0110: the move's
+/// last moment, a pool leaving): the copies into the lake wait for the next
+/// round. Not known (no core, an older one): they go on.
+pub fn writes_paused(paths: &Paths) -> bool {
+    let asked = crate::config::Config::load(&paths.config_file()).and_then(|config| {
+        let settings = config
+            .api
+            .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+        let api = crate::api::UpdaterApi::from_settings(&settings, paths)?;
+        api.lake_drbd()
+    });
+    matches!(asked, Ok(Some(a)) if a.pools.writes_paused())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

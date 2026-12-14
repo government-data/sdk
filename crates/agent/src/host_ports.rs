@@ -174,6 +174,11 @@ pub trait Api {
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
         Ok(Vec::new())
     }
+    /// `GET /updater/v1/lake/drbd`'s move and pools ([`crate::lake_pools`]);
+    /// nothing from an API without them.
+    fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
+        Ok(crate::lake_pools::LakePools::default())
+    }
     /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
     fn role_backup(
         &self,

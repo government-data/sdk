@@ -283,10 +283,11 @@ impl AgentHost {
         }
         if let Ok(disks) = self.adapters.api.lake_disks() {
             let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
-            out.extend(crate::lake_room::doctor(
-                &disks,
-                crate::lake_room::full_percent(threshold.as_deref()),
-            ));
+            let full = crate::lake_room::full_percent(threshold.as_deref());
+            out.extend(crate::lake_room::doctor(&disks, full));
+            if let Ok(pools) = self.adapters.api.lake_pools() {
+                out.extend(pools.doctor(&disks, full));
+            }
         }
         out
     }

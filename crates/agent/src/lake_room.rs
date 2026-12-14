@@ -56,6 +56,11 @@ fn lake(disks: &[LakeDisk]) -> Option<(&LakeDisk, u64, u64)> {
     })
 }
 
+/// The bytes the lake uses on its disk, as the machine holding it says.
+pub fn lake_used(disks: &[LakeDisk]) -> Option<u64> {
+    lake(disks).map(|(_, used, _)| used)
+}
+
 /// What the lake's role backup needs free: the lake's bytes and a tenth,
 /// as qd-node asks before it stops anything.
 pub fn needed(used: u64) -> u64 {

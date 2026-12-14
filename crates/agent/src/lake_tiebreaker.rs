@@ -62,6 +62,9 @@ pub struct Answer {
     /// backups' room ([`crate::lake_room`]); none from an older core.
     #[serde(default)]
     pub disks: Vec<crate::lake_room::LakeDisk>,
+    /// The move into pools and the pools ([`crate::lake_pools`]).
+    #[serde(flatten)]
+    pub pools: crate::lake_pools::LakePools,
 }
 
 /// Fetches a path of the core's API (`/install/...`) as bytes.

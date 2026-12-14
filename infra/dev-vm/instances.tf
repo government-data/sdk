@@ -1,5 +1,6 @@
 # Ubuntu 24.04 guests at fixed addresses (.10 master, .11 the lake, .12 the
-# worker, .13 the optional second lake machine). cloud-init installs Docker
+# worker, .13 the optional second lake machine, .31 to .34 the optional
+# pool of four, lake-p1 to lake-p4, core decision 0110). cloud-init installs Docker
 # from Docker's repository at the versions packaging/docker-apt.sh pins, the
 # tools the dev platform calls, and Rust for the ubuntu user. The image has
 # xfsprogs, which the join formats the lake machines' data disks with.
@@ -10,12 +11,20 @@ locals {
     lake         = cidrhost(var.cidr, 11)
     trino-worker = cidrhost(var.cidr, 12)
     lake-2       = cidrhost(var.cidr, 13)
+    lake-p1      = cidrhost(var.cidr, 31)
+    lake-p2      = cidrhost(var.cidr, 32)
+    lake-p3      = cidrhost(var.cidr, 33)
+    lake-p4      = cidrhost(var.cidr, 34)
   }
   hostname = {
     master       = var.master_name
     lake         = var.lake_name
     trino-worker = "trino-worker"
     lake-2       = var.lake_pool_name
+    lake-p1      = "lake-p1"
+    lake-p2      = "lake-p2"
+    lake-p3      = "lake-p3"
+    lake-p4      = "lake-p4"
   }
   # Each machine's /etc/hosts names the other running machines and, as
   # test-installation's cloud-init does, the names the joins reach: on the
@@ -27,10 +36,18 @@ locals {
     lake         = ["admin.${var.lake_name}"]
     trino-worker = []
     lake-2       = []
+    lake-p1      = []
+    lake-p2      = []
+    lake-p3      = []
+    lake-p4      = []
   }
+  # The pool's machines name every machine; the others do not name them
+  # (their seed, made before, stays as it is: the core's hosts reach the
+  # containers, qd-node writes them).
+  pool_machines = ["lake-p1", "lake-p2", "lake-p3", "lake-p4"]
   hosts = {
     for k in keys(local.enabled) : k => join("\n", [
-      for o in keys(local.enabled) : join(" ", concat([local.ip[o], local.hostname[o]], o == "master" || k != "lake" ? local.aliases[o] : [])) if o != k
+      for o in keys(local.enabled) : join(" ", concat([local.ip[o], local.hostname[o]], o == "master" || k != "lake" ? local.aliases[o] : [])) if o != k && (contains(local.pool_machines, k) || !contains(local.pool_machines, o))
     ])
   }
   authorized_keys = compact([trimspace(tls_private_key.person.public_key_openssh), var.ssh_public_key])

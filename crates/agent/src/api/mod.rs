@@ -247,6 +247,9 @@ impl Api for UpdaterApi {
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
         Ok(self.lake_drbd()?.map(|a| a.disks).unwrap_or_default())
     }
+    fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
+        Ok(self.lake_drbd()?.map(|a| a.pools).unwrap_or_default())
+    }
     fn put_state(&self, state: &State) -> Result<(), String> {
         let mut body = serde_json::to_value(state).map_err(|e| e.to_string())?;
         // The release origin and a move announced, taken or failed
