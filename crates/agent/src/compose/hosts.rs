@@ -60,6 +60,9 @@ impl DockerCompose {
         }
         let running = self.running_containers();
         for w in wanted {
+            if w.changed {
+                self.recreate_stopped(&w, running.as_ref().ok());
+            }
             let live = match (&running, &self.helper) {
                 (Ok(running), Some(helper)) => self.names_in_place(&w, running, helper),
                 (Err(e), _) => Err(e.clone()),
@@ -81,6 +84,32 @@ impl DockerCompose {
             }
         }
         Ok(failed)
+    }
+
+    /// A module whose names changed with a container of it not running
+    /// (stopped by an update, a one-shot service): Docker would start that
+    /// container again on the names it was created with (the lake's old
+    /// holder after a restore put the lake back on its copy), so the module
+    /// is recreated by its next start, which reads `hosts.yml`.
+    fn recreate_stopped(&self, w: &Wanted, running: Option<&Vec<Running>>) {
+        let stopped = running.is_none_or(|running| {
+            w.services.iter().any(|service| {
+                !running
+                    .iter()
+                    .any(|r| r.project == w.module && &r.service == service)
+            })
+        });
+        if !stopped || !self.started().contains_key(&w.module) {
+            return;
+        }
+        match self.set_started(&w.module, None) {
+            Ok(()) => tracing::info!(
+                module = %w.module,
+                "the other machines' names changed while a container of it is not running: \
+                 it is recreated by its next start"
+            ),
+            Err(e) => tracing::warn!(module = %w.module, "its next start may keep old names: {e}"),
+        }
     }
 
     /// `module`'s `hosts.yml` written when it differs; what its running

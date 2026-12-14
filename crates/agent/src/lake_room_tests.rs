@@ -35,7 +35,11 @@ fn outcome(findings: &[Finding], check: &str) -> Option<Outcome> {
 
 #[test]
 fn a_lake_with_room_passes_both() {
-    let f = doctor(&[holder(13 * G, 30 * G, 60 * G), copy(Some(70 * G))], 80);
+    let f = doctor(
+        &[holder(13 * G, 30 * G, 60 * G), copy(Some(70 * G))],
+        80,
+        &LakePoint::None,
+    );
     assert_eq!(outcome(&f, "lake disk"), Some(Outcome::Pass));
     assert_eq!(outcome(&f, "lake backup room"), Some(Outcome::Pass));
     assert!(
@@ -53,7 +57,7 @@ fn a_lake_with_room_passes_both() {
 #[test]
 fn a_full_lake_warns_at_the_threshold() {
     let disks = [holder(24 * G, 30 * G, 60 * G)];
-    let f = doctor(&disks, 80);
+    let f = doctor(&disks, 80, &LakePoint::None);
     assert_eq!(outcome(&f, "lake disk"), Some(Outcome::Warn));
     assert!(
         f[0].detail.contains("80 % full on lake-1"),
@@ -62,11 +66,14 @@ fn a_full_lake_warns_at_the_threshold() {
     );
     // A lowered threshold warns earlier; a raised one passes.
     assert_eq!(
-        outcome(&doctor(&[holder(13 * G, 30 * G, 60 * G)], 40), "lake disk"),
+        outcome(
+            &doctor(&[holder(13 * G, 30 * G, 60 * G)], 40, &LakePoint::None),
+            "lake disk"
+        ),
         Some(Outcome::Warn)
     );
     assert_eq!(
-        outcome(&doctor(&disks, 90), "lake disk"),
+        outcome(&doctor(&disks, 90, &LakePoint::None), "lake disk"),
         Some(Outcome::Pass)
     );
 }
@@ -74,7 +81,11 @@ fn a_full_lake_warns_at_the_threshold() {
 #[test]
 fn a_machine_without_room_for_the_dump_is_named() {
     // 13 GB in the lake: the dump needs 14.3 GB.
-    let f = doctor(&[holder(13 * G, 30 * G, 60 * G), copy(Some(14 * G))], 80);
+    let f = doctor(
+        &[holder(13 * G, 30 * G, 60 * G), copy(Some(14 * G))],
+        80,
+        &LakePoint::None,
+    );
     assert_eq!(outcome(&f, "lake backup room"), Some(Outcome::Warn));
     let d = &f
         .iter()
@@ -88,22 +99,26 @@ fn a_machine_without_room_for_the_dump_is_named() {
 
 #[test]
 fn nothing_is_said_without_a_fresh_report_of_the_lake() {
-    assert!(doctor(&[], 80).is_empty());
+    assert!(doctor(&[], 80, &LakePoint::None).is_empty());
     let mut stale = holder(13 * G, 30 * G, 1);
     stale.stale = true;
-    assert!(doctor(&[stale.clone(), copy(Some(1))], 80).is_empty());
+    assert!(doctor(&[stale.clone(), copy(Some(1))], 80, &LakePoint::None).is_empty());
     assert_eq!(before_update(&[stale]), Ok(()));
     // An older qd-node says no room: only the fill is told.
     let mut old = holder(13 * G, 30 * G, 1);
     old.backups_free_bytes = None;
-    let f = doctor(&[old.clone()], 80);
+    let f = doctor(&[old.clone()], 80, &LakePoint::None);
     assert_eq!(outcome(&f, "lake disk"), Some(Outcome::Pass));
     assert_eq!(outcome(&f, "lake backup room"), None);
     assert_eq!(before_update(&[old]), Ok(()));
     // A stale copy is not counted.
     let mut gone = copy(Some(1));
     gone.stale = true;
-    let f = doctor(&[holder(13 * G, 30 * G, 60 * G), gone], 80);
+    let f = doctor(
+        &[holder(13 * G, 30 * G, 60 * G), gone],
+        80,
+        &LakePoint::None,
+    );
     assert_eq!(outcome(&f, "lake backup room"), Some(Outcome::Pass));
 }
 
@@ -148,4 +163,50 @@ fn the_cores_answer_reads() {
     let disks: Vec<LakeDisk> = serde_json::from_value(v).unwrap();
     assert_eq!(disks[0].fs_free_bytes, Some(40));
     assert!(disks[1].stale && disks[1].backups_free_bytes.is_none());
+}
+
+#[test]
+fn with_a_copy_kept_apart_instead_the_dump_needs_no_room() {
+    let point = LakePoint::Replica {
+        machine: "lake-2".into(),
+        state: "candidate".into(),
+    };
+    // Lake-1 has no room for a dump: not needed.
+    let f = doctor(&[holder(13 * G, 30 * G, G), copy(Some(G))], 80, &point);
+    assert_eq!(outcome(&f, "lake backup room"), Some(Outcome::Pass));
+    assert_eq!(outcome(&f, "lake rollback point"), Some(Outcome::Pass));
+    let room = f.iter().find(|f| f.check == "lake backup room").unwrap();
+    assert!(room
+        .detail
+        .starts_with("not needed: an update keeps the lake's copy on lake-2"));
+    // Kept apart outside an update: a warning.
+    let apart = LakePoint::Replica {
+        machine: "lake-2".into(),
+        state: "apart".into(),
+    };
+    let f = doctor(&[holder(13 * G, 30 * G, 60 * G)], 80, &apart);
+    assert_eq!(outcome(&f, "lake rollback point"), Some(Outcome::Warn));
+    // Without a copy, the dump's room is checked as before.
+    let dump = LakePoint::Dump("no other lake machine holds an up-to-date copy now".into());
+    let f = doctor(&[holder(13 * G, 30 * G, G)], 80, &dump);
+    assert_eq!(outcome(&f, "lake backup room"), Some(Outcome::Warn));
+    assert_eq!(outcome(&f, "lake rollback point"), Some(Outcome::Pass));
+}
+
+#[test]
+fn the_cores_rollback_point_reads() {
+    let read = |v: serde_json::Value| serde_json::from_value::<PointAnswer>(v).unwrap().point();
+    assert_eq!(
+        read(serde_json::json!({"path": "replica", "machine": "lake-2", "state": "apart"})),
+        LakePoint::Replica {
+            machine: "lake-2".into(),
+            state: "apart".into()
+        }
+    );
+    assert_eq!(
+        read(serde_json::json!({"path": "dump", "why": "none"})),
+        LakePoint::Dump("none".into())
+    );
+    assert_eq!(read(serde_json::json!({"path": "none"})), LakePoint::None);
+    assert_eq!(read(serde_json::json!({"path": "later"})), LakePoint::None);
 }

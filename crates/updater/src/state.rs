@@ -236,6 +236,22 @@ pub struct Outcome {
     pub at: DateTime<Utc>,
 }
 
+/// The path an update took for the lake, kept in the state until it ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LakeKept {
+    /// The update's id, as the core knows it.
+    pub id: String,
+    /// The machine whose copy is kept apart; none: the lake was dumped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// Why the lake was dumped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The copy took the lake back (the backup was restored).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverted: bool,
+}
+
 /// What is stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -270,6 +286,11 @@ pub struct State {
     /// (decision 0029): none when it does not list it or was not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support: Option<Support>,
+    /// How the update under way keeps the lake under DRBD: a copy kept
+    /// apart, or dumped (the user's ruling of 2026-12-13); none outside an
+    /// update or with no DRBD lake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lake: Option<LakeKept>,
 }
 
 /// A version the cloud offers.
@@ -359,6 +380,7 @@ impl State {
             phase_since: None,
             progress: None,
             support: None,
+            lake: None,
         }
     }
 

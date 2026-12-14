@@ -250,6 +250,19 @@ impl Api for UpdaterApi {
     fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
         Ok(self.lake_drbd()?.map(|a| a.pools).unwrap_or_default())
     }
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        Ok(self
+            .lake_drbd()?
+            .and_then(|a| a.rollback_point)
+            .map_or(updater::engine::LakePoint::None, |p| p.point()))
+    }
+    fn lake_rollback(
+        &self,
+        id: &str,
+        action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        UpdaterApi::lake_rollback(self, id, action)
+    }
     fn put_state(&self, state: &State) -> Result<(), String> {
         let mut body = serde_json::to_value(state).map_err(|e| e.to_string())?;
         // The release origin and a move announced, taken or failed

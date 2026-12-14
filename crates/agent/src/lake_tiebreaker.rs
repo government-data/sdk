@@ -65,6 +65,10 @@ pub struct Answer {
     /// The move into pools and the pools ([`crate::lake_pools`]).
     #[serde(flatten)]
     pub pools: crate::lake_pools::LakePools,
+    /// How an update would keep the lake now (the user's ruling of
+    /// 2026-12-13); none from an older core.
+    #[serde(default)]
+    pub rollback_point: Option<crate::lake_room::PointAnswer>,
 }
 
 /// Fetches a path of the core's API (`/install/...`) as bytes.
