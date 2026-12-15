@@ -17,6 +17,7 @@ pub mod configuration;
 pub mod credentials;
 pub mod doctor;
 pub mod enrol;
+pub mod enrol_service;
 #[cfg(test)]
 mod fake_exec;
 pub mod gate_routes;
@@ -63,6 +64,7 @@ pub mod service;
 pub mod source;
 pub mod start_order;
 pub mod status;
+pub mod token;
 pub mod update;
 
 /// The core's own module: the installation itself, never removed, never

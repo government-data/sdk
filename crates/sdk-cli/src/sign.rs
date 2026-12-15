@@ -31,10 +31,22 @@ pub struct Signed {
     /// Hex, as `revoke --serial` takes it.
     pub serial: String,
     pub certificate_pem: String,
+    /// Unix seconds.
+    pub not_after: i64,
+    /// SHA-256 of the key's DER SubjectPublicKeyInfo, hex.
+    pub key_sha256: String,
+}
+
+/// The SHA-256 (hex) of a key's DER SubjectPublicKeyInfo.
+pub fn key_sha256(key: &VerifyingKey) -> Result<String, String> {
+    use p256::pkcs8::EncodePublicKey;
+    use sha2::{Digest, Sha256};
+    let der = key.to_public_key_der().map_err(|e| e.to_string())?;
+    Ok(hex::encode(Sha256::digest(der.as_bytes())))
 }
 
 /// What the request asks for, once checked: the installation and its key.
-fn check_request(pem: &str) -> Result<(String, VerifyingKey), String> {
+pub fn check_request(pem: &str) -> Result<(String, VerifyingKey), String> {
     let request = CertReq::from_pem(pem.as_bytes())
         .map_err(|e| format!("not a PEM certificate request: {e}"))?;
     if request.algorithm.oid != rfc5912::ECDSA_WITH_SHA_256 {
@@ -121,14 +133,20 @@ pub fn sign(ca: &Ca, request_pem: &str, days: u32) -> Result<Signed, String> {
         enable_key_agreement: false,
         enable_key_encipherment: false,
     };
-    let fail = |e: x509_cert::builder::Error| format!("could not build the certificate: {e}");
+    let signer = crate::pki::BuilderSigner::new(ca.signer.as_ref());
+    let fail = |e: x509_cert::builder::Error| match signer.error.borrow().as_ref() {
+        Some(why) => format!("could not sign the certificate: {why}"),
+        None => format!("could not build the certificate: {e}"),
+    };
+    let not_after =
+        i64::try_from(validity.not_after.to_unix_duration().as_secs()).unwrap_or(i64::MAX);
     let mut builder = CertificateBuilder::new(
         profile,
         serial.clone(),
         validity,
         installation_subject(&installation)?,
         crate::pki::public_key_info(&key)?,
-        &ca.key,
+        &signer,
     )
     .map_err(fail)?;
     builder
@@ -143,6 +161,8 @@ pub fn sign(ca: &Ca, request_pem: &str, days: u32) -> Result<Signed, String> {
         certificate_pem: certificate
             .to_pem(LineEnding::LF)
             .map_err(|e| e.to_string())?,
+        not_after,
+        key_sha256: key_sha256(&key)?,
     })
 }
 

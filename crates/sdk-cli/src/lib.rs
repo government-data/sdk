@@ -8,9 +8,11 @@
 //! leaves its server, and the CA's key is read only where it is kept.
 
 pub mod args;
+pub mod ca;
 pub mod config_pack;
 pub mod new_installation;
 pub mod pki;
 pub mod publish;
+pub mod publisher;
 pub mod revoke;
 pub mod sign;

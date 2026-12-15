@@ -2,8 +2,8 @@ usage: qd [--root DIR] <command>
 
 qd is the short name of government-data-agent, the installation's agent.
 It runs as root (sudo qd …): any other user gets that said and exit
-status 2 before anything is done; only version and code show run for
-anyone.
+status 2 before anything is done; only version, code show, code redeem
+and token check run for anyone.
 
 commands:
   enrol     make this server's enrolment key (kept here, 0600,
@@ -11,7 +11,16 @@ commands:
             certificate request (enrolment/request.csr, OU=installation,
             CN=ID), printed for the operator to sign with `qsdk
             sign-enrolment`. Needs --installation ID. Run again, it keeps
-            the key
+            the key. With --token-file FILE --enrol-url URL (decision
+            0035): the certificate asked of the enrolment service with the
+            installation's one-time token, and written beside the key
+  token check TOKEN
+            print an enrolment token in its canonical form
+            (QDT-XXXX-XXXX-XXXX-XXXX-XXXX), or say why it is not one
+            (exit 1: a mistyped character fails its check). Reads no file
+  code redeem --token-file FILE --enrol-url URL
+            print the installation code the enrolment service gives for
+            the token in FILE (install.sh --token-file)
   code show CODE
             print an installation code's fields (decision 0018), one
             key=value a line, for the installer; exit status 2 when it is
@@ -236,6 +245,8 @@ commands:
 options:
   --root DIR           the installation's paths under DIR (development)
   --installation ID    for enrol: the installation's id
+  --token-file FILE    for enrol and code redeem: the enrolment token
+  --enrol-url URL      for enrol and code redeem: the enrolment service
   --installed VERSION  for check: the version to ask an offer for (default:
                        the state file's, or 0.0.0)
   --download           for check: download each package of the offer and

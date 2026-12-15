@@ -424,6 +424,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "enrol-service"
+version = "0.1.0"
+dependencies = [
+ "aws-client",
+ "enrolment",
+ "flate2",
+ "rand_core",
+ "sdk-cli",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "enrolment"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "aws-client",
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -973,6 +999,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "config-model",
+ "enrolment",
  "flate2",
  "hex",
  "index-model",
