@@ -1,6 +1,6 @@
 //! The [`ModuleHost`] of an installation: the signed index and the registry
 //! (`AwsCloud`), the package files, Docker Compose, the state file, and
-//! quality-data's `updater/v1` to tell it the modules.
+//! government-data's `updater/v1` to tell it the modules.
 
 use std::path::{Path, PathBuf};
 

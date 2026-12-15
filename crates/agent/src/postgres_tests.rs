@@ -55,7 +55,7 @@ fn every_database_is_dumped_in_its_container_and_read_back_whole() {
     let r = root("back-up");
     let (p, fake) = postgres(&r, server(LISTED));
     let dir = p.back_up(&[]).unwrap();
-    assert!(dir.starts_with(r.join("var/lib/quality-data/backups")));
+    assert!(dir.starts_with(r.join("var/lib/government-data/backups")));
     assert_eq!(
         std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
         0o700
@@ -110,7 +110,7 @@ fn a_dump_that_does_not_read_back_or_holds_nothing_is_no_backup() {
     let (p, _) = postgres(&r, Fake::default().answer("psql", Ok("x; drop\n")));
     assert!(p.back_up(&[]).is_err());
     // None of them left a whole backup.
-    let whole = std::fs::read_dir(r.join("var/lib/quality-data/backups"))
+    let whole = std::fs::read_dir(r.join("var/lib/government-data/backups"))
         .unwrap()
         .flatten()
         .filter(|e| e.path().join("databases").exists())
@@ -122,7 +122,7 @@ fn a_dump_that_does_not_read_back_or_holds_nothing_is_no_backup() {
 #[test]
 fn only_the_newest_backups_are_kept() {
     let r = root("keep");
-    let backups = r.join("var/lib/quality-data/backups");
+    let backups = r.join("var/lib/government-data/backups");
     for day in 1..=12 {
         std::fs::create_dir_all(backups.join(format!("202611{day:02}T000000000Z"))).unwrap();
     }
@@ -150,7 +150,7 @@ const CREATES: &str = ";\n; Archive created\n;\n\
 #[test]
 fn a_restore_checks_every_dump_then_drops_and_creates_each_database_from_it() {
     let r = root("restore");
-    let backup = r.join("var/lib/quality-data/backups/20261121T120000000Z");
+    let backup = r.join("var/lib/government-data/backups/20261121T120000000Z");
     std::fs::create_dir_all(&backup).unwrap();
     assert!(postgres(&r, Fake::default())
         .0
@@ -215,7 +215,7 @@ fn a_restore_checks_every_dump_then_drops_and_creates_each_database_from_it() {
 #[test]
 fn nothing_is_dropped_unless_every_dump_reads_back_and_creates_its_database() {
     let r = root("restore-checked");
-    let backup = r.join("var/lib/quality-data/backups/20261121T120000000Z");
+    let backup = r.join("var/lib/government-data/backups/20261121T120000000Z");
     std::fs::create_dir_all(&backup).unwrap();
     std::fs::write(backup.join("databases"), "orchestrator\nquality\n").unwrap();
     std::fs::write(backup.join("orchestrator.dump"), "d").unwrap();

@@ -1,8 +1,8 @@
 //! The origin's secrets (decision 0033), kept on the server and never in
 //! agent.toml, a log or the core: an S3 access key
-//! (`/etc/quality-data/origin/access-key`, TOML `access_key_id` and
+//! (`/etc/government-data/origin/access-key`, TOML `access_key_id` and
 //! `secret_access_key`) and a registry's password
-//! (`/etc/quality-data/origin/registry-password`, its one line). Both
+//! (`/etc/government-data/origin/registry-password`, its one line). Both
 //! `0600`, root's.
 
 use std::path::{Path, PathBuf};

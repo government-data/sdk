@@ -296,7 +296,7 @@ impl UpdaterApi {
 }
 
 /// The events the core could not take, one JSON line each
-/// (`/var/lib/quality-data/updater/audit-outbox.jsonl`, `0600`), sent in
+/// (`/var/lib/government-data/updater/audit-outbox.jsonl`, `0600`), sent in
 /// order when the service starts.
 #[derive(Debug, Clone)]
 pub struct Outbox {

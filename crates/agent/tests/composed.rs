@@ -23,9 +23,9 @@ use updater::state::{Module, ModulePackage, Modules, Outcome, OutcomeKind, Phase
 #[derive(Default)]
 struct World {
     calls: RefCell<Vec<String>>,
-    /// The version up, and the one quality-data answers.
+    /// The version up, and the one government-data answers.
     up: RefCell<String>,
-    /// The version quality-data answers, when it is not the one up.
+    /// The version government-data answers, when it is not the one up.
     answers: RefCell<Option<String>>,
     api_down: Cell<bool>,
     /// The modules are unhealthy, whatever version runs.
@@ -33,10 +33,10 @@ struct World {
     /// Restoring the database fails.
     restore_fails: Cell<bool>,
     now: Cell<i64>,
-    /// quality-data lists `role-secrets`, and its manifest declares a role
+    /// government-data lists `role-secrets`, and its manifest declares a role
     /// with a secret.
     role_secrets: Cell<bool>,
-    /// quality-data's `/version` does not answer (its API just started).
+    /// government-data's `/version` does not answer (its API just started).
     features_down: Cell<bool>,
     /// Each downloaded package's `module.yaml`, by its path.
     package_manifests: RefCell<BTreeMap<PathBuf, String>>,
@@ -165,7 +165,7 @@ struct FakeDatabase(Rc<World>);
 impl Database for FakeDatabase {
     fn back_up(&self, _dump: &[Replica]) -> Result<PathBuf, String> {
         self.0.note("database:back_up");
-        Ok("/var/lib/quality-data/backups/1".into())
+        Ok("/var/lib/government-data/backups/1".into())
     }
     fn restore(&self, _b: &Path) -> Result<(), String> {
         self.0.note("database:restore");
@@ -352,7 +352,7 @@ fn an_update_runs_through_every_adapter_and_its_state_is_on_disk() {
 #[test]
 fn a_version_that_does_not_answer_as_expected_goes_back() {
     let (world, host, root) = host("rollback");
-    // quality-data keeps answering the old version.
+    // government-data keeps answering the old version.
     *world.answers.borrow_mut() = Some("1.2.0".into());
     let mut s = State::new("1.2.0");
     advance(&host, &mut s, Who::Person).unwrap();
@@ -369,7 +369,7 @@ fn a_version_that_does_not_answer_as_expected_goes_back() {
 }
 
 #[test]
-fn quality_data_is_told_the_installed_modules_at_start_after_going_back_and_until_it_hears() {
+fn government_data_is_told_the_installed_modules_at_start_after_going_back_and_until_it_hears() {
     let (world, host, root) = host("modules");
     host.tell_modules_if_untold();
     host.tell_modules_if_untold();

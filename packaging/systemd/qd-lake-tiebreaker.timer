@@ -3,7 +3,7 @@
 # changes nothing.
 
 [Unit]
-Description=Quality Data: the master's part of the lake's DRBD, again
+Description=Government Data: the master's part of the lake's DRBD, again
 
 [Timer]
 OnBootSec=2min

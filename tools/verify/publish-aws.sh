@@ -13,7 +13,7 @@
 #      digest is not in ECR. The image is built here (one small file, no
 #      base image) and pushed to the first repository under the run's tag,
 #      unless QD_IMAGE names one already there.
-#   3. `quality-data-agent check --download` gets the offer (the test
+#   3. `government-data-agent check --download` gets the offer (the test
 #      installation is the version's only pilot), downloads the package and
 #      checks its SHA-256.
 #   4. `qsdk revoke` imports a test CRL (named after the run) with the
@@ -33,7 +33,7 @@
 #   QD_SDK              the built CLI (default
 #                       ${CARGO_TARGET_DIR:-target}/release/qsdk)
 #   QD_AGENT            the built agent (default
-#                       ${CARGO_TARGET_DIR:-target}/release/quality-data-agent)
+#                       ${CARGO_TARGET_DIR:-target}/release/government-data-agent)
 #   QD_AWS_PROFILE      the person's profile: publishing, revoking, cleanup
 #                       (default orquestador)
 #   QD_SIGNING_HELPER   a local aws_signing_helper instead of downloading it
@@ -58,7 +58,7 @@ CA_CERT="${QD_CA_CERT:-$HOME/qd-ca/ca.pem}"
 CA_KEY="${QD_CA_KEY:-$HOME/qd-ca/ca.key}"
 TARGET="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/release"
 SDK="${QD_SDK:-$TARGET/qsdk}"
-AGENT="${QD_AGENT:-$TARGET/quality-data-agent}"
+AGENT="${QD_AGENT:-$TARGET/government-data-agent}"
 PERSON_PROFILE="${QD_AWS_PROFILE:-orquestador}"
 CHANNEL="${QD_CHANNEL:-patch}"
 CRL_WAIT="${QD_CRL_WAIT:-600}"
@@ -67,7 +67,7 @@ RUN="qs-verify-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 3)"
 ID="qs-verify-publish-$(openssl rand -hex 4)"
 WORK="$(mktemp -d)"
 ROOT="$WORK/root"
-CONF="$ROOT/etc/quality-data"
+CONF="$ROOT/etc/government-data"
 BUCKET=""
 REGION=""
 CRL_NAME=""
@@ -343,7 +343,7 @@ else
   record FAIL "the pilot is offered $V2" "$(grep '^offer' "$WORK/check.out" || true)"
 fi
 if grep -q "^package .* qs-verify packages/qs-verify/$V2.tar.gz, SHA-256 verified" "$WORK/check.out" &&
-  cmp -s "$WORK/$V2/qs-verify.tar.gz" "$ROOT/var/lib/quality-data/updater/packages/qs-verify/$V2.tar.gz"; then
+  cmp -s "$WORK/$V2/qs-verify.tar.gz" "$ROOT/var/lib/government-data/updater/packages/qs-verify/$V2.tar.gz"; then
   record PASS "its package is downloaded and its SHA-256 verified"
 else
   record FAIL "its package is downloaded and its SHA-256 verified"

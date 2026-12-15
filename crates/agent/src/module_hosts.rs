@@ -239,8 +239,8 @@ pub fn pair(entry: &str) -> String {
 
 /// The first and last lines of the names the agent writes into a
 /// container's hosts file.
-pub const BEGIN: &str = "# Quality Data: the other machines (quality-data-agent)";
-pub const END: &str = "# Quality Data: end of the other machines";
+pub const BEGIN: &str = "# Government Data: the other machines (government-data-agent)";
+pub const END: &str = "# Government Data: end of the other machines";
 
 /// A container's hosts file `current` with `entries` as the names of the
 /// other machines: every line naming one of `managed` (the names wanted

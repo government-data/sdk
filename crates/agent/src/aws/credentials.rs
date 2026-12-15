@@ -58,8 +58,8 @@ mod tests {
         fake_exec::write(&path, &format!("#!/bin/sh\n{script}\n"));
         let h = SigningHelper {
             helper: path,
-            certificate: "/etc/quality-data/enrolment/certificate.pem".into(),
-            private_key: "/etc/quality-data/enrolment/private-key.pem".into(),
+            certificate: "/etc/government-data/enrolment/certificate.pem".into(),
+            private_key: "/etc/government-data/enrolment/private-key.pem".into(),
             trust_anchor_arn: "arn:aws:rolesanywhere:us-east-1:1:trust-anchor/t".into(),
             profile_arn: "arn:aws:rolesanywhere:us-east-1:1:profile/p".into(),
             role_arn: "arn:aws:iam::1:role/r".into(),
@@ -73,7 +73,7 @@ mod tests {
         // It answers only when called with what the profile needs.
         let (dir, h) = helper(
             "ok",
-            r#"[ "$1" = credential-process ] && [ "$3" = /etc/quality-data/enrolment/certificate.pem ] \
+            r#"[ "$1" = credential-process ] && [ "$3" = /etc/government-data/enrolment/certificate.pem ] \
   && [ "$7" = arn:aws:rolesanywhere:us-east-1:1:trust-anchor/t ] && [ "${13}" = us-east-1 ] || exit 3
 echo '{"Version":1,"AccessKeyId":"ASIAX","SecretAccessKey":"s","SessionToken":"t","Expiration":"2026-11-21T12:00:00Z"}'"#,
         );

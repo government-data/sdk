@@ -37,7 +37,7 @@ impl Scanner for Fake {
     }
 }
 
-const R: &str = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data";
+const R: &str = "1.dkr.ecr.us-east-1.amazonaws.com/government-data";
 
 fn version(images: &[(&str, &str, &str)]) -> PlatformVersion {
     let mut modules: BTreeMap<String, Module> = BTreeMap::new();

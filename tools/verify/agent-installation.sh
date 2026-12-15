@@ -2,25 +2,25 @@
 # Checks the agent's own calls on a real installation (decision 0004 step
 # 5; the "first real test installation" checks decision 0003 left): run by
 # a person, as root, on the test machine after `packaging/install.sh` and
-# `quality-data-agent install` finished. Never by an agent or in CI: it
+# `government-data-agent install` finished. Never by an agent or in CI: it
 # calls the real account with the installation's enrolment certificate.
 #
 #   1. The machine gives no AWS credentials: IMDSv1 is refused and IMDSv2
 #      has no instance profile (`iam/security-credentials/` is 404).
 #   Inside the agent's systemd sandbox (the [Service] lines of
-#   packaging/systemd/quality-data-agent.service, applied with
+#   packaging/systemd/government-data-agent.service, applied with
 #   `systemd-run`, as tools/verify/agent-unit.sh does):
 #   2. `aws_signing_helper credential-process` with the enrolment
 #      certificate gives temporary credentials (Roles Anywhere).
-#   3. `quality-data-agent check`: the signed index read from S3 and
+#   3. `government-data-agent check`: the signed index read from S3 and
 #      verified, the registry's credential, one report of kind `check`.
 #   4. ECR: `GetAuthorizationToken` with those credentials, `docker login`
 #      in a private configuration and the pull of the helper image.
 #   5. `updater/v1`: `GET /updater/v1/version` with the agent's internal
 #      certificate (mTLS, `[api] connect` honoured).
-#   6. `quality-data-agent run --once`: `PUT /updater/v1/modules` (no
-#      warning that quality-data was not told).
-#   7. `quality-data-agent renew --force` (decision 0007 point 4): the
+#   6. `government-data-agent run --once`: `PUT /updater/v1/modules` (no
+#      warning that government-data was not told).
+#   7. `government-data-agent renew --force` (decision 0007 point 4): the
 #      internal certificate renewed through the core however much is left
 #      (its serial changes), and `GET /updater/v1/version` answered with
 #      the renewed one.
@@ -32,17 +32,17 @@
 #   sudo tools/verify/agent-installation.sh
 #
 # Needs: systemd as PID 1, docker, curl (with --aws-sigv4), jq, openssl,
-# and the installation laid out under /etc/quality-data, /opt/quality-data
-# and /var/lib/quality-data.
+# and the installation laid out under /etc/government-data, /opt/government-data
+# and /var/lib/government-data.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-UNIT_FILE="${QD_UNIT_FILE:-/etc/systemd/system/quality-data-agent.service}"
-[[ -f "$UNIT_FILE" ]] || UNIT_FILE="$ROOT/packaging/systemd/quality-data-agent.service"
-AGENT="${QD_AGENT:-/usr/local/bin/quality-data-agent}"
-CONFIG=/etc/quality-data/agent.toml
-INTERNAL=/etc/quality-data/internal
+UNIT_FILE="${QD_UNIT_FILE:-/etc/systemd/system/government-data-agent.service}"
+[[ -f "$UNIT_FILE" ]] || UNIT_FILE="$ROOT/packaging/systemd/government-data-agent.service"
+AGENT="${QD_AGENT:-/usr/local/bin/government-data-agent}"
+CONFIG=/etc/government-data/agent.toml
+INTERNAL=/etc/government-data/internal
 RUN="qs-verify-installation-$(date -u +%Y%m%dt%H%M%Sz)-$RANDOM"
 WORK="$(mktemp -d)"
 WAS_ACTIVE=0
@@ -69,8 +69,8 @@ cleanup() {
   systemctl stop "$RUN.service" >/dev/null 2>&1
   systemctl reset-failed "$RUN.service" >/dev/null 2>&1
   if ((WAS_ACTIVE)); then
-    systemctl start quality-data-agent.service || {
-      echo "WARN: start quality-data-agent again by hand"
+    systemctl start government-data-agent.service || {
+      echo "WARN: start government-data-agent again by hand"
       rc=1
     }
   fi
@@ -106,10 +106,10 @@ CONNECT="$(toml api connect)"
 HELPER_IMAGE="$(toml "" helper_image)"
 if [[ -z "$HELPER_IMAGE" ]]; then
   # As the agent's default: the release's project is the role's name
-  # without -installation (infra/aws/installations.tf), else quality-data.
+  # without -installation (infra/aws/installations.tf), else government-data.
   PROJECT="${ROLE##*/}"
   PROJECT="${PROJECT%-installation}"
-  [[ "$PROJECT" =~ ^[a-z0-9._-]+$ && "$PROJECT" != "${ROLE##*/}" ]] || PROJECT=quality-data
+  [[ "$PROJECT" =~ ^[a-z0-9._-]+$ && "$PROJECT" != "${ROLE##*/}" ]] || PROJECT=government-data
   HELPER_IMAGE="$(cut -d: -f5 <<<"$ROLE").dkr.ecr.$REGION.amazonaws.com/$PROJECT/tools/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 fi
 [[ -n "$API_URL" ]] || die "$CONFIG has no [api] url"
@@ -151,9 +151,9 @@ while IFS= read -r line; do
 done < <(awk '/^\[/{s=($0=="[Service]")} s && /^[A-Z][A-Za-z]*=/' "$UNIT_FILE" |
   grep -Ev '^(Type|ExecStart|Restart|RestartSec|TimeoutStopSec)=')
 
-if systemctl is-active --quiet quality-data-agent.service; then
+if systemctl is-active --quiet government-data-agent.service; then
   WAS_ACTIVE=1
-  systemctl stop quality-data-agent.service
+  systemctl stop government-data-agent.service
 fi
 # The internal certificate's serial and end, or nothing.
 serial() {
@@ -165,12 +165,12 @@ BEFORE="$(serial)"
 cat >"$WORK/inside.sh" <<'EOF'
 set -u
 say() { if eval "$2" >/tmp/out 2>&1; then echo "PASS  $1"; else echo "FAIL  $1 ($(tail -1 /tmp/out | cut -c1-200))"; fi; }
-E=/etc/quality-data/enrolment
+E=/etc/government-data/enrolment
 say "aws_signing_helper gives Roles Anywhere credentials" \
   '"$HELPER" credential-process --certificate "$E/certificate.pem" --private-key "$E/private-key.pem" \
      --trust-anchor-arn "$TRUST_ANCHOR" --profile-arn "$PROFILE" --role-arn "$ROLE" --region "$REGION" \
      >/tmp/creds.json && jq -e ".AccessKeyId and .SessionToken" /tmp/creds.json'
-say "quality-data-agent check: the S3 index verified, the registry, a report" '"$AGENT" check'
+say "government-data-agent check: the S3 index verified, the registry, a report" '"$AGENT" check'
 say "ECR GetAuthorizationToken, docker login and the helper image pulled" '(
   c=$(mktemp -d)
   curl -sf --aws-sigv4 "aws:amz:$REGION:ecr" \
@@ -182,18 +182,18 @@ say "ECR GetAuthorizationToken, docker login and the helper image pulled" '(
     docker --config "$c" login --username AWS --password-stdin "${HELPER_IMAGE%%/*}" &&
   docker --config "$c" pull "$HELPER_IMAGE"; rc=$?; rm -rf "$c"; exit $rc)'
 say "updater/v1 GET /version over mTLS" '
-  I=/etc/quality-data/internal
+  I=/etc/government-data/internal
   curl -sf --max-time 30 ${CONNECT_TO:+--connect-to "$CONNECT_TO"} --cacert "$I/ca.pem" \
     --cert "$I/certificate.pem" --key "$I/private-key.pem" "$API_URL/updater/v1/version"'
 "$AGENT" run --once >/tmp/run.log 2>&1
 echo "RUN $?"
-say "run --once tells quality-data the modules (PUT /updater/v1/modules)" \
+say "run --once tells government-data the modules (PUT /updater/v1/modules)" \
   '! grep -q "was not told the installed modules" /tmp/run.log'
 grep -o "the internal certificate .*" /tmp/run.log | sed "s/^/LOG  /"
 "$AGENT" renew --force >/tmp/renew.log 2>&1
 echo "RENEW $? $(tail -1 /tmp/renew.log | cut -c1-200)"
 say "updater/v1 GET /version with the renewed certificate" '
-  I=/etc/quality-data/internal
+  I=/etc/government-data/internal
   curl -sf --max-time 30 ${CONNECT_TO:+--connect-to "$CONNECT_TO"} --cacert "$I/ca.pem" \
     --cert "$I/certificate.pem" --key "$I/private-key.pem" "$API_URL/updater/v1/version"'
 EOF
@@ -208,8 +208,8 @@ while IFS= read -r line; do
   case "$line" in
   PASS\ \ *) record PASS "${line#PASS  }" ;;
   FAIL\ \ *) record FAIL "${line#FAIL  }" ;;
-  "RUN 0") record PASS "quality-data-agent run --once inside the sandbox" ;;
-  RUN\ *) record FAIL "quality-data-agent run --once inside the sandbox" "exit ${line#RUN }" ;;
+  "RUN 0") record PASS "government-data-agent run --once inside the sandbox" ;;
+  RUN\ *) record FAIL "government-data-agent run --once inside the sandbox" "exit ${line#RUN }" ;;
   LOG\ \ *) echo "${line#LOG  }" ;;
   RENEW\ *) RENEWED="${line#RENEW }" ;;
   esac
@@ -218,7 +218,7 @@ grep -q '^PASS\|^FAIL' "$WORK/inside.log" ||
   record FAIL "the sandboxed service ran" "$(tail -3 "$WORK/inside.log" | tr '\n' ' ')"
 
 AFTER="$(serial)"
-what="quality-data-agent renew --force inside the sandbox"
+what="government-data-agent renew --force inside the sandbox"
 if [[ "${RENEWED:-}" != 0\ * ]]; then
   record FAIL "$what" "exit ${RENEWED:-not run}"
 elif [[ -n "$AFTER" && "${AFTER%% *}" != "${BEFORE%% *}" ]]; then

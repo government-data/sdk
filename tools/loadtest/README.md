@@ -43,7 +43,7 @@ ca.sh            # $S tree, throwaway installations CA (60 d), SSH key, admin an
 tf.sh release apply              # S3 bucket, KMS index key, 24 ECR repos, Roles Anywhere anchor (the CA) + profile, role
 sdk/infra/dev-vm/release.sh publish   # makes $VERSION from local-dev (module images built); Floci may stop after
 stage-release.sh                 # copies the made release, terraform outputs, index key; `qsdk new-installation` → code
-build-agent.sh                   # quality-data-agent for Ubuntu (Rust container)
+build-agent.sh                   # government-data-agent for Ubuntu (Rust container)
 ```
 
 `publish.sh` needs the master (step 3): skopeo runs there to copy third-party images into ECR.

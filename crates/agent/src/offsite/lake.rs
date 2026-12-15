@@ -4,7 +4,7 @@
 //! (`PUT /updater/v1/modules/core/lake-stores`, decision 0019): a bucket
 //! of its own, `qd-store-core-backups`, versioned, its noncurrent versions
 //! expiring after a day, and one user limited to it whose keys the agent
-//! made. The agent then writes `/etc/quality-data/offsite/lake.toml`
+//! made. The agent then writes `/etc/government-data/offsite/lake.toml`
 //! (`0600`): that bucket, path style at the lake machine's name, the
 //! machine's address to connect to (its name is no DNS name), and the
 //! agent's own folder for the internal entry point (`tls_dir`): the lake's
@@ -250,7 +250,7 @@ pub fn follow(paths: &Paths, hosts: &[crate::module_hosts::Host]) {
     }
 }
 
-/// The agent's own TLS files' folder (`/etc/quality-data/internal`).
+/// The agent's own TLS files' folder (`/etc/government-data/internal`).
 pub fn tls_dir(paths: &Paths) -> std::path::PathBuf {
     paths
         .internal_ca()
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn the_target_is_the_bucket_at_the_machines_name_reached_at_its_address() {
-        let dir = std::path::Path::new("/etc/quality-data/internal");
+        let dir = std::path::Path::new("/etc/government-data/internal");
         let t = target(&lake(), BUCKET, None, ("id", "secret-key-x"), dir);
         assert_eq!(t.endpoint.as_deref(), Some("https://lake-1"));
         assert_eq!(t.connect.as_deref(), Some("10.80.0.11:443"));
@@ -392,8 +392,8 @@ mod tests {
 
     #[test]
     fn a_kits_target_gets_a_new_secret_for_the_same_user() {
-        let own = std::path::Path::new("/etc/quality-data/internal");
-        let kit = std::path::Path::new("/etc/quality-data/offsite/kit-tls");
+        let own = std::path::Path::new("/etc/government-data/internal");
+        let kit = std::path::Path::new("/etc/government-data/offsite/kit-tls");
         let mut t = target(&lake(), BUCKET, None, ("id-1", "old-secret"), own);
         assert_eq!(keys(Some(&t), kit), ("id-1".into(), "old-secret".into()));
         t.tls_dir = Some(kit.to_path_buf());
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn the_core_is_asked_again_a_day_later_an_hour_after_a_failure_or_for_the_kits_files() {
-        let dir = std::path::Path::new("/etc/quality-data/internal");
+        let dir = std::path::Path::new("/etc/government-data/internal");
         let now = Utc::now();
         let t = target(&lake(), BUCKET, None, ("id", "secret"), dir);
         let mut state = State::default();
@@ -424,7 +424,7 @@ mod tests {
         state.refreshed = Some(now - chrono::Duration::hours(25));
         assert!(due(Some(&t), &state, dir, now));
         state.refreshed = Some(now);
-        let kit = std::path::Path::new("/etc/quality-data/offsite/kit-tls");
+        let kit = std::path::Path::new("/etc/government-data/offsite/kit-tls");
         assert!(due(Some(&t), &state, kit, now));
     }
 }

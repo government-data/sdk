@@ -292,7 +292,7 @@ impl Host for Fake {
         if self.fails_at("backup") {
             return Err("pg_restore --list failed".into());
         }
-        Ok("/backups/quality-data-1".into())
+        Ok("/backups/government-data-1".into())
     }
     fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
         self.note(format!("machines:{}", self.up.borrow()));

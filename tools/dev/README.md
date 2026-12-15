@@ -1,6 +1,6 @@
 # The dev platform
 
-`tools/dev/platform.sh` keeps a whole Quality Data installation running on
+`tools/dev/platform.sh` keeps a whole Government Data installation running on
 this machine for development, as a pilot runs it: the core (with
 PostgreSQL and Dolt), a lake machine, a Trino worker machine and every
 module, installed from the checkouts beside this repository by the agent's
@@ -138,12 +138,12 @@ by the real `install.sh` with the agent of this checkout, under
 `--without-trino`**: the core is the version's, with local stand-ins for
 the images built only in release runs (`FLOCI_STAND_INS` in
 `lib/floci.sh`, or `QD_DEV_FLOCI_IMAGES`). install.sh names its Compose
-project `quality-data`, as the platform's core does, so the install
+project `government-data`, as the platform's core does, so the install
 refuses while the platform exists.
 
 ```sh
 nice -n 19 ionice -c3 cargo build -j 2 -p sdk-cli --bin qsdk
-nice -n 19 ionice -c3 cargo build -j 2 -p agent --bin quality-data-agent
+nice -n 19 ionice -c3 cargo build -j 2 -p agent --bin government-data-agent
 tools/dev/platform.sh up --floci --no-install   # beside the platform: Floci and the published version
 ```
 
@@ -186,7 +186,7 @@ with throwaway containers and no Floci.
 
 - Containers, networks, volumes and images are `qd-dev-…` (`qd-dev/…` for
   images), except the Compose projects the agent names itself:
-  `quality-data` (the core's PostgreSQL) and each module's
+  `government-data` (the core's PostgreSQL) and each module's
   (`observability`, `docs`, `engine-trino`, …, with volumes such as
   `observability_grafana-data`). Networks: `qd-dev-edge`, `qd-dev-db`,
   `qd-dev-catalog`, `qd-dev-core-net`.
@@ -239,7 +239,7 @@ tools/dev/platform.sh down [--purge]
   Reloading `lake-rustfs` also restarts the lake machine's role on the new
   package.
 - **`reload MODULE --full`** runs the agent's update engine instead, as
-  `quality-data-agent update` does, the platform's version one patch
+  `government-data-agent update` does, the platform's version one patch
   higher: drain, back up (every database, every critical volume, the lake
   machine's role volume, which the script dumps as qd-node would), put the
   package, provision, start every module, check. It takes minutes; use it

@@ -1,7 +1,7 @@
 # The master's part of the lake's DRBD (core decision 0109): the diskless
 # tiebreaker once two lake machines hold a copy of the lake's disk. The
 # update agent, sandboxed, cannot load a kernel module nor install
-# packages: it leaves in /var/lib/quality-data/lake-drbd the core's tool
+# packages: it leaves in /var/lib/government-data/lake-drbd the core's tool
 # (checked against the SHA-256 the core names), DRBD's kit (each file
 # checked) and the arguments of the tool's `apply`; this unit runs the tool
 # as root when they change (qd-lake-tiebreaker.path) and every 10 minutes
@@ -11,13 +11,13 @@
 # Installed by install.sh as /etc/systemd/system/qd-lake-tiebreaker.service.
 
 [Unit]
-Description=Quality Data: the master's part of the lake's DRBD
-ConditionPathExists=/var/lib/quality-data/lake-drbd/args
-ConditionPathExists=/var/lib/quality-data/lake-drbd/qd-lake-drbd
+Description=Government Data: the master's part of the lake's DRBD
+ConditionPathExists=/var/lib/government-data/lake-drbd/args
+ConditionPathExists=/var/lib/government-data/lake-drbd/qd-lake-drbd
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /var/lib/quality-data/lake-drbd/qd-lake-drbd from-agent /var/lib/quality-data/lake-drbd
+ExecStart=/bin/bash /var/lib/government-data/lake-drbd/qd-lake-drbd from-agent /var/lib/government-data/lake-drbd
 TimeoutStartSec=1800

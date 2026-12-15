@@ -52,7 +52,7 @@ fn read(path: PathBuf) -> String {
 fn a_package_is_put_whole_and_current_points_at_it() {
     let r = root("put");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/core");
+    let qd = r.join("opt/government-data/core");
     std::fs::create_dir_all(qd.join("secrets")).unwrap();
     std::fs::write(qd.join(".env"), "IMAGE_API=x\n").unwrap();
     let p = package(
@@ -81,7 +81,7 @@ fn a_package_is_put_whole_and_current_points_at_it() {
 fn the_previous_version_is_kept_older_ones_go_and_the_saved_copy_goes_back() {
     let r = root("versions");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/core");
+    let qd = r.join("opt/government-data/core");
     for v in ["1.2.0", "1.3.0"] {
         let p = package(
             &r,
@@ -94,7 +94,7 @@ fn the_previous_version_is_kept_older_ones_go_and_the_saved_copy_goes_back() {
     let (saved, manifest) = f.save("core", "1.3.0").unwrap();
     assert_eq!(
         saved,
-        r.join("var/lib/quality-data/updater/releases/core/1.3.0.tar.gz")
+        r.join("var/lib/government-data/updater/releases/core/1.3.0.tar.gz")
     );
     assert_eq!(manifest, ["compose.yml", "only-1.3.0"]);
     assert_eq!(f.manifest(&saved).unwrap(), manifest);
@@ -145,7 +145,7 @@ fn a_package_that_is_refused_changes_nothing() {
     assert!(f.put("../x", &ok, &[]).is_err());
     assert!(f.put("current", &ok, &[]).is_err());
 
-    let qd = r.join("opt/quality-data/core");
+    let qd = r.join("opt/government-data/core");
     assert_eq!(
         std::fs::read_link(qd.join("current")).unwrap(),
         Path::new("1.0.0")
@@ -158,7 +158,7 @@ fn a_package_that_is_refused_changes_nothing() {
 fn what_a_crash_left_halfway_is_replaced() {
     let r = root("crash");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/core");
+    let qd = r.join("opt/government-data/core");
     std::fs::create_dir_all(qd.join(".1.3.0.partial")).unwrap();
     std::fs::write(qd.join(".1.3.0.partial/stale"), "x").unwrap();
     std::fs::create_dir_all(qd.join("1.3.0")).unwrap();
@@ -217,7 +217,7 @@ fn a_version_is_readable_by_the_containers_whatever_the_umask() {
     }
     let r = root("umask");
     let f = files(&r, MINIMUM_FREE);
-    let qd = r.join("opt/quality-data/core");
+    let qd = r.join("opt/government-data/core");
     let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
     let members = [
         ("compose.yml", "v", 0o600),

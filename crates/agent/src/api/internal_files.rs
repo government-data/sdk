@@ -1,5 +1,5 @@
 //! The agent's files for the `internal` entry point
-//! (`/etc/quality-data/internal/`): the installation's CA, the agent's
+//! (`/etc/government-data/internal/`): the installation's CA, the agent's
 //! certificate and its private key (decision 0003 point 4).
 //!
 //! A renewal replaces the three together, so that a crash never leaves a

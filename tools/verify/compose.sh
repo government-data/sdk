@@ -5,10 +5,10 @@
 #
 # A module laid out as the agent lays it out:
 #
-#   <work>/opt/quality-data/qs-verify/1.0.0/compose.yml
-#   <work>/opt/quality-data/qs-verify/2.0.0/compose.yml
-#   <work>/opt/quality-data/qs-verify/current -> 1.0.0, then 2.0.0
-#   <work>/opt/quality-data/qs-verify/.env     IMAGE_APP=<image>@sha256:<digest>
+#   <work>/opt/government-data/qs-verify/1.0.0/compose.yml
+#   <work>/opt/government-data/qs-verify/2.0.0/compose.yml
+#   <work>/opt/government-data/qs-verify/current -> 1.0.0, then 2.0.0
+#   <work>/opt/government-data/qs-verify/.env     IMAGE_APP=<image>@sha256:<digest>
 #
 # run as `docker compose --project-name P --project-directory <module>/current
 # --file <module>/current/compose.yml --env-file <module>/.env`:
@@ -46,7 +46,7 @@ set -euo pipefail
 TAG="${QD_IMAGE:-alpine:3}"
 PROJECT="qs-verify-compose-$(date -u +%Y%m%dt%H%M%Sz)-$RANDOM"
 WORK="$(mktemp -d)"
-MODULE="$WORK/opt/quality-data/qs-verify"
+MODULE="$WORK/opt/government-data/qs-verify"
 FAILED=0
 RESULTS=()
 

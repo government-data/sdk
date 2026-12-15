@@ -27,7 +27,7 @@ package = "qd.tar.gz"
 requires = ["lake"]
 
 [modules.core.images]
-api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
+api = "1.dkr.ecr.us-east-1.amazonaws.com/government-data/core/api@sha256:{DIGEST}"
 {extra_module}
 "#
     )
@@ -40,7 +40,7 @@ package = "packages/lake.tar.gz"
 provides = ["lake"]
 
 [modules.lake-rustfs.images]
-rustfs = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/lake-rustfs/rustfs@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+rustfs = "1.dkr.ecr.us-east-1.amazonaws.com/government-data/lake-rustfs/rustfs@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 "#;
 
 fn with_packages(name: &str) -> std::path::PathBuf {

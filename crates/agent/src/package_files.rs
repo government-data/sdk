@@ -1,11 +1,11 @@
 //! The package files adapter (decision 0003): each module's package
-//! extracted under `/opt/quality-data`, and the copy of the installed one
-//! under `/var/lib/quality-data/updater/releases`.
+//! extracted under `/opt/government-data`, and the copy of the installed one
+//! under `/var/lib/government-data/updater/releases`.
 //!
 //! ```text
-//! /opt/quality-data/<module>/<version>/   a package's files, as signed
-//! /opt/quality-data/<module>/current      -> <version>
-//! /opt/quality-data/<module>/.env, ...    the module's own, never touched
+//! /opt/government-data/<module>/<version>/   a package's files, as signed
+//! /opt/government-data/<module>/current      -> <version>
+//! /opt/government-data/<module>/.env, ...    the module's own, never touched
 //! ```
 //!
 //! A package is extracted into a directory of its own and `current` is
@@ -28,9 +28,9 @@ pub type FreeBytes = Box<dyn Fn(&Path) -> Result<u64, String>>;
 
 /// The package files of an installation.
 pub struct PackageFiles {
-    /// `/opt/quality-data`.
+    /// `/opt/government-data`.
     pub install: PathBuf,
-    /// `/var/lib/quality-data/updater/releases`.
+    /// `/var/lib/government-data/updater/releases`.
     pub releases: PathBuf,
     /// The disks an update writes to: the installed files, the downloads
     /// and the backups.

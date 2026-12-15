@@ -63,7 +63,7 @@ WORK="$DEV"
 . "$HERE/lib/https_origin.sh"
 WORKER=qd-dev-trino-1
 R="$DEV/root"
-CORE="$R/opt/quality-data/core"
+CORE="$R/opt/government-data/core"
 DBNET=qd-dev-db
 CATNET=qd-dev-catalog
 DOLT_IMAGE=docker.io/dolthub/dolt-sql-server:2.6.1
@@ -77,7 +77,7 @@ ADMIN_PASSWORD="Qd-Dev-$(openssl rand -hex 12)-Pw1"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "core")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
+installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "core")' "$R/var/lib/government-data/updater/installed.json" 2>/dev/null; }
 # The agent reads Docker's group from the socket under its root and writes
 # it into every module's .env as QD_DOCKER_GID; under $R there is none, so
 # Alloy got the compose file's default group and could not read the
@@ -303,7 +303,7 @@ coordinator_issuer() { # CONTAINER
 
 # --- up -------------------------------------------------------------------------
 module_env() { # MODULE: what a development machine adds to its .env before the agent's lines
-  local d="$R/opt/quality-data/$1"
+  local d="$R/opt/government-data/$1"
   mkdir -p "$d"
   case "$1" in
     bi-superset) printf 'QD_DB_SSLMODE=disable\nQD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
@@ -374,7 +374,7 @@ fresh_up() {
     "$DOMAIN" "$INTERNAL_DOMAIN" "$DEV/app" >>"$CORE/.env"
   local api
   api="$(core_agent_call GET /updater/v1/version | jq -r .version)"
-  cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
+  cat >"$R/var/lib/government-data/updater/installed.json" <<EOF
 {"version": "1.0.0", "modules": {"core": {"version": "$api", "images": {}}}, "order": ["core"]}
 EOF
   docker_socket_link
@@ -524,7 +524,7 @@ reload_one() { # MODULE PACKAGE IMAGE=REF...
   [ "$ex" -nt "$BIN/module_offline" ] && cp "$ex" "$BIN/module_offline"
   # The agent extracts a version's folder again only when its file list
   # changed: removed first, so a file changed at the same version is taken.
-  sudo -n rm -rf -- "$R/opt/quality-data/$m/$(basename "$pkg" .tar.gz)"
+  sudo -n rm -rf -- "$R/opt/government-data/$m/$(basename "$pkg" .tar.gz)"
   say "reloading $m alone (module_offline reload)"
   agent reload "$m" "$pkg" "$@" ||
     die "the reload failed: $(tail -3 "$DEV/logs/agent") (an older module_offline? cargo build -j 2 -p agent --example module_offline)"
@@ -533,7 +533,7 @@ reload_one() { # MODULE PACKAGE IMAGE=REF...
 reload_full() { # MODULE PACKAGE IMAGE=REF...
   local m=$1 pkg=$2 next pid rc
   shift 2
-  next="$(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
+  next="$(sudo -n jq -r .version "$R/var/lib/government-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
   say "updating $m (platform $next) by the agent's update engine"
   # shellcheck disable=SC2024 # the log is this user's
   sudo -n "$BIN/update_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" --helper "$PIN_BUSYBOX" \
@@ -586,9 +586,9 @@ cmd_status() {
   local m
   say "core: $(sed -n 's/^QD_API_IMAGE=//p' "$STATE"), web $(sed -n 's/^CORE_WEB_IMAGE=//p' "$STATE")"
   docker ps -a --filter name=^qd-dev- --format '  {{.Names}}: {{.Status}}'
-  say "platform $(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json")"
+  say "platform $(sudo -n jq -r .version "$R/var/lib/government-data/updater/installed.json")"
   for m in $(installed_modules); do
-    say "  $m $(sudo -n jq -r ".modules[\"$m\"].version" "$R/var/lib/quality-data/updater/installed.json"):" \
+    say "  $m $(sudo -n jq -r ".modules[\"$m\"].version" "$R/var/lib/government-data/updater/installed.json"):" \
       "$(docker compose -p "$m" ps -a --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ')"
   done
   renew_warn

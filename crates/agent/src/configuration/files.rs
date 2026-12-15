@@ -1,9 +1,9 @@
 //! The configuration's files on the installation (decision 0024, point 6)
 //! and the real [`ConfigHost`]:
 //!
-//! - `/etc/quality-data/configuration.yaml`: `repository: owner/name`, the
+//! - `/etc/government-data/configuration.yaml`: `repository: owner/name`, the
 //!   one this installation takes (`qd config init`);
-//! - `/var/lib/quality-data/configuration/`: `state.json`,
+//! - `/var/lib/government-data/configuration/`: `state.json`,
 //!   `packages/<version>-<sha256>.tar.gz` (the last three kept) and
 //!   `releases/<version>/` (the archive unpacked, the dashboards' module
 //!   reads it).

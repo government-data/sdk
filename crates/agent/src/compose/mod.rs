@@ -2,7 +2,7 @@
 //! images, the record of what is installed, and `docker compose` per
 //! module, as `tools/verify/compose.sh` verified it.
 //!
-//! - **Images**: the module's `/opt/quality-data/<module>/.env` gets one
+//! - **Images**: the module's `/opt/government-data/<module>/.env` gets one
 //!   `IMAGE_<NAME>=<repo>@sha256:<digest>` per image (the name upper-cased,
 //!   `-` as `_`); its other lines stay as they are. The package's
 //!   `compose.yml` references `${IMAGE_…}` and stays as signed.
@@ -17,7 +17,7 @@
 //!   after its directory, so a new version keeps its volumes), run in
 //!   `<module>/current` with its `.env`.
 //! - **What is installed** is recorded in
-//!   `/var/lib/quality-data/updater/installed.json`: the platform version,
+//!   `/var/lib/government-data/updater/installed.json`: the platform version,
 //!   its modules, the order they start in (a module after those it
 //!   requires) and the one it replaced, to go back to in its order.
 //! - **Routes**: once every module is up, each installed module's Traefik
@@ -48,9 +48,9 @@ pub use record::{Put, Record};
 
 /// The Docker Compose adapter.
 pub struct DockerCompose {
-    /// `/opt/quality-data`.
+    /// `/opt/government-data`.
     pub install: PathBuf,
-    /// `/var/lib/quality-data/updater/installed.json`.
+    /// `/var/lib/government-data/updater/installed.json`.
     pub record: PathBuf,
     /// Where the modules' Traefik routes go ([`crate::routes`]).
     pub routes: PathBuf,

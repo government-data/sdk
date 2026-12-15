@@ -76,7 +76,7 @@ fn a_critical_update_says_why_and_how_out() {
         r#"{"phase": "critical",
             "target": {"version": "1.4.0", "modules": {}, "packages": []},
             "previous": {"version": "1.3.0", "modules": {}, "packages": []},
-            "backup": "/var/lib/quality-data/backups/20261209T032257456Z",
+            "backup": "/var/lib/government-data/backups/20261209T032257456Z",
             "reason": "x",
             "installed_version": "1.3.0",
             "last": {"kind": "critical", "version": "1.4.0", "from": "1.3.0",

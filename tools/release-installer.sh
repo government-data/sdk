@@ -18,11 +18,11 @@
 #   QD_RELEASE_KEY        the key's fingerprint (default the one below)
 #   QD_RELEASE_PUBKEY     its public key (default packaging/release-signing-key.asc)
 #
-# It writes quality-data-installer-VERSION.tar.gz (packaging/install.sh,
-# docker-apt.sh and the systemd units, the agent as quality-data-agent and
+# It writes government-data-installer-VERSION.tar.gz (packaging/install.sh,
+# docker-apt.sh and the systemd units, the agent as government-data-agent and
 # index-key.pem), the only way to install: install.sh needs docker-apt.sh
 # and systemd/ beside it. Beside the tarball, for checking only (not a way
-# to install): quality-data-agent-x86_64 and index-key.pem, the tarball's
+# to install): government-data-agent-x86_64 and index-key.pem, the tarball's
 # own agent and index key, so their sums can be compared without
 # extracting it. Then release-signing-key.asc, SHA256SUMS of the tarball and
 # those two files, and SHA256SUMS.asc, its detached armored signature.
@@ -30,8 +30,8 @@
 # alone; it is no longer written. The signature is then verified in an empty GnuPG home holding
 # only the public key, so a release is never signed by another key. Then:
 #
-#   git tag -s vVERSION -m "Quality Data VERSION installer" && git push origin vVERSION
-#   gh release create vVERSION OUT/* --title "Quality Data VERSION installer" --notes-file NOTES
+#   git tag -s vVERSION -m "Government Data VERSION installer" && git push origin vVERSION
+#   gh release create vVERSION OUT/* --title "Government Data VERSION installer" --notes-file NOTES
 set -euo pipefail
 
 DEFAULT_KEY=1F0A443D76164E2930C726423B90295CCA40E3FF
@@ -65,7 +65,7 @@ if GNUPGHOME=$check_home gpg --batch --list-secret-keys 2>/dev/null | grep -q .;
   die "$pubkey holds a secret key: only the public half goes in a release"
 fi
 
-name=quality-data-installer-$version
+name=government-data-installer-$version
 stage=$(mktemp -d)
 trap 'rm -rf "$check_home" "$stage"' EXIT
 tree=$stage/$name
@@ -76,16 +76,16 @@ for unit in "$here"/packaging/systemd/*; do
   if [[ -x $unit ]]; then mode=0750; else mode=0640; fi
   install -m "$mode" "$unit" "$tree/packaging/systemd/"
 done
-install -m 0750 "$agent" "$tree/quality-data-agent"
+install -m 0750 "$agent" "$tree/government-data-agent"
 install -m 0644 "$index_key" "$tree/index-key.pem"
-"$tree/quality-data-agent" version >/dev/null || die "$agent does not run here"
+"$tree/government-data-agent" version >/dev/null || die "$agent does not run here"
 
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$out/$name.tar.gz" "$name"
-install -m 0755 "$agent" "$out/quality-data-agent-x86_64"
+install -m 0755 "$agent" "$out/government-data-agent-x86_64"
 install -m 0644 "$index_key" "$out/index-key.pem"
 install -m 0644 "$pubkey" "$out/release-signing-key.asc"
-(cd "$out" && sha256sum "$name.tar.gz" quality-data-agent-x86_64 index-key.pem >SHA256SUMS)
+(cd "$out" && sha256sum "$name.tar.gz" government-data-agent-x86_64 index-key.pem >SHA256SUMS)
 
 GNUPGHOME=$QD_RELEASE_GNUPGHOME gpg --batch --yes --local-user "$key" \
   --detach-sign --armor --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"

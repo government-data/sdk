@@ -342,7 +342,7 @@ fn check(paths: &Paths, from: Option<super::Which>) -> Result<Vec<String>, Strin
     let all = retention::remotes(&s3, &target.prefix)?;
     let name = format!(".qd-check-{:016x}", rand_core::OsRng.next_u64());
     let object = copy::key(&target.prefix, &name);
-    let probe = key.seal(&name, b"quality-data off-host check");
+    let probe = key.seal(&name, b"government-data off-host check");
     s3.put(&object, probe.clone())
         .map_err(|e| format!("writing a probe: {e}"))?;
     let back = s3

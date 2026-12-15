@@ -31,7 +31,7 @@ fn with_no_role_volume_it_updates_as_before() {
         &f,
         &[
             "back_up",
-            "role_backup:quality-data-1",
+            "role_backup:government-data-1",
             "save_package:core:1.2.0",
         ],
     );
@@ -57,14 +57,14 @@ fn it_waits_for_every_machine_then_applies_asking_under_the_same_id() {
         .calls
         .borrow()
         .iter()
-        .filter(|c| *c == "role_backup:quality-data-1")
+        .filter(|c| *c == "role_backup:government-data-1")
         .count();
     assert_eq!(asked, 4, "the same id each time");
     let waited = f.now.get() - before;
     assert!(waited >= 3 * 30, "it polled every 30 s: {waited}");
     in_order(
         &f,
-        &["back_up", "role_backup:quality-data-1", "start:1.3.0"],
+        &["back_up", "role_backup:government-data-1", "start:1.3.0"],
     );
 }
 

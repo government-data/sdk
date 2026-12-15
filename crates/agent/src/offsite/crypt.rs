@@ -88,7 +88,7 @@ impl BackupKey {
 
     fn id_bytes(&self) -> [u8; ID_LEN] {
         let d = Sha256::new()
-            .chain_update(b"quality-data backup key id\0")
+            .chain_update(b"government-data backup key id\0")
             .chain_update(self.0)
             .finalize();
         let mut id = [0u8; ID_LEN];

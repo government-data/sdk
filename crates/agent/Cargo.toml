@@ -12,12 +12,12 @@ publish = false
 workspace = true
 
 [[bin]]
-name = "quality-data-agent"
+name = "government-data-agent"
 path = "src/main.rs"
 
 # The installation's agent (decision 0003): the binary that runs the update
 # engine with the real host, made of one adapter per concern (AWS, Docker
-# Compose, PostgreSQL, the package files, quality-data's API).
+# Compose, PostgreSQL, the package files, government-data's API).
 [dependencies]
 aws-client.workspace = true
 base64.workspace = true

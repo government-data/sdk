@@ -80,8 +80,8 @@ package() { # MODULE: its package from module-oidc/
 }
 mapfile -t AGENT < <(core_agent_args)
 agent() { "$BIN" --root "$R" "${AGENT[@]}" "$@" >"$WORK/agent.out" 2>&1; }
-MOD="$R/opt/quality-data/qsvbi"
-BACKUPS="$R/var/lib/quality-data/backups/purge"
+MOD="$R/opt/government-data/qsvbi"
+BACKUPS="$R/var/lib/government-data/backups/purge"
 mkdir -p "$MOD/config"
 printf 'QS_PUBLIC_URL=%s\nQS_WEB_CA=%s\n' "$WEB" "$WORK/traefik/web.crt" >"$MOD/.env"
 echo "invented settings" >"$MOD/config/settings.txt"
@@ -149,7 +149,7 @@ if agent purge qsvbi --confirm qsvbi; then record FAIL "3. the purge stops at de
   record PASS "3. the purge stops at delete" "$(grep -o 'stopped at [a-z]*' "$WORK/agent.out" | head -1)"
 fi
 expect "3. its progress file" '"purging" "delete"' \
-  "$(jq -r '"\"" + .operation + "\" \"" + .step + "\""' "$R/var/lib/quality-data/updater/modules/qsvbi.json" 2>/dev/null)"
+  "$(jq -r '"\"" + .operation + "\" \"" + .step + "\""' "$R/var/lib/government-data/updater/modules/qsvbi.json" 2>/dev/null)"
 expect "3. nothing of the core's deleted yet" "$ALL" "$(present)"
 expect "3. the backup complete" 1 "$(find "$BACKUPS" -mindepth 2 -maxdepth 2 -name complete | wc -l)"
 if "$BIN" --root "$R" "${AGENT[@]}" add qsvbi "$WORK/qsvbi.tar.gz" "web=$PYTHON" >"$WORK/add.out" 2>&1; then
@@ -190,7 +190,7 @@ expect "4. the core's audit chain, in order" \
 # `remove` ran with the core stopped (1.): its event waits in the outbox,
 # which the service sends when it starts.
 expect "4. ModuleRemoved waits in the agent's audit outbox" ModuleRemoved \
-  "$(jq -r .event "$R/var/lib/quality-data/updater/audit-outbox.jsonl" 2>/dev/null | tr '\n' ' ' | xargs)"
+  "$(jq -r .event "$R/var/lib/government-data/updater/audit-outbox.jsonl" 2>/dev/null | tr '\n' ' ' | xargs)"
 
 echo
 echo "$QD_API_IMAGE, $(docker compose version --short), traefik v3.7, postgres:16-alpine"

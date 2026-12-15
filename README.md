@@ -1,6 +1,6 @@
 # quality-sdk
 
-quality-sdk installs, configures and updates Quality Data (`quality-data`) and
+quality-sdk installs, configures and updates Government Data (`government-data`) and
 its modules on local installations, from versions published in AWS. One
 installation is one organisation; it may update while its SDK enrolment is
 valid.
@@ -16,12 +16,12 @@ installation opens no inbound port for this.
 > (`crates/module-manifest`), the update engine (`crates/updater`), the agent
 > (`crates/agent`, `qd` on the server: `enrol`, `install`, `run`, `check`,
 > `update`, `renew`) with its adapters for AWS,
-> quality-data's internal API, Docker Compose, PostgreSQL and the package
+> government-data's internal API, Docker Compose, PostgreSQL and the package
 > files, its systemd unit and the server installer (`packaging/install.sh`),
 > and the operator's `qsdk` CLI (`crates/sdk-cli`: `sign-enrolment`,
 > `revoke`, `publish`; never on a server). Planned: the module lifecycle
 > (`module add|remove|purge`), routes and OIDC clients from manifests, and the
-> modules other than `quality-data`.
+> modules other than `government-data`.
 
 ## Architecture
 
@@ -72,7 +72,7 @@ flowchart TB
     internal["internal<br/>(mTLS)"]
   end
 
-  subgraph core["quality-data (core)"]
+  subgraph core["government-data (core)"]
     app["OIDC provider, apps menu,<br/>IAM, audit, settings"]
     rules["rules engine<br/>(DuckDB embedded)"]
     pg[("PostgreSQL")]
@@ -140,7 +140,7 @@ the core is built; the modules and the capabilities between them are planned.
 | `crates/index-model`       | The signed version index: model, validation, signature check and rollout. Pure, no I/O.                                      |
 | `crates/module-manifest`   | Module manifests: model, validation and capability checks. Pure, no I/O.                                                     |
 | `crates/updater`           | The update engine: a state machine that survives a crash, behind its `Host` trait.                                           |
-| `crates/agent`             | The installation's agent (`quality-data-agent`, linked as `qd`) and its adapters.                                            |
+| `crates/agent`             | The installation's agent (`government-data-agent`, linked as `qd`) and its adapters.                                            |
 | `crates/aws-client`        | The few AWS calls, signed with SigV4 by hand (no AWS SDK), shared by the agent and the CLI.                                  |
 | `crates/sdk-cli`           | The operator's `qsdk` CLI: `sign-enrolment`, `revoke` and `publish` (never on a server).                                     |
 | `packaging/`               | `install.sh`, the agent's systemd units and `release-signing-key.asc`.                                                       |

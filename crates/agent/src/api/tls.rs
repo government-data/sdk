@@ -1,4 +1,4 @@
-//! HTTPS to quality-data's `internal` entry point: mTLS with the
+//! HTTPS to government-data's `internal` entry point: mTLS with the
 //! installation's CA (decisions 0002 "Traefik: the one door" and 0003). Only
 //! that CA is trusted for the server, never the public roots, and the agent
 //! presents its own certificate issued by it.

@@ -35,7 +35,7 @@ pub(crate) fn test_ca_with(dir: &Path, days: u64, seed: u8) -> (PathBuf, PathBuf
         Profile::Root,
         SerialNumber::from(1u32),
         Validity::from_now(Duration::from_secs(days * 86_400)).unwrap(),
-        name("CN=test installations CA,O=quality-data test"),
+        name("CN=test installations CA,O=government-data test"),
         public_key_info(key.verifying_key()).unwrap(),
         &key,
     )

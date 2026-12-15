@@ -76,7 +76,7 @@ impl Provision for FakeProvision {
         self.features
             .borrow()
             .clone()
-            .ok_or_else(|| "quality-data does not answer".to_string())
+            .ok_or_else(|| "government-data does not answer".to_string())
     }
     fn progress(&self, module: &str) -> Result<Option<Progress>, String> {
         Ok(self.progress.borrow().get(module).cloned())
@@ -96,7 +96,7 @@ impl Provision for FakeProvision {
         Ok(())
     }
     fn secrets_dir(&self, module: &str) -> PathBuf {
-        PathBuf::from(format!("/opt/quality-data/{module}/secrets"))
+        PathBuf::from(format!("/opt/government-data/{module}/secrets"))
     }
     fn ensure_secret(
         &self,
@@ -145,7 +145,9 @@ impl Provision for FakeProvision {
         Ok(())
     }
     fn copy_ca(&self, module: &str) -> Result<PathBuf, String> {
-        Ok(PathBuf::from(format!("/opt/quality-data/{module}/ca.crt")))
+        Ok(PathBuf::from(format!(
+            "/opt/government-data/{module}/ca.crt"
+        )))
     }
     fn database_host(&self) -> Result<String, String> {
         Ok("app.qs-test.internal".into())
@@ -158,7 +160,9 @@ impl Provision for FakeProvision {
     }
     fn machine_files(&self, module: &str, uid: u32) -> Result<PathBuf, String> {
         self.machine.borrow_mut().push((module.into(), uid));
-        Ok(PathBuf::from(format!("/opt/quality-data/{module}/machine")))
+        Ok(PathBuf::from(format!(
+            "/opt/government-data/{module}/machine"
+        )))
     }
     fn create_database(&self, role: &str, password: &Secret, dbs: &[String]) -> Result<(), String> {
         self.note(format!(
@@ -211,7 +215,9 @@ impl Provision for FakeProvision {
     }
     fn put_clients(&self, module: &str, clients: &Clients) -> Result<ClientsAnswer, String> {
         if *self.core_down.borrow() {
-            return Err("PUT /updater/v1/modules/x/clients: quality-data does not answer".into());
+            return Err(
+                "PUT /updater/v1/modules/x/clients: government-data does not answer".into(),
+            );
         }
         self.sent.borrow_mut().push(clients.clone());
         let people = clients
@@ -231,7 +237,7 @@ impl Provision for FakeProvision {
     }
     fn disable_clients(&self, module: &str) -> Result<(), String> {
         if *self.core_down.borrow() {
-            return Err("quality-data does not answer".into());
+            return Err("government-data does not answer".into());
         }
         self.note(format!("disable_clients {module}"));
         Ok(())
@@ -241,7 +247,7 @@ impl Provision for FakeProvision {
     }
     fn audit_required(&self, event: &AuditEvent) -> Result<(), String> {
         if *self.core_down.borrow() {
-            return Err("quality-data does not answer".into());
+            return Err("government-data does not answer".into());
         }
         self.audit(event);
         Ok(())
@@ -252,13 +258,13 @@ impl Provision for FakeProvision {
         }
         self.note(format!("purge_backup {}", m.name));
         Ok(PathBuf::from(format!(
-            "/var/lib/quality-data/backups/purge/{}-t",
+            "/var/lib/government-data/backups/purge/{}-t",
             m.name
         )))
     }
     fn delete_module(&self, module: &str) -> Result<(), String> {
         if *self.core_down.borrow() {
-            return Err("quality-data does not answer".into());
+            return Err("government-data does not answer".into());
         }
         self.note(format!("delete_module {module}"));
         Ok(())
@@ -268,14 +274,14 @@ impl Provision for FakeProvision {
         module: &str,
     ) -> Result<Vec<crate::api::modules::RemovalRefusal>, String> {
         if *self.core_down.borrow() {
-            return Err("quality-data does not answer".into());
+            return Err("government-data does not answer".into());
         }
         self.note(format!("removal {module}"));
         Ok(self.refusals.borrow().clone())
     }
     fn approved_machines(&self) -> Result<Option<Vec<(String, String)>>, String> {
         if *self.core_down.borrow() {
-            return Err("quality-data does not answer".into());
+            return Err("government-data does not answer".into());
         }
         Ok(self.approved.borrow().clone())
     }

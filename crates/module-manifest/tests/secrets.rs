@@ -149,7 +149,7 @@ fn created_databases_carry_the_modules_name() {
 fn todays_manifests_parse_unchanged() {
     for text in [
         include_str!("fixtures/docs.yaml"),
-        include_str!("fixtures/quality-data.yaml"),
+        include_str!("fixtures/government-data.yaml"),
         include_str!("fixtures/lake-rustfs.yaml"),
     ] {
         let m = Manifest::parse(text).unwrap();
@@ -181,7 +181,7 @@ fn a_manifest_with_these_keys_needs_the_agent_that_reads_them() {
     }
     for text in [
         include_str!("fixtures/docs.yaml"),
-        include_str!("fixtures/quality-data.yaml"),
+        include_str!("fixtures/government-data.yaml"),
     ] {
         assert_eq!(Manifest::parse(text).unwrap().agent_needed(), None);
     }

@@ -113,7 +113,7 @@ package() { # MODULE DIR...: the package of a module's files
 }
 mapfile -t AGENT < <(core_agent_args)
 agent() { "$BIN" --root "$R" "${AGENT[@]}" "$@" >>"$LOGS.agent" 2>&1; }
-MOD="$R/opt/quality-data/bi-superset"
+MOD="$R/opt/government-data/bi-superset"
 SECRETS="$MOD/secrets"
 # What a test installation needs besides the agent's lines: PostgreSQL has
 # no TLS in module-core.sh, and the web entry point's certificate is its own.

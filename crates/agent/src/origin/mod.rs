@@ -46,7 +46,7 @@ pub const ANNOUNCED: &str = "announced";
 pub const BY_HAND: &str = "by_hand";
 pub const REVERTED: &str = "reverted";
 
-/// What the agent keeps of its origin, in `/etc/quality-data/origin/`.
+/// What the agent keeps of its origin, in `/etc/government-data/origin/`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OriginState {

@@ -19,7 +19,7 @@ use aws_client::ecr::Ecr;
 use aws_client::fake::{account, FakeAws};
 
 const HELPER: &str =
-    "111111111111.dkr.ecr.us-east-1.amazonaws.com/quality-data/tools/busybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    "111111111111.dkr.ecr.us-east-1.amazonaws.com/government-data/tools/busybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn agent_toml() -> String {
     format!(
@@ -29,10 +29,10 @@ helper_image = "{HELPER}"
 
 [aws]
 region = "us-east-1"
-bucket = "quality-data-releases-111111111111"
+bucket = "government-data-releases-111111111111"
 trust_anchor_arn = "arn:aws:rolesanywhere:us-east-1:111111111111:trust-anchor/a"
 profile_arn = "arn:aws:rolesanywhere:us-east-1:111111111111:profile/p"
-role_arn = "arn:aws:iam::111111111111:role/quality-data-installation"
+role_arn = "arn:aws:iam::111111111111:role/government-data-installation"
 
 [api]
 url = "https://qd-master/api"
@@ -251,10 +251,9 @@ fn a_probed_move_switches_with_the_old_files_kept() {
     );
     assert_eq!(config.installation, "inst-0001");
     assert_eq!(config.api.unwrap().url, "https://qd-master/api");
-    assert!(config
-        .helper_image
-        .unwrap()
-        .starts_with("222222222222.dkr.ecr.eu-west-1.amazonaws.com/quality-data/tools/busybox@"));
+    assert!(config.helper_image.unwrap().starts_with(
+        "222222222222.dkr.ecr.eu-west-1.amazonaws.com/government-data/tools/busybox@"
+    ));
     let previous = OriginFiles::new(&paths).previous_dir();
     assert_eq!(
         std::fs::read_to_string(previous.join("agent.toml")).unwrap(),
@@ -416,10 +415,9 @@ fn agent_toml_changes_only_the_origin() {
         .filter(|l| out.lines().any(|o| o == *l))
         .collect::<Vec<_>>();
     assert!(kept.contains(&"[api]") && kept.contains(&"installation = \"inst-0001\""));
-    assert!(c
-        .helper_image
-        .unwrap()
-        .starts_with("222222222222.dkr.ecr.eu-west-1.amazonaws.com/quality-data/tools/busybox@"));
+    assert!(c.helper_image.unwrap().starts_with(
+        "222222222222.dkr.ecr.eu-west-1.amazonaws.com/government-data/tools/busybox@"
+    ));
     // A helper image outside the old registry stays.
     let other = agent_toml().replace(
         HELPER,
@@ -441,10 +439,10 @@ fn agent_toml_changes_only_the_origin() {
         &agent_toml(),
         &https_target(None),
         &config,
-        Some(&Some("/etc/quality-data/origin/ca.pem".into())),
+        Some(&Some("/etc/government-data/origin/ca.pem".into())),
     )
     .unwrap();
-    assert!(out4.contains("ca_file = \"/etc/quality-data/origin/ca.pem\""));
+    assert!(out4.contains("ca_file = \"/etc/government-data/origin/ca.pem\""));
     let mut bad = https_target(None);
     bad.note = String::new();
     bad.registry_username = "pu\"ller".into();
@@ -502,7 +500,7 @@ fn options_replace_the_current_values() {
         h,
         &args(&[
             "--url",
-            "s3://quality-data-releases-111111111111",
+            "s3://government-data-releases-111111111111",
             "--auth",
             "roles-anywhere",
             "--region",
@@ -514,7 +512,7 @@ fn options_replace_the_current_values() {
             "--profile-arn",
             "arn:aws:rolesanywhere:us-east-1:111111111111:profile/p",
             "--role-arn",
-            "arn:aws:iam::111111111111:role/quality-data-installation",
+            "arn:aws:iam::111111111111:role/government-data-installation",
         ]),
         |_| unreachable!(),
     )
@@ -639,7 +637,7 @@ fn a_generic_move_switches_with_its_secrets_and_reverts_to_the_aws_form() {
             access_key: None,
             registry_password: Some("s3cret".into()),
         },
-        ca_file: Some(Some("/etc/quality-data/origin/ca.pem".into())),
+        ca_file: Some(Some("/etc/government-data/origin/ca.pem".into())),
     };
     let moved = switch_given(&paths, &t, BY_HAND, &given).unwrap();
     assert_eq!(moved.to.url, t.url);
@@ -648,7 +646,7 @@ fn a_generic_move_switches_with_its_secrets_and_reverts_to_the_aws_form() {
     assert_eq!(config.origin.registry_username, "puller");
     assert_eq!(
         config.origin.ca_file.as_deref(),
-        Some(std::path::Path::new("/etc/quality-data/origin/ca.pem"))
+        Some(std::path::Path::new("/etc/government-data/origin/ca.pem"))
     );
     let pw = crate::source::secrets::registry_password_file(&paths);
     assert_eq!(std::fs::read_to_string(&pw).unwrap(), "s3cret\n");
@@ -666,7 +664,7 @@ fn a_generic_move_switches_with_its_secrets_and_reverts_to_the_aws_form() {
     assert!(r["current"].get("bucket").is_none());
     assert_eq!(
         r["moved"]["from"]["bucket"],
-        "quality-data-releases-111111111111"
+        "government-data-releases-111111111111"
     );
     let shown = format!("{}{}", r, cli::show(&paths).unwrap());
     assert!(
@@ -806,7 +804,7 @@ fn the_same_origin_takes_a_ca_file_and_keeps_its_sequence() {
     let err = switch_given(&paths, &here, BY_HAND, &Given::default()).unwrap_err();
     assert!(err.contains("already uses"), "{err}");
     let given = Given {
-        ca_file: Some(Some("/etc/quality-data/https-ca.pem".into())),
+        ca_file: Some(Some("/etc/government-data/https-ca.pem".into())),
         ..Given::default()
     };
     switch_given(&paths, &here, BY_HAND, &given).unwrap();
@@ -814,7 +812,7 @@ fn the_same_origin_takes_a_ca_file_and_keeps_its_sequence() {
     assert!(now.same_place(&here));
     assert_eq!(
         config.origin.ca_file.as_deref(),
-        Some(std::path::Path::new("/etc/quality-data/https-ca.pem"))
+        Some(std::path::Path::new("/etc/government-data/https-ca.pem"))
     );
     assert_eq!(
         std::fs::read_to_string(paths.index_seen()).unwrap(),

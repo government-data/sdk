@@ -32,7 +32,7 @@ fn backup(dir: &Path) {
     std::fs::create_dir_all(dir.join("modules/core/keys/ca")).unwrap();
     std::fs::write(dir.join("globals.sql"), b"CREATE ROLE qd;\n").unwrap();
     let big: Vec<u8> = (0..2500u32).flat_map(|i| i.to_le_bytes()).collect();
-    std::fs::write(dir.join("quality_data.dump"), &big).unwrap();
+    std::fs::write(dir.join("government_data.dump"), &big).unwrap();
     std::fs::write(dir.join("orchestrator.dump"), b"PGDMP small").unwrap();
     std::fs::write(dir.join("modules/core/keys/ca/ca.key"), b"-----KEY-----").unwrap();
     std::fs::set_permissions(
@@ -41,7 +41,7 @@ fn backup(dir: &Path) {
     )
     .unwrap();
     std::fs::write(dir.join("modules.json"), b"").unwrap();
-    std::fs::write(dir.join("databases"), b"orchestrator\nquality_data\n").unwrap();
+    std::fs::write(dir.join("databases"), b"orchestrator\ngovernment_data\n").unwrap();
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_backup_goes_up_sealed_in_parts_and_comes_back_whole() {
     assert_eq!(m.key_id, key.id());
     for f in [
         "globals.sql",
-        "quality_data.dump",
+        "government_data.dump",
         "orchestrator.dump",
         "modules/core/keys/ca/ca.key",
         "modules.json",
@@ -405,7 +405,7 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
     copy::upload(
         store.as_ref(),
         &key,
-        "quality-data",
+        "government-data",
         &paths.backups_dir().join(&old),
         &old,
         &about(),
@@ -444,7 +444,7 @@ fn doctor_warns_without_a_target_when_stale_or_unreachable() {
     copy::upload(
         store.as_ref(),
         &key,
-        "quality-data",
+        "government-data",
         &paths.backups_dir().join(&new),
         &new,
         &about(),
@@ -517,16 +517,16 @@ fn a_copy_of_another_version_or_other_modules_is_refused() {
 #[test]
 fn the_core_one_shots_run_as_install_sh_runs_them() {
     let cmd = remote_restore::oneshot(
-        Path::new("/opt/quality-data"),
+        Path::new("/opt/government-data"),
         "app-machine",
         &["--name", "qd-master", "--dir", "/run/qd-node"],
     );
     assert_eq!(
         cmd.line(),
-        "docker compose --project-name core --env-file /opt/quality-data/core/.env \
-         --file /opt/quality-data/core/current/infra/postgres/docker-compose.yml \
-         --file /opt/quality-data/core/current/infra/postgres/tls.yml \
-         --file /opt/quality-data/core/current/infra/postgres/app-machine.yml \
+        "docker compose --project-name core --env-file /opt/government-data/core/.env \
+         --file /opt/government-data/core/current/infra/postgres/docker-compose.yml \
+         --file /opt/government-data/core/current/infra/postgres/tls.yml \
+         --file /opt/government-data/core/current/infra/postgres/app-machine.yml \
          --profile app-machine run --rm --no-deps app-machine --name qd-master --dir /run/qd-node"
     );
 }

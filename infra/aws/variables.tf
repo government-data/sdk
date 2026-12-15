@@ -5,9 +5,9 @@ variable "region" {
 }
 
 variable "project" {
-  description = "Prefix of every resource. `quality-data` keeps it apart from the orchestrator's existing `orquestador-*` resources in the same account."
+  description = "Prefix of every resource. `government-data` keeps it apart from the orchestrator's existing `orquestador-*` resources in the same account."
   type        = string
-  default     = "quality-data"
+  default     = "government-data"
 }
 
 variable "modules" {
@@ -269,6 +269,6 @@ variable "budget_emails" {
 variable "budget_project_tag" {
   description = "The budget counts only costs tagged Project=<this> (the cost allocation tag is turned on by budget.tf). null: the whole account."
   type        = string
-  default     = "quality-data"
+  default     = "government-data"
   nullable    = true
 }

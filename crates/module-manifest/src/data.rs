@@ -110,7 +110,7 @@ pub enum Backup {
     Replica,
 }
 
-/// A file under the module's directory (`/opt/quality-data/<module>/`).
+/// A file under the module's directory (`/opt/government-data/<module>/`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Key {
     /// Relative to the module's directory.

@@ -25,9 +25,9 @@ is copied to `~/.local/state/qd-dev/directory/ca.crt` (the core's
 | Setting | Value |
 | --- | --- |
 | URL | `ldaps://10.80.0.1:636`, or `ldap://10.80.0.1:389` with StartTLS |
-| Bind DN | `CN=svc-qd,OU=Servicios,OU=QualityData,DC=confiar,DC=test` |
-| Base DN | `OU=QualityData,DC=confiar,DC=test` |
-| Admin groups | `CN=QD-Admins,OU=Grupos,OU=QualityData,DC=confiar,DC=test` |
+| Bind DN | `CN=svc-qd,OU=Servicios,OU=GovernmentData,DC=confiar,DC=test` |
+| Base DN | `OU=GovernmentData,DC=confiar,DC=test` |
+| Admin groups | `CN=QD-Admins,OU=Grupos,OU=GovernmentData,DC=confiar,DC=test` |
 | Filter | the default (`objectClass=user`, UPN or `mail`) |
 
 ## The seed

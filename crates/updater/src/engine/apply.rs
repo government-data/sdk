@@ -108,7 +108,7 @@ pub(super) fn apply(
     }
 }
 
-/// The version quality-data answers once `target` is up.
+/// The version government-data answers once `target` is up.
 fn core_version(target: &Target) -> &str {
     crate::state::core_version(&target.version, &target.modules)
 }

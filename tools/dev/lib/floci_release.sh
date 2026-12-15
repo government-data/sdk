@@ -177,17 +177,17 @@ EOF
 
 # The agent the version ships (gap 6: the installed agents replace
 # themselves with it): QD_DEV_AGENT_BINARY, or the one `release.sh agent`
-# built on the master ($FD/agent/x86_64/quality-data-agent, a Linux build
+# built on the master ($FD/agent/x86_64/government-data-agent, a Linux build
 # for the guests). None: the version ships no agent.
 floci_agent_section() {
-  local bin="${QD_DEV_AGENT_BINARY:-$FD/agent/x86_64/quality-data-agent}" v
+  local bin="${QD_DEV_AGENT_BINARY:-$FD/agent/x86_64/government-data-agent}" v
   if [ ! -s "$bin" ]; then
     say "floci: no agent at $bin: the version ships none (release.sh agent builds one)" >&2
     return
   fi
   v="$(sed -n 's/^version = "\(.*\)"/\1/p' "$SDK/crates/agent/Cargo.toml" | head -1)"
-  cp "$bin" "$MADE/quality-data-agent-x86_64"
-  printf '\n[agent]\nversion = "%s"\n\n[agent.binaries]\nx86_64 = "quality-data-agent-x86_64"\n' "$v" >>"$TOML"
+  cp "$bin" "$MADE/government-data-agent-x86_64"
+  printf '\n[agent]\nversion = "%s"\n\n[agent.binaries]\nx86_64 = "government-data-agent-x86_64"\n' "$v" >>"$TOML"
 }
 
 # cmd_floci_publish [VERSION]: the version made from the checkouts (made now
@@ -256,7 +256,7 @@ FLOCI_BUCKET2=qd-dev-releases-2
 FLOCI_KEY2=alias/qd-dev-index-2
 FLOCI_ORIGIN2_TRUST="arn:aws:rolesanywhere:$FLOCI_REGION:$FLOCI_ACCOUNT:trust-anchor/qd-dev-2"
 FLOCI_ORIGIN2_PROFILE="arn:aws:rolesanywhere:$FLOCI_REGION:$FLOCI_ACCOUNT:profile/qd-dev-2"
-FLOCI_ORIGIN2_ROLE="arn:aws:iam::$FLOCI_ACCOUNT:role/quality-data-installation"
+FLOCI_ORIGIN2_ROLE="arn:aws:iam::$FLOCI_ACCOUNT:role/government-data-installation"
 
 floci_second_origin() { # [--same-key]: the bucket, the key and $FD/index-key-2.pem
   floci_aws s3api head-bucket --bucket "$FLOCI_BUCKET2" >/dev/null 2>&1 ||

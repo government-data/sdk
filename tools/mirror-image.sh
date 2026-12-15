@@ -10,14 +10,14 @@
 #                 registry is used as it is, without logging in: a local one
 #                 to try the copy)
 #   defaults:     the agent's helper image, busybox 1.37.0, into
-#                 quality-data/tools/busybox:1.37.0
+#                 government-data/tools/busybox:1.37.0
 #
 # Needs docker with buildx and, for ECR, the AWS CLI (AWS_PROFILE honoured).
 set -euo pipefail
 
 registry=${1:?usage: tools/mirror-image.sh <registry> [<source@sha256:...> <repository> <tag>]}
 source=${2:-docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec}
-repository=${3:-quality-data/tools/busybox}
+repository=${3:-government-data/tools/busybox}
 tag=${4:-1.37.0}
 
 digest=${source##*@}

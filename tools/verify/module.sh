@@ -101,7 +101,7 @@ digest() { # IMAGE: its reference by digest, with its registry's host, as the in
 
 lake_compose() { docker compose --project-name "$LAKEP" --project-directory "$WORK/lake" --env-file "$WORK/lake/.env" "$@"; }
 obs_compose() {
-  local m="$R/opt/quality-data/$OBS"
+  local m="$R/opt/government-data/$OBS"
   sudo -n docker compose --project-name "$OBS" --project-directory "$m/current" \
     --file "$m/current/compose.yml" --env-file "$m/.env" "$@"
 }
@@ -165,10 +165,10 @@ API_VERSION="$(core_agent_call GET /updater/v1/version | jq -r .version)"
 record PASS "the core stand-in answers updater/v1" "$API_VERSION"
 CORE_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$CN-net\").IPAddress}}" "$CN-traefik")"
 # What the installer writes for the agent: the master's name and machine
-# folder; quality-data at the version its API answers.
+# folder; government-data at the version its API answers.
 printf 'INTERNAL_DOMAIN=%s\nQD_MACHINE_DIR=%s\n' "$INTERNAL_DOMAIN" "$WORK/app" >>"$CORE/.env"
-cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
-{"version": "1.4.0", "modules": {"quality-data": {"version": "$API_VERSION", "images": {}}}, "order": ["quality-data"]}
+cat >"$R/var/lib/government-data/updater/installed.json" <<EOF
+{"version": "1.4.0", "modules": {"government-data": {"version": "$API_VERSION", "images": {}}}, "order": ["government-data"]}
 EOF
 mkdir -p "$LOGS"
 agent() { # ARGS: module_offline as root, its output kept for the log search
@@ -266,7 +266,7 @@ for _ in $(seq 600); do
 done
 wait "$ADD" && record PASS "add observability ($GRAFANA_REF)" ||
   { record FAIL "add observability" "$(tail -3 "$LOGS/agent")"; exit 1; }
-MOD="$R/opt/quality-data/$OBS"
+MOD="$R/opt/government-data/$OBS"
 env_of() { sudo -n sed -n "s/^$1=//p" "$MOD/.env" | tail -1; }
 expect "the stores' buckets in .env" "qd-store-observability-logs qd-store-observability-metrics" \
   "$(env_of QD_LAKE_STORE_LOGS) $(env_of QD_LAKE_STORE_METRICS)"
@@ -334,7 +334,7 @@ sudo -n "$EXAMPLES/update_offline" --root "$R" --api "$API_URL" --connect "127.0
   record PASS "update to 1.4.1, observability 0.1.1" "$(tail -1 "$LOGS/agent")" ||
   record FAIL "update to 1.4.1, observability 0.1.1" "$(tail -3 "$LOGS/agent")"
 expect "installed.json" "1.4.1 0.1.1" \
-  "$(sudo -n jq -r '"\(.version) \(.modules.observability.version)"' "$R/var/lib/quality-data/updater/installed.json")"
+  "$(sudo -n jq -r '"\(.version) \(.modules.observability.version)"' "$R/var/lib/government-data/updater/installed.json")"
 expect "Grafana after the update attempt" 200 "$(core_web /grafana/api/health -o /dev/null -w '%{http_code}')"
 expect "Grafana's volume kept after the update attempt" invented "$(docker run --rm -v "${OBS}_grafana-data:/g:ro" "$ALPINE" cat /g/qs-verify-marker)"
 [ "$(secret lake-store-logs-access-key)" = "$LOGS_AK" ] && [ "$(env_of QD_LAKE_STORE_LOGS)" = qd-store-observability-logs ] &&

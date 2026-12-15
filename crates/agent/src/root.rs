@@ -1,5 +1,5 @@
 //! `qd` runs as root (the qd battery, 2026-12-11): it reads the
-//! installation's keys and certificates under `/etc/quality-data` (0600,
+//! installation's keys and certificates under `/etc/government-data` (0600,
 //! root's), drives Docker and writes the agent's state. Run by another
 //! user every command failed somewhere in the middle, each with its own
 //! error; now it stops before doing anything, says to run it with `sudo`

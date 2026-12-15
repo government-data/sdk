@@ -232,7 +232,9 @@ mod tests {
         let body = format!(r#"{{"imageDetails":[{{"imageDigest":"{digest}"}}]}}"#);
         aws.answer("POST /", 200, body.as_bytes());
         let ecr = Ecr::new(account(&aws));
-        assert!(ecr.has_image("1", "quality-data/q/api", &digest).unwrap());
+        assert!(ecr
+            .has_image("1", "government-data/q/api", &digest)
+            .unwrap());
         let sent = aws.sent.borrow();
         assert_eq!(
             sent[0].header("x-amz-target"),
@@ -241,7 +243,7 @@ mod tests {
         let asked: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
         assert_eq!(
             asked,
-            json!({"registryId": "1", "repositoryName": "quality-data/q/api",
+            json!({"registryId": "1", "repositoryName": "government-data/q/api",
                    "imageIds": [{"imageDigest": digest}]})
         );
 

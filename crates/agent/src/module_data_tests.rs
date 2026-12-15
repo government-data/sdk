@@ -41,7 +41,7 @@ impl Runner for Rc<Cp> {
 }
 
 /// The agent's helper image.
-const HELPER: &str = "r/quality-data/tools/busybox@sha256:b0b";
+const HELPER: &str = "r/government-data/tools/busybox@sha256:b0b";
 
 /// What `docker inspect` says of the stopped `api` container.
 const INSPECT: &str = r#"[{"Id":"c0ffee","Image":"sha256:1ma6e",
@@ -63,15 +63,15 @@ const MANIFEST: &str = "name: core\nversion: 1.3.0\ndata:\n  databases:\n    \
     - { name: catalog, service: api, path: /var/lib/dolt }\n  keys:\n    \
     - { path: secrets/a.key }\n    - { path: tmp/cache, critical: false }\n";
 
-/// quality-data installed with `MANIFEST` and its key; the adapter with a
+/// government-data installed with `MANIFEST` and its key; the adapter with a
 /// runner that writes `archive`.
 fn installed(r: &Path, archive: Vec<u8>) -> (ModuleData, Rc<Cp>) {
-    let module = r.join("opt/quality-data/core");
+    let module = r.join("opt/government-data/core");
     std::fs::create_dir_all(module.join("current")).unwrap();
     std::fs::create_dir_all(module.join("secrets")).unwrap();
     std::fs::write(module.join("current/module.yaml"), MANIFEST).unwrap();
     std::fs::write(module.join("secrets/a.key"), "key bytes").unwrap();
-    let record = r.join("var/lib/quality-data/updater/installed.json");
+    let record = r.join("var/lib/government-data/updater/installed.json");
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     let json = r#"{"version":"1.3.0","modules":{},"order":["core"]}"#;
     std::fs::write(&record, json).unwrap();
@@ -89,7 +89,7 @@ fn installed(r: &Path, archive: Vec<u8>) -> (ModuleData, Rc<Cp>) {
 }
 
 fn backup_dir(r: &Path) -> PathBuf {
-    let dir = r.join("var/lib/quality-data/backups/20261121T120000000Z");
+    let dir = r.join("var/lib/government-data/backups/20261121T120000000Z");
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -150,7 +150,7 @@ fn a_volume_backed_up_by_a_replica_is_not_copied() {
         "path: /var/lib/dolt }",
         "path: /var/lib/dolt, backup: replica }",
     );
-    let file = r.join("opt/quality-data/core/current/module.yaml");
+    let file = r.join("opt/government-data/core/current/module.yaml");
     std::fs::write(file, manifest).unwrap();
     // The key only: the volume is neither copied nor listed.
     assert_eq!(
@@ -173,7 +173,7 @@ fn a_replicated_volume_with_no_replica_is_copied_and_listed() {
         "path: /var/lib/dolt }",
         "path: /var/lib/dolt, backup: replica }",
     );
-    let file = r.join("opt/quality-data/core/current/module.yaml");
+    let file = r.join("opt/government-data/core/current/module.yaml");
     std::fs::write(file, manifest).unwrap();
     let named = |module: &str, volume: &str| Replica {
         module: module.into(),
@@ -233,7 +233,7 @@ fn a_piece_that_cannot_be_backed_up_whole_is_no_backup() {
         .unwrap_err();
     assert!(err.contains("holds nothing"), "{err}");
     let (data, _) = installed(&r, archive());
-    std::fs::remove_file(r.join("opt/quality-data/core/secrets/a.key")).unwrap();
+    std::fs::remove_file(r.join("opt/government-data/core/secrets/a.key")).unwrap();
     let err = data
         .back_up_into(&dir, &["quality".into()], &[])
         .unwrap_err();
@@ -247,7 +247,7 @@ fn a_restore_puts_back_each_key_and_extracts_each_volume_s_archive_in() {
     let dir = backup_dir(&r);
     let (data, cp) = installed(&r, archive());
     data.back_up_into(&dir, &["quality".into()], &[]).unwrap();
-    let key = r.join("opt/quality-data/core/secrets/a.key");
+    let key = r.join("opt/government-data/core/secrets/a.key");
     std::fs::write(&key, "changed").unwrap();
     data.restore(&dir).unwrap();
     assert_eq!(std::fs::read_to_string(&key).unwrap(), "key bytes");
@@ -260,7 +260,7 @@ fn a_restore_puts_back_each_key_and_extracts_each_volume_s_archive_in() {
     assert_eq!(
         line,
         "docker run --rm --interactive --network none --user 0:0 --volumes-from c0ffee \
-         --entrypoint tar r/quality-data/tools/busybox@sha256:b0b -x -f - -C /var/lib"
+         --entrypoint tar r/government-data/tools/busybox@sha256:b0b -x -f - -C /var/lib"
     );
     assert_eq!(
         ran[copy].stdin.as_deref(),
@@ -288,7 +288,7 @@ fn a_volume_is_emptied_by_the_helper_image_through_its_container_s_mounts_first(
     assert_eq!(
         lines[2],
         "docker run --rm --network none --user 0:0 --volumes-from c0ffee \
-         --entrypoint find r/quality-data/tools/busybox@sha256:b0b /var/lib/dolt -mindepth 1 -delete"
+         --entrypoint find r/government-data/tools/busybox@sha256:b0b /var/lib/dolt -mindepth 1 -delete"
     );
     assert!(
         lines[3].contains(" --volumes-from c0ffee --entrypoint tar ")
@@ -343,7 +343,7 @@ fn a_critical_generated_secret_is_a_key_restored_with_mode_0400() {
     let r = root("generated");
     let dir = backup_dir(&r);
     let (data, _) = installed(&r, archive());
-    let module = r.join("opt/quality-data/core");
+    let module = r.join("opt/government-data/core");
     let text = format!(
         "{MANIFEST}secrets:\n  generate:\n    - {{ name: secret-key }}\n    \
          - {{ name: scratch-key, critical: false }}\n"
@@ -375,7 +375,7 @@ fn a_restored_key_in_place_keeps_its_mode() {
     let r = root("kept-mode");
     let dir = backup_dir(&r);
     let (data, _) = installed(&r, archive());
-    let key = r.join("opt/quality-data/core/secrets/a.key");
+    let key = r.join("opt/government-data/core/secrets/a.key");
     data.back_up_into(&dir, &["quality".into()], &[]).unwrap();
     std::fs::write(&key, "changed").unwrap();
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o440)).unwrap();
@@ -399,7 +399,7 @@ fn a_role_s_volume_is_never_copied_here_and_its_machines_dumps_are_listed() {
             "path: /var/lib/dolt, backup: replica }"
         )
     );
-    let file = r.join("opt/quality-data/core/current/module.yaml");
+    let file = r.join("opt/government-data/core/current/module.yaml");
     std::fs::write(file, manifest).unwrap();
     let dump = [Replica {
         module: "core".into(),

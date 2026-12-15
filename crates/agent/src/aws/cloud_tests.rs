@@ -48,7 +48,7 @@ fn cloud(aws: &FakeAws, name: &str) -> (AwsCloud, Recorder) {
         packages_dir,
         puller: Box::new(recorder.clone()),
         tools: vec![format!(
-            "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/tools/busybox@sha256:{}",
+            "1.dkr.ecr.us-east-1.amazonaws.com/government-data/tools/busybox@sha256:{}",
             "c".repeat(64)
         )],
     };

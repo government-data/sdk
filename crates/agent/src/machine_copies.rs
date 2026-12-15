@@ -2,7 +2,7 @@
 //! ruling C1): a module's containers run as its `secrets.uid` (decision
 //! 0009) and cannot read the core's machine directory (its `node`'s user,
 //! `0700`), so the agent copies the two files every module reads into
-//! `/opt/quality-data/<module>/machine/`, which the module's `.env` names
+//! `/opt/government-data/<module>/machine/`, which the module's `.env` names
 //! as `QD_MACHINE_DIR`:
 //!
 //! - `ca.crt`, mode `0444`, and `machine.pem` (the certificate then the
@@ -34,7 +34,7 @@ pub const OPTIONAL: [(&str, u32); 2] = [("revoked-serials", 0o444), ("revoked-be
 /// The copy's folder's name in a module's folder.
 pub const DIR: &str = "machine";
 
-/// The modules' copies under `/opt/quality-data`.
+/// The modules' copies under `/opt/government-data`.
 #[derive(Debug, Clone)]
 pub struct MachineCopies {
     install: PathBuf,
@@ -51,7 +51,7 @@ impl MachineCopies {
         }
     }
 
-    /// `/opt/quality-data/<module>/machine`.
+    /// `/opt/government-data/<module>/machine`.
     pub fn dir(&self, module: &str) -> PathBuf {
         self.install.join(module).join(DIR)
     }

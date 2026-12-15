@@ -6,7 +6,7 @@
 //! given (`qd backup remote set`, `qd backup key import`) and the service
 //! stopped. Then, under the agent's lock:
 //!
-//! 1. the copy is read back into `/var/lib/quality-data/backups/NAME/`,
+//! 1. the copy is read back into `/var/lib/government-data/backups/NAME/`,
 //!    every part's seal and every file's SHA-256 checked; a copy of
 //!    another version or other modules is refused before anything stops;
 //! 2. every module is stopped; the roles of the copy's `globals.sql` are

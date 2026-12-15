@@ -50,9 +50,9 @@ impl ImagePuller for Recorder {
 
 #[test]
 fn every_image_is_pulled_once_from_the_registry() {
-    let api = format!("{HOST}/quality-data/core/api@sha256:{}", digest('a'));
+    let api = format!("{HOST}/government-data/core/api@sha256:{}", digest('a'));
     let server = format!(
-        "{HOST}/quality-data/orchestrator/api@sha256:{}",
+        "{HOST}/government-data/orchestrator/api@sha256:{}",
         digest('b')
     );
     let o = offer(&[
@@ -68,8 +68,11 @@ fn every_image_is_pulled_once_from_the_registry() {
 
 #[test]
 fn the_agent_s_own_images_are_pulled_with_the_version_s_from_the_registry_only() {
-    let api = format!("{HOST}/quality-data/core/api@sha256:{}", digest('a'));
-    let helper = format!("{HOST}/quality-data/tools/busybox@sha256:{}", digest('c'));
+    let api = format!("{HOST}/government-data/core/api@sha256:{}", digest('a'));
+    let helper = format!(
+        "{HOST}/government-data/tools/busybox@sha256:{}",
+        digest('c')
+    );
     let o = offer(&[("core", "api", api.clone())]);
     let r = Recorder::default();
     pull_all(&o, std::slice::from_ref(&helper), &auth(), &r).unwrap();

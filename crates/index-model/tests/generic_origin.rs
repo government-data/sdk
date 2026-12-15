@@ -23,9 +23,9 @@ fn legacy() -> Origin {
 
 fn https() -> ReleaseOrigin {
     ReleaseOrigin {
-        url: "https://releases.example.org/quality-data".into(),
+        url: "https://releases.example.org/government-data".into(),
         auth: "none".into(),
-        registry: "registry.example.org:5000/quality-data".into(),
+        registry: "registry.example.org:5000/government-data".into(),
         registry_auth: String::new(),
         registry_username: String::new(),
         region: None,
