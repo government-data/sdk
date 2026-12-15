@@ -97,6 +97,12 @@ commands:
             the agent's certificate only, when due (less than 30 days
             left), or now with --force; refused while the service runs
             (stop it first) or an update is under way
+  renew --enrolment
+            the enrolment certificate (Roles Anywhere's) from the
+            enrolment service now, with a new key, proved by the current
+            certificate (decision 0035); the running service does it
+            itself at two thirds of the certificate's life and takes this
+            as a request at its next round
   module add|remove NAME
             add a module of the installed platform version (its required
             capabilities met; route, menu entry, health), or remove one

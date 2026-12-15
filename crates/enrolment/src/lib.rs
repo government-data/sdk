@@ -7,6 +7,7 @@
 
 pub mod gate;
 pub mod record;
+mod renew;
 pub mod service;
 pub mod store;
 pub use agent::code::key_sha256 as index_key_sha256;

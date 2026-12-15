@@ -1,7 +1,9 @@
 //! The enrolment service's two calls the installer makes through the agent
 //! (decision 0035, `docs/enrolment-api.md`): `/v1/redeem` (the token gives
 //! the installation code) and `/v1/certificate` (the token and this
-//! server's request give its certificate, then kept beside its key).
+//! server's request give its certificate, then kept beside its key). The
+//! service's address is kept beside them (`service-url`) for the agent's
+//! renewal ([`crate::enrol_renew`]).
 
 use std::time::Duration;
 
@@ -35,7 +37,7 @@ impl std::fmt::Display for Refused {
 
 /// POST `body` to `url` + `path`; the JSON answer, or why not. 429 and 5xx
 /// are tried again (three times, 10 and 30 seconds apart).
-fn post(url: &str, path: &str, body: &Value) -> Result<Value, Refused> {
+pub(crate) fn post(url: &str, path: &str, body: &Value) -> Result<Value, Refused> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(60)))
@@ -155,6 +157,10 @@ pub fn certificate(
         ));
     }
     crate::enrol::write_replacing(&paths.certificate(), pem.as_bytes())?;
+    crate::enrol::write_replacing(
+        &crate::enrol_renew::service_url_file(paths),
+        format!("{}\n", url.trim_end_matches('/')).as_bytes(),
+    )?;
     Ok(v["serial"].as_str().unwrap_or_default().to_string())
 }
 

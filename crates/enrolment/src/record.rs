@@ -28,7 +28,7 @@ impl Status {
 }
 
 /// A certificate the service (or a person, offline) issued.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issued {
     /// Unix seconds.
     pub at: i64,
@@ -42,6 +42,13 @@ pub struct Issued {
     /// Unix seconds.
     pub not_after: i64,
     pub certificate_pem: String,
+    /// The serial of the certificate whose holder asked for this one
+    /// (`/v1/renew`); none when a token or a person gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewal_of: Option<String>,
+    /// When `qsdk revoke` listed it (Unix seconds): it renews nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<i64>,
 }
 
 /// One use of the token: when and from where.

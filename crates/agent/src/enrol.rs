@@ -52,15 +52,20 @@ pub fn run(paths: &Paths, installation: &str) -> Result<Enrolled, String> {
         write_private(&key_file, pem.as_bytes())?;
         (key, true)
     };
-    let request = RequestBuilder::new(installation_subject(installation)?, &key)
-        .and_then(|b| b.build::<DerSignature>())
-        .map_err(|e| format!("could not build the certificate request: {e}"))?;
-    let request_pem = request.to_pem(LineEnding::LF).map_err(|e| e.to_string())?;
+    let request_pem = request_pem(installation, &key)?;
     write_replacing(&paths.certificate_request(), request_pem.as_bytes())?;
     Ok(Enrolled {
         request_pem,
         new_key,
     })
+}
+
+/// A certificate request of `key` for `installation`, as PEM.
+pub fn request_pem(installation: &str, key: &SigningKey) -> Result<String, String> {
+    let request = RequestBuilder::new(installation_subject(installation)?, key)
+        .and_then(|b| b.build::<DerSignature>())
+        .map_err(|e| format!("could not build the certificate request: {e}"))?;
+    request.to_pem(LineEnding::LF).map_err(|e| e.to_string())
 }
 
 /// An installation's subject: OU `installation`, CN its id.

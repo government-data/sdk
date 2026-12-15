@@ -17,6 +17,7 @@ pub mod configuration;
 pub mod credentials;
 pub mod doctor;
 pub mod enrol;
+pub mod enrol_renew;
 pub mod enrol_service;
 #[cfg(test)]
 mod fake_exec;

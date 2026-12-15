@@ -1,5 +1,5 @@
-//! The enrolment service's four calls (decision 0035, `docs/enrolment-api.md`):
-//! register, verify, redeem, certificate. Pure of transport: the HTTP
+//! The enrolment service's calls (decision 0035, `docs/enrolment-api.md`):
+//! register, verify, redeem, certificate, and renew (`renew.rs`). Pure of transport: the HTTP
 //! layer (Lambda or local server) gives the path, the body, the caller's
 //! address and the time; the ports give the records, the CA, the mail and
 //! the download gate.
@@ -29,6 +29,16 @@ pub trait Issuer {
     fn check(&self, csr_pem: &str) -> Result<(String, String), String>;
     /// Sign the request.
     fn issue(&self, csr_pem: &str) -> Result<IssuedCert, String>;
+    /// A certificate presented by its holder (`/v1/renew`): issued by this
+    /// CA and valid at `now`, and `signature` (DER) of `message` made with
+    /// its key. Its installation, serial and key's SHA-256.
+    fn presented(
+        &self,
+        certificate_pem: &str,
+        message: &[u8],
+        signature: &[u8],
+        now: i64,
+    ) -> Result<(String, String, String), String>;
 }
 
 /// Sends the registration's code.
@@ -85,6 +95,8 @@ pub struct Limits {
     pub code_tries: u32,
     /// A self-registered token's life, seconds.
     pub token_seconds: i64,
+    /// Renewals of one installation in 30 days.
+    pub renewals_per_month: usize,
 }
 
 impl Default for Limits {
@@ -95,6 +107,7 @@ impl Default for Limits {
             code_seconds: 600,
             code_tries: 5,
             token_seconds: 86_400,
+            renewals_per_month: 3,
         }
     }
 }
@@ -137,14 +150,14 @@ pub struct Answer {
 
 /// A refusal on its way to an [`Answer`].
 #[derive(Debug, Clone, PartialEq)]
-struct Refusal {
-    status: u16,
+pub(crate) struct Refusal {
+    pub(crate) status: u16,
     error: &'static str,
     message: String,
     extra: Option<(&'static str, Value)>,
 }
 
-fn refuse(status: u16, error: &'static str, message: impl Into<String>) -> Refusal {
+pub(crate) fn refuse(status: u16, error: &'static str, message: impl Into<String>) -> Refusal {
     Refusal {
         status,
         error,
@@ -153,7 +166,7 @@ fn refuse(status: u16, error: &'static str, message: impl Into<String>) -> Refus
     }
 }
 
-fn internal(e: impl std::fmt::Display) -> Refusal {
+pub(crate) fn internal(e: impl std::fmt::Display) -> Refusal {
     refuse(
         503,
         "unavailable",
@@ -161,7 +174,7 @@ fn internal(e: impl std::fmt::Display) -> Refusal {
     )
 }
 
-type Outcome = Result<(Value, Value), Refusal>;
+pub(crate) type Outcome = Result<(Value, Value), Refusal>;
 
 impl Service<'_> {
     /// Answer `POST path` with `body`.
@@ -177,6 +190,7 @@ impl Service<'_> {
                     "/v1/verify" => self.verify(call, &v),
                     "/v1/redeem" => self.token_call(call, &v, false),
                     "/v1/certificate" => self.token_call(call, &v, true),
+                    "/v1/renew" => self.renew_call(call, &v),
                     _ => Err(refuse(404, "not_found", "no such call")),
                 },
             }
@@ -206,7 +220,7 @@ impl Service<'_> {
         }
     }
 
-    fn text<'v>(v: &'v Value, name: &str) -> Result<&'v str, Refusal> {
+    pub(crate) fn text<'v>(v: &'v Value, name: &str) -> Result<&'v str, Refusal> {
         v.get(name).and_then(Value::as_str).ok_or_else(|| {
             refuse(
                 400,
@@ -579,6 +593,7 @@ impl Service<'_> {
                 key_sha256: key.clone(),
                 not_after: issued.not_after,
                 certificate_pem: issued.certificate_pem.clone(),
+                ..Default::default()
             });
             Ok(true)
         })
@@ -605,18 +620,8 @@ impl Service<'_> {
     }
 }
 
-fn answer_certificate(i: &Installation, event: &str) -> (Value, Value) {
-    let c = i
-        .current()
-        .cloned()
-        .unwrap_or_else(|| crate::record::Issued {
-            at: 0,
-            from: String::new(),
-            serial: String::new(),
-            key_sha256: String::new(),
-            not_after: 0,
-            certificate_pem: String::new(),
-        });
+pub(crate) fn answer_certificate(i: &Installation, event: &str) -> (Value, Value) {
+    let c = i.current().cloned().unwrap_or_default();
     let not_after = chrono::DateTime::from_timestamp(c.not_after, 0)
         .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
         .unwrap_or_default();

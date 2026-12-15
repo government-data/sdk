@@ -155,6 +155,29 @@ pub fn now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
+/// Each serial's certificate marked revoked on its installation's record.
+fn mark_revoked(
+    store: &dyn Store,
+    serials: &[x509_cert::serial_number::SerialNumber],
+) -> Result<(), String> {
+    for serial in serials {
+        let hex = pki::serial_hex(serial);
+        let Some(id) = store.by_serial(&hex)? else {
+            continue;
+        };
+        modify(store, &id, |i| {
+            let mut changed = false;
+            for c in i.certificates.iter_mut().filter(|c| c.serial == hex) {
+                changed |= c.revoked_at.is_none();
+                c.revoked_at.get_or_insert(now());
+            }
+            Ok(changed)
+        })?;
+        eprintln!("recorded  {hex} revoked on {id}");
+    }
+    Ok(())
+}
+
 /// `ca init`: the CA certificate, self-signed by the KMS key (or a key file).
 pub fn ca_init(args: &Args) -> Result<(), String> {
     let side = Side::new(args)?;
@@ -230,6 +253,7 @@ pub fn sign_enrolment(args: &Args) -> Result<(), String> {
                     key_sha256: signed.key_sha256.clone(),
                     not_after: signed.not_after,
                     certificate_pem: signed.certificate_pem.clone(),
+                    ..Issued::default()
                 });
                 Ok(true)
             })?;
@@ -325,6 +349,9 @@ pub fn revoke(args: &Args) -> Result<(), String> {
         modify(&store, &id, |i| {
             i.status = Status::Revoked;
             i.revoked_at = Some(now());
+            for c in &mut i.certificates {
+                c.revoked_at.get_or_insert(now());
+            }
             i.token_sha256.clear();
             i.note = Some(match &i.note {
                 Some(n) => format!("{n}; {reason}"),
@@ -337,6 +364,9 @@ pub fn revoke(args: &Args) -> Result<(), String> {
         }
         let n = side.write_gate(&store)?;
         eprintln!("installation {id} revoked; the download gate lets {n} in");
+    } else if side.get("table", "enrolment_table").is_some() {
+        // A serial revoked alone renews nothing more (/v1/renew reads it).
+        mark_revoked(&side.store()?, &serials)?;
     }
     if !serials.is_empty() {
         let place = match side.get("crl", "enrolment_crl_location") {
@@ -817,6 +847,20 @@ fn show(side: &Side<'_>, store: &dyn Store, id: &str, as_json: bool) -> Result<(
             when(c.not_after),
             &c.key_sha256[..c.key_sha256.len().min(16)]
         );
+        if let Some(previous) = &c.renewal_of {
+            println!("              renewal of serial {previous}");
+        }
+        if let Some(at) = c.revoked_at {
+            println!("              revoked {}", when(at));
+        }
+    }
+    let renewals = i
+        .certificates
+        .iter()
+        .filter(|c| c.renewal_of.is_some())
+        .count();
+    if renewals > 0 {
+        println!("renewals      {renewals} (by the agent, with its certificate)");
     }
     println!(
         "downloads from {}",

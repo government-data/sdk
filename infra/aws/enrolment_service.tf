@@ -143,11 +143,6 @@ resource "aws_sns_topic_subscription" "enrolment_alerts" {
   endpoint  = each.value
 }
 
-resource "aws_sesv2_email_identity" "enrolment" {
-  count          = var.enrolment_mail_domain == "" ? 0 : 1
-  email_identity = var.enrolment_mail_domain
-}
-
 # --- the downloads trail: S3 reads of the release bucket ------------------------------
 
 resource "aws_s3_bucket" "downloads_trail" {
@@ -453,7 +448,7 @@ resource "aws_apigatewayv2_integration" "enrolment" {
 }
 
 resource "aws_apigatewayv2_route" "enrolment" {
-  for_each  = local.enrolment_ready ? toset(["register", "verify", "redeem", "certificate"]) : toset([])
+  for_each  = local.enrolment_ready ? toset(["register", "verify", "redeem", "certificate", "renew"]) : toset([])
   api_id    = aws_apigatewayv2_api.enrolment[0].id
   route_key = "POST /v1/${each.key}"
   target    = "integrations/${aws_apigatewayv2_integration.enrolment[0].id}"
