@@ -9,7 +9,7 @@ GitHub OIDC provider they share.
 
 ## The state
 
-Remote, in S3 (`backend.hcl`): bucket `quality-data-terraform-state-<account>`,
+Remote, in S3 (`versions.tf`): bucket `quality-data-terraform-state-<account>`,
 versioned, encrypted, public access blocked, HTTPS only, locked by S3's own
 lock file (`use_lockfile`, Terraform >= 1.10; no DynamoDB table). A person
 makes the bucket once, before the first `init`:
@@ -42,7 +42,7 @@ installations_ca_pem = <<PEM
 -----END CERTIFICATE-----
 PEM
 EOF
-terraform init -backend-config=backend.hcl
+terraform init
 terraform plan -out core.plan
 terraform apply core.plan
 ```
