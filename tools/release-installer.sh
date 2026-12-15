@@ -24,8 +24,12 @@
 # and systemd/ beside it. Beside the tarball, for checking only (not a way
 # to install): government-data-agent-x86_64 and index-key.pem, the tarball's
 # own agent and index key, so their sums can be compared without
-# extracting it. Then release-signing-key.asc, SHA256SUMS of the tarball and
-# those two files, and SHA256SUMS.asc, its detached armored signature.
+# extracting it. And install-government-data.sh, the short bootstrap a
+# person downloads from releases/latest/download/ (packaging/
+# install-government-data.sh with INSTALLER_RELEASE set to VERSION): it
+# downloads this release, checks it and runs its install.sh. Then
+# release-signing-key.asc, SHA256SUMS of the tarball and those three
+# files, and SHA256SUMS.asc, its detached armored signature.
 # Releases up to 1.4.0 also carried a loose install.sh, which cannot run
 # alone; it is no longer written. The signature is then verified in an empty GnuPG home holding
 # only the public key, so a release is never signed by another key. Then:
@@ -85,7 +89,12 @@ tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$out/$name
 install -m 0755 "$agent" "$out/government-data-agent-x86_64"
 install -m 0644 "$index_key" "$out/index-key.pem"
 install -m 0644 "$pubkey" "$out/release-signing-key.asc"
-(cd "$out" && sha256sum "$name.tar.gz" government-data-agent-x86_64 index-key.pem >SHA256SUMS)
+sed "s/^INSTALLER_RELEASE=\"\"/INSTALLER_RELEASE=\"$version\"/" \
+  "$here/packaging/install-government-data.sh" >"$out/install-government-data.sh"
+chmod 0755 "$out/install-government-data.sh"
+grep -q "^INSTALLER_RELEASE=\"$version\"" "$out/install-government-data.sh" ||
+  die "install-government-data.sh does not name the release $version"
+(cd "$out" && sha256sum "$name.tar.gz" government-data-agent-x86_64 index-key.pem install-government-data.sh >SHA256SUMS)
 
 GNUPGHOME=$QD_RELEASE_GNUPGHOME gpg --batch --yes --local-user "$key" \
   --detach-sign --armor --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
