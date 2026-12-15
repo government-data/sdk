@@ -326,13 +326,25 @@ pub fn sha256_of(path: &Path) -> Result<String, String> {
 
 /// `binary version` answers `quality-data-agent …` within [`PREFLIGHT`].
 fn preflight(binary: &Path) -> Result<String, String> {
-    let mut child = std::process::Command::new(binary)
-        .arg("version")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("it does not run here: {e}"))?;
+    let mut tries = 0;
+    let mut child = loop {
+        let spawned = std::process::Command::new(binary)
+            .arg("version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn();
+        match spawned {
+            // Just written: a child another thread forked meanwhile may
+            // still hold it open for writing until it execs (ETXTBSY).
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("it does not run here: {e}")),
+            Ok(child) => break child,
+        }
+    };
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
