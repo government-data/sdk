@@ -178,3 +178,51 @@ The person revoking needs the four CRL actions of the
 `government-data-enrolment-officers` group (`rolesanywhere:ListCrls`, `ImportCrl`,
 `UpdateCrl`, `EnableCrl`): Terraform creates the group, not its members; a
 person adds the people who revoke to it.
+
+## The enrolment service (decision 0035, `enrolment_service*.tf`)
+
+Self-registration (`docs/enrolment-api.md`): a Lambda behind an HTTP API
+(5 requests/s, burst 10), a DynamoDB table, the enrolment CA's key in KMS
+(non-exportable, P-256; only the Lambda and `enrolment_ca_signers` sign), its
+own Roles Anywhere trust anchor beside the offline CA's (the installation
+role trusts both), a CloudTrail trail of the release bucket's reads (S3
+data events, $0.10 per 100,000) and an SNS topic of alerts. It is applied in
+two phases on the same state, after the release side above.
+
+Phase 1, the key and what needs no CA certificate. In `terraform.tfvars`:
+
+```hcl
+enrolment_ca_signers   = ["arn:aws:iam::<account>:root"] # who runs qsdk ca init / revoke
+enrolment_mail_domain  = "government-data.app"          # SES identity (DKIM)
+enrolment_mail_from    = "no-reply@government-data.app"
+enrolment_alert_emails = ["..."]
+```
+
+```bash
+terraform plan -out enrolment-1.plan && terraform apply enrolment-1.plan
+terraform output -json > ~/.config/qsdk/aws.json
+qsdk ca init --out enrolment-ca.pem      # signed in KMS: the key never leaves it
+```
+
+Put the `enrolment_ses_dkim` records in the domain's DNS. SES starts in
+its sandbox (200 mails a day, only to verified addresses): ask AWS for
+production access (SES console → Account dashboard → Request production
+access; a day or so) before entities register.
+
+Phase 2, the service. Build the Lambda, give Terraform the certificate:
+
+```bash
+tools/build-enrol-service.sh            # target/enrol-service/enrol-service.zip
+# terraform.tfvars: enrolment_ca_pem = file("enrolment-ca.pem")
+terraform plan -out enrolment-2.plan && terraform apply enrolment-2.plan
+terraform output -json > ~/.config/qsdk/aws.json
+terraform output -raw enrolment_url     # QD_RELEASE_ENROL_URL for tools/release-installer.sh
+```
+
+`enrolment_reserved_concurrency` (2) fails on an account whose Lambda
+concurrency limit is 10 (new accounts): set it to -1, or ask for a higher
+limit. The Lambda writes the installation role's inline policy
+`installations-gate` itself (not in Terraform); the role's permissions
+boundary keeps it within the role's own policy. The publisher's commands:
+`qsdk installations list|show|ips|quota|unblock|block|gate`, `qsdk token
+renew`, `qsdk revoke --installation ID`.

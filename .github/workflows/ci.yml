@@ -37,11 +37,12 @@ jobs:
             terraform -chdir="$root" init -backend=false -input=false
             terraform -chdir="$root" validate
           done
-      # The lake's machines and the disk rule, against a mock AWS provider.
-      - name: test the test machines
+      # The lake's machines and the disk rule, and the enrolment service's
+      # two phases, against a mock AWS provider.
+      - name: test the test machines and the enrolment service
         run: |
           set -euo pipefail
-          for root in infra/test-installation tools/loadtest/terraform/install; do
+          for root in infra/aws infra/test-installation tools/loadtest/terraform/install; do
             terraform -chdir="$root" test
           done
 
@@ -67,8 +68,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: for f in packaging/install.sh packaging/install_test.sh packaging/install-government-data.sh packaging/install-government-data_test.sh packaging/docker-apt.sh tools/verify/docker-apt.sh tools/release-installer.sh; do bash -n "$f"; done
-      - run: shellcheck -x packaging/install.sh packaging/install_test.sh packaging/install-government-data.sh packaging/install-government-data_test.sh packaging/docker-apt.sh tools/verify/docker-apt.sh tools/release-installer.sh
+      - run: for f in packaging/install.sh packaging/install_test.sh packaging/install-government-data.sh packaging/install-government-data_test.sh packaging/docker-apt.sh tools/verify/docker-apt.sh tools/release-installer.sh tools/build-enrol-service.sh; do bash -n "$f"; done
+      - run: shellcheck -x packaging/install.sh packaging/install_test.sh packaging/install-government-data.sh packaging/install-government-data_test.sh packaging/docker-apt.sh tools/verify/docker-apt.sh tools/release-installer.sh tools/build-enrol-service.sh
       # The installer under --root directories, with fakes: no Docker, no AWS.
       - run: packaging/install_test.sh
       # The one-command bootstrap, with fakes of GitHub and gpg.

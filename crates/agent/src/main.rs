@@ -25,6 +25,9 @@ struct Args {
     force: bool,
     /// After `module`: the action and the module's name.
     rest: Vec<String>,
+    /// `enrol` and `code redeem` with the enrolment service (decision 0035).
+    token_file: Option<String>,
+    enrol_url: Option<String>,
 }
 
 /// The command line read, or how to exit (help, version, a usage error).
@@ -41,6 +44,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
         wait: false,
         force: false,
         rest: Vec::new(),
+        token_file: None,
+        enrol_url: None,
     };
     while let Some(arg) = args.next() {
         // `config init|apply|status` take their own options.
@@ -58,6 +63,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             "--installation" => match args.next() {
                 Some(id) => a.installation = Some(id),
                 None => return Err(usage("--installation needs an id")),
+            },
+            "--token-file" => match args.next() {
+                Some(f) => a.token_file = Some(f),
+                None => return Err(usage("--token-file needs a file")),
+            },
+            "--enrol-url" => match args.next() {
+                Some(u) => a.enrol_url = Some(u),
+                None => return Err(usage("--enrol-url needs the service's URL")),
             },
             "--installed" => match args.next() {
                 Some(v) => a.installed = Some(v),
@@ -92,6 +105,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
                     Some(
                         "module"
                             | "code"
+                            | "token"
                             | "credentials"
                             | "admin-link"
                             | "restore"
@@ -121,7 +135,14 @@ fn main() -> ExitCode {
     }
     let paths = &a.paths;
     match a.command.as_deref() {
-        Some("enrol") => enrol(paths, a.installation.as_deref()),
+        Some("enrol") => match (&a.token_file, &a.enrol_url) {
+            (Some(file), Some(url)) => {
+                enrol_with_token(paths, a.installation.as_deref(), file, url)
+            }
+            (None, None) => enrol(paths, a.installation.as_deref()),
+            _ => usage("enrol: --token-file and --enrol-url go together"),
+        },
+        Some("token") => token(&a.rest),
         Some("config") if a.rest.is_empty() => config(paths),
         Some("config") => configuration(paths, &a.rest),
         Some("check") => match agent::check::run(paths, a.installed.as_deref(), a.download) {
@@ -144,6 +165,9 @@ fn main() -> ExitCode {
         Some("status") => status(paths),
         Some("doctor") => doctor(paths),
         Some("admin-link") => admin_link(paths, &a.rest, a.force),
+        Some("code") if a.rest.first().map(String::as_str) == Some("redeem") => {
+            code_redeem(a.token_file.as_deref(), a.enrol_url.as_deref())
+        }
         Some("code") => code(&a.rest),
         Some("version") => {
             println!("{}", agent::self_update::version_line());
@@ -184,6 +208,73 @@ fn code(rest: &[String]) -> ExitCode {
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// The token in a file (whitespace and the reading's leniency aside).
+fn read_token(file: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("could not read {file}: {e}"))?;
+    agent::token::normalize(&text)
+}
+
+/// `token check TEXT`: the canonical token, or why not (exit 1).
+fn token(rest: &[String]) -> ExitCode {
+    let [action, text] = rest else {
+        return usage("token check needs the token");
+    };
+    if action != "check" {
+        return usage(&format!("unknown token action {action:?}"));
+    }
+    match agent::token::normalize(text) {
+        Ok(t) => {
+            println!("{t}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `code redeem --token-file F --enrol-url U`: the token's installation
+/// code from the enrolment service, printed (as `code show` reads it).
+fn code_redeem(file: Option<&str>, url: Option<&str>) -> ExitCode {
+    let (Some(file), Some(url)) = (file, url) else {
+        return usage("code redeem needs --token-file and --enrol-url");
+    };
+    match read_token(file).and_then(|t| agent::enrol_service::redeem(url, &t)?.encode()) {
+        Ok(code) => {
+            println!("{code}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `enrol --installation ID --token-file F --enrol-url U`: the key and
+/// request made (or kept), the certificate asked of the enrolment service.
+fn enrol_with_token(paths: &Paths, installation: Option<&str>, file: &str, url: &str) -> ExitCode {
+    let Some(installation) = installation else {
+        return usage("enrol needs --installation ID");
+    };
+    match read_token(file)
+        .and_then(|t| agent::enrol_service::certificate(paths, installation, url, &t))
+    {
+        Ok(serial) => {
+            eprintln!(
+                "certificate {} (serial {serial})",
+                paths.certificate().display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
         }
     }
 }

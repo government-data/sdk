@@ -25,10 +25,11 @@ data "aws_iam_policy_document" "installation_trust" {
       type        = "Service"
       identifiers = ["rolesanywhere.amazonaws.com"]
     }
+    # The offline CA's anchor, and the enrolment CA's (enrolment_service.tf).
     condition {
       test     = "ArnEquals"
       variable = "aws:SourceArn"
-      values   = [aws_rolesanywhere_trust_anchor.installations.arn]
+      values   = concat([aws_rolesanywhere_trust_anchor.installations.arn], local.enrolment_trust_anchor_arns)
     }
     # A certificate from the same CA for another purpose does not serve.
     condition {
@@ -43,6 +44,9 @@ resource "aws_iam_role" "installation" {
   name                 = "${var.project}-installation"
   assume_role_policy   = data.aws_iam_policy_document.installation_trust.json
   max_session_duration = var.installation_session_seconds
+  # The enrolment service writes the download gate on this role: the
+  # boundary keeps any policy written here within the role's own.
+  permissions_boundary = aws_iam_policy.installation_boundary.arn
 }
 
 data "aws_iam_policy_document" "installation" {

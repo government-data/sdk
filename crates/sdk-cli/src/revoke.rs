@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use aws_client::client::AwsError;
 use aws_client::rolesanywhere::{Crl, RolesAnywhere};
-use p256::ecdsa::signature::{Signer, Verifier};
+use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{DerSignature, Signature, VerifyingKey};
 use p256::pkcs8::DecodePublicKey;
 use x509_cert::crl::{CertificateList, RevokedCert, TbsCertList};
@@ -26,7 +26,6 @@ use x509_cert::der::{Decode, Encode};
 use x509_cert::ext::pkix::{AuthorityKeyIdentifier, CrlNumber};
 use x509_cert::ext::{AsExtension, Extension};
 use x509_cert::serial_number::SerialNumber;
-use x509_cert::spki::DynSignatureAlgorithmIdentifier;
 use x509_cert::time::Time;
 use x509_cert::Version;
 
@@ -60,18 +59,32 @@ pub fn next_crl(
     serial: &SerialNumber,
     now: SystemTime,
 ) -> Result<NextCrl, String> {
+    next_crl_many(ca, previous, std::slice::from_ref(serial), now)
+}
+
+/// As [`next_crl`], with several serials (an installation's every
+/// certificate); `already` when every one was listed before.
+pub fn next_crl_many(
+    ca: &Ca,
+    previous: Option<&str>,
+    serials: &[SerialNumber],
+    now: SystemTime,
+) -> Result<NextCrl, String> {
     let (mut revoked, number) = match previous {
         Some(pem) => read_crl(ca, pem)?,
         None => (Vec::new(), 0),
     };
-    let already = revoked.iter().any(|r| r.serial_number == *serial);
     let now = Time::UtcTime(UtcTime::from_system_time(now).map_err(|e| e.to_string())?);
-    if !already {
-        revoked.push(RevokedCert {
-            serial_number: serial.clone(),
-            revocation_date: now,
-            crl_entry_extensions: None,
-        });
+    let mut already = true;
+    for serial in serials {
+        if !revoked.iter().any(|r| r.serial_number == *serial) {
+            already = false;
+            revoked.push(RevokedCert {
+                serial_number: serial.clone(),
+                revocation_date: now,
+                crl_entry_extensions: None,
+            });
+        }
     }
     let number = number + 1;
     let fail = |e: x509_cert::der::Error| format!("could not build the CRL: {e}");
@@ -84,10 +97,7 @@ pub fn next_crl(
             .and_then(|n| CrlNumber(n).to_extension(subject, &[]))
             .map_err(fail)?,
     ];
-    let algorithm = ca
-        .key
-        .signature_algorithm_identifier()
-        .map_err(|e| e.to_string())?;
+    let algorithm = crate::pki::ecdsa_with_sha256();
     let tbs = TbsCertList {
         version: Version::V2,
         signature: algorithm.clone(),
@@ -97,7 +107,10 @@ pub fn next_crl(
         revoked_certificates: Some(revoked),
         crl_extensions: Some(extensions),
     };
-    let signature: DerSignature = ca.key.sign(&tbs.to_der().map_err(fail)?);
+    let signature: DerSignature = ca
+        .signer
+        .sign(&tbs.to_der().map_err(fail)?)
+        .map_err(|e| format!("could not sign the CRL: {e}"))?;
     let serials = tbs
         .revoked_certificates
         .iter()

@@ -284,6 +284,24 @@ check "code asked: the placeholder asked again" said "an installation code start
 check "code asked: read from the file named" logged "[--code] [$CODE]"
 check "code asked: the summary hides the code" test "$(count "$CODE" "$WORK/out")" = 0
 
+# --- a token the publisher made -------------------------------------------------------
+
+release 1.4.2 enrolling
+new_server token
+printf '  qdt-j8t7-h6kt-y7g2-8t7h-6kt9 \n' >"$WORK/token.txt"
+run --token-file "$WORK/token.txt" --admin-email a@entity.org
+check "publisher's token: installed, no registration" bash -c \
+  "test $rc = 0 && test \$(grep -cF /v1/register '$WORK/log') = 0"
+check "publisher's token: handed to install.sh in a 0600 file" logged "token-file 600 QDT-J8T7-H6KT-Y7G2-8T7H-6KT9"
+check "publisher's token: never shown" test "$(grep -ci qdt- "$WORK/out")" = 0
+new_server token-code
+run --token-file "$WORK/token.txt" --code "$CODE" --admin-email a@entity.org
+check "publisher's token with a code: refused" said "two ways to enrol"
+release 1.4.2
+new_server token-no-service
+run --token-file "$WORK/token.txt" --admin-email a@entity.org
+check "publisher's token, no enrolment service: refused, naming --enrol-url" said "give --enrol-url"
+
 # --- a given release, a stamped one ------------------------------------------------------
 
 release 1.4.1

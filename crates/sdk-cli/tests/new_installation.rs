@@ -88,3 +88,21 @@ fn the_outputs_file_defaults_under_home() {
     assert_eq!(p, std::path::Path::new("/home/op/.config/qsdk/aws.json"));
     assert!(default_outputs(None).is_err());
 }
+
+#[test]
+fn the_enrolment_services_trust_anchor_is_named_once_there() {
+    let mut o = outputs();
+    let kms = "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/kms";
+    o["enrolment_trust_anchor_arn"] = serde_json::json!({"value": kms});
+    assert_eq!(
+        make(&o.to_string(), &request("q.example.org"))
+            .unwrap()
+            .trust_anchor_arn,
+        kms
+    );
+    o["enrolment_trust_anchor_arn"] = serde_json::json!({"value": ""});
+    assert!(make(&o.to_string(), &request("q.example.org"))
+        .unwrap()
+        .trust_anchor_arn
+        .ends_with("/abc"));
+}
