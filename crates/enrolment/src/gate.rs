@@ -8,6 +8,12 @@
 //! - an allowed installation's requests from outside its addresses
 //!   (`aws:SourceIp`): S3 reads and ECR calls made by the server itself.
 //!
+//! Only sessions of certificates the enrolment CA signed (principal tag
+//! `x509Issuer/CN` = its CN): installations enrolled by another CA the
+//! role trusts (the offline one) are outside the gate and are stopped by
+//! that CA's CRL. The enrolment CA's CN must be its own. An allowed
+//! installation's addresses hold by its id, whichever CA signed it.
+//!
 //! IAM policy variables do not work in `IpAddress` conditions, so each
 //! installation is one statement. The role's inline policies share 10,240
 //! characters; the gate keeps under [`MAX_CHARS`], about 40 installations.
@@ -22,9 +28,15 @@ pub const POLICY_NAME: &str = "installations-gate";
 pub const MAX_CHARS: usize = 8000;
 /// The principal tag Roles Anywhere sets from the certificate's CN.
 const CN: &str = "aws:PrincipalTag/x509Subject/CN";
+/// The principal tag Roles Anywhere sets from the issuer's CN.
+const ISSUER: &str = "aws:PrincipalTag/x509Issuer/CN";
 
-/// The policy document, compact JSON, or why it does not fit.
-pub fn policy(installations: &[Installation], month: &str) -> Result<String, String> {
+/// The policy document, compact JSON, or why it does not fit. `issuer`:
+/// the enrolment CA's CN.
+pub fn policy(installations: &[Installation], month: &str, issuer: &str) -> Result<String, String> {
+    if issuer.trim().is_empty() {
+        return Err("the download gate needs the enrolment CA's CN".into());
+    }
     let mut allowed: Vec<&Installation> = installations
         .iter()
         .filter(|i| i.may_download(month))
@@ -36,9 +48,10 @@ pub fn policy(installations: &[Installation], month: &str) -> Result<String, Str
         "Effect": "Deny",
         "Action": "*",
         "Resource": "*",
+        "Condition": { "StringEquals": { ISSUER: issuer } },
     });
     if !ids.is_empty() {
-        deny_others["Condition"] = json!({ "StringNotEquals": { CN: ids } });
+        deny_others["Condition"]["StringNotEquals"] = json!({ CN: ids });
     }
     let mut statements = vec![deny_others];
     for (n, i) in allowed.iter().enumerate() {
@@ -88,6 +101,8 @@ mod tests {
     use super::*;
     use crate::record::{Block, Status};
 
+    const ISS: &str = "government-data enrolment CA";
+
     fn one(id: &str, status: Status, cidrs: &[&str]) -> Installation {
         let mut i = crate::record::tests::sample();
         i.id = id.into();
@@ -98,10 +113,15 @@ mod tests {
 
     #[test]
     fn nobody_allowed_denies_everything() {
-        let doc = policy(&[one("qd-a", Status::Pending, &[])], "2026-12").unwrap();
+        let doc = policy(&[one("qd-a", Status::Pending, &[])], "2026-12", ISS).unwrap();
         let v: Value = serde_json::from_str(&doc).unwrap();
         assert_eq!(v["Statement"].as_array().unwrap().len(), 1);
-        assert!(v["Statement"][0].get("Condition").is_none());
+        // Every session of the enrolment CA's certificates, none of another CA's.
+        assert_eq!(
+            v["Statement"][0]["Condition"],
+            json!({ "StringEquals": { ISSUER: ISS } })
+        );
+        assert!(policy(&[], "2026-12", " ").is_err());
         assert!(allowed(&doc).is_empty());
     }
 
@@ -123,19 +143,20 @@ mod tests {
             blocked,
             one("qd-d", Status::Revoked, &["192.0.2.2/32"]),
         ];
-        let doc = policy(&all, "2026-12").unwrap();
+        let doc = policy(&all, "2026-12", ISS).unwrap();
         assert_eq!(allowed(&doc), ["qd-a", "qd-b"]);
         let v: Value = serde_json::from_str(&doc).unwrap();
         let s = v["Statement"].as_array().unwrap();
         assert_eq!(s.len(), 2, "qd-a has no addresses: no statement");
         assert_eq!(s[1]["Condition"]["StringEquals"][CN], "qd-b");
+        assert_eq!(s[0]["Condition"]["StringEquals"][ISSUER], ISS);
         assert_eq!(
             s[1]["Condition"]["NotIpAddress"]["aws:SourceIp"][1],
             "203.0.113.9/32"
         );
         // Next month the quota block no longer holds.
         assert_eq!(
-            allowed(&policy(&all, "2027-01").unwrap()),
+            allowed(&policy(&all, "2027-01", ISS).unwrap()),
             ["qd-a", "qd-b", "qd-c"]
         );
     }
@@ -151,9 +172,11 @@ mod tests {
                 )
             })
             .collect();
-        assert!(policy(&all, "2026-12").unwrap_err().contains("characters"));
+        assert!(policy(&all, "2026-12", ISS)
+            .unwrap_err()
+            .contains("characters"));
         let fits = (1..80)
-            .take_while(|n| policy(&all[..*n], "2026-12").is_ok())
+            .take_while(|n| policy(&all[..*n], "2026-12", ISS).is_ok())
             .count();
         assert!(fits >= 30, "{fits}");
     }

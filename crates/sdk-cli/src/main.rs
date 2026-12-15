@@ -27,8 +27,8 @@ commands:
   ca init (--kms KEY | --ca-key FILE) [--name NAME] [--days N] --out FILE
       Once, between the two applies of infra/aws: the installations' CA
       certificate, self-signed by the KMS key (ECC_NIST_P256; default the
-      outputs' installations_ca_kms_key) for N days (default 3650). Its key
-      never leaves KMS. Terraform takes the certificate (installations_ca_pem).
+      outputs' enrolment_ca_kms_key) for N days (default 3650). Its key
+      never leaves KMS. Terraform takes the certificate (enrolment_ca_pem).
   installations list [--entity TEXT] [--status pending|issued|revoked] [--json yes]
       Every installation: id, status, entity, domain, current certificate.
   installations show ID [--json yes]
@@ -70,7 +70,7 @@ commands:
          [--kms KEY | --ca-cert FILE --ca-key FILE] [--crl FILE|s3://BUCKET/KEY]
          [--trust-anchor-arn ARN] [--name NAME]
       Add the certificates (an installation's every one) to the CRL (default
-      the outputs' crl_location, else ~/qd-ca/installations.crl), sign it
+      the outputs' enrolment_crl_location, else ~/qd-ca/installations.crl), sign it
       with the CA and import it into Roles Anywhere as the trust anchor's CRL
       NAME (default installations). An installation revoked loses its token
       and the gate refuses its downloads at once.

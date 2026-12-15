@@ -146,3 +146,6 @@ says why not (exit 1).
 - A monthly download quota (bucket bytes and image layers); over it,
   downloads are refused until the next month (UTC) or until the publisher
   lifts it.
+- These hold for certificates the enrolment CA signed (Roles Anywhere's
+  `x509Issuer/CN` is its CN). An installation enrolled offline with
+  another CA the role trusts is outside the gate; its CRL stops it.

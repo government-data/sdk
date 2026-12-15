@@ -200,9 +200,30 @@ impl Ca {
         &self.certificate.tbs_certificate.subject
     }
 
+    /// The CA's CN: what Roles Anywhere passes as the principal tag
+    /// `x509Issuer/CN` of the sessions of the certificates it signs.
+    pub fn common_name(&self) -> Result<String, String> {
+        common_name_of_pem_certificate(&self.certificate)
+    }
+
     pub fn public_key(&self) -> Result<SubjectPublicKeyInfoOwned, String> {
         public_key_info(self.signer.public_key())
     }
+}
+
+fn common_name_of_pem_certificate(certificate: &Certificate) -> Result<String, String> {
+    let (_, cn) = subject_values(&certificate.tbs_certificate.subject);
+    match cn.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => Err("the CA certificate's subject must have one CN".into()),
+    }
+}
+
+/// The CN of a PEM certificate (the enrolment CA's, from Terraform).
+pub fn common_name_of_pem(pem: &str) -> Result<String, String> {
+    let certificate = Certificate::from_pem(pem.trim().as_bytes())
+        .map_err(|e| format!("the CA certificate is not PEM: {e}"))?;
+    common_name_of_pem_certificate(&certificate)
 }
 
 pub fn public_key_info(key: &VerifyingKey) -> Result<SubjectPublicKeyInfoOwned, String> {

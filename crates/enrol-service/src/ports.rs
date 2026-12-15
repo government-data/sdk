@@ -66,12 +66,18 @@ impl Mailer for LogMailer {
 pub(crate) struct IamGate {
     pub(crate) iam: Iam,
     pub(crate) role: String,
+    /// The enrolment CA's CN: the gate holds its certificates only.
+    pub(crate) issuer: String,
 }
 
 impl IamGate {
     /// `role_arn`'s role, through IAM's global endpoint (signed for
     /// us-east-1 whatever `account`'s region).
-    pub(crate) fn new(account: Rc<Account>, role_arn: &str) -> Result<Self, String> {
+    pub(crate) fn new(
+        account: Rc<Account>,
+        role_arn: &str,
+        issuer: String,
+    ) -> Result<Self, String> {
         let role = role_arn
             .rsplit_once(":role/")
             .map(|(_, r)| r.rsplit('/').next().unwrap_or(r).to_string())
@@ -79,13 +85,14 @@ impl IamGate {
         Ok(Self {
             iam: Iam::new(account),
             role,
+            issuer,
         })
     }
 }
 
 impl Gate for IamGate {
     fn apply(&self, store: &dyn Store, now: i64) -> Result<(), String> {
-        let doc = gate::policy(&store.list()?, &month(now))?;
+        let doc = gate::policy(&store.list()?, &month(now), &self.issuer)?;
         self.iam
             .put_role_policy(&self.role, gate::POLICY_NAME, &doc)
             .map_err(|e| e.to_string())

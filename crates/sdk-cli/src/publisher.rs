@@ -6,9 +6,9 @@
 //! Settings come from the options, else from the release side's Terraform
 //! outputs (`--outputs FILE`, default `~/.config/qsdk/aws.json`, saved with
 //! `terraform -chdir=infra/aws output -json`): `region`, `enrolment_table`,
-//! `installation_role_arn`, `installations_ca_kms_key`,
-//! `installations_ca_pem`, `crl_location`, `trust_anchor_arn`,
-//! `releases_bucket`, `enrolment_url`.
+//! `installation_role_arn`, `enrolment_ca_kms_key`, `enrolment_ca_pem`,
+//! `enrolment_crl_location`, `enrolment_trust_anchor_arn` (else
+//! `trust_anchor_arn`), `releases_bucket`, `enrolment_url`.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,13 +57,21 @@ impl<'a> Side<'a> {
         Ok(Self { args, outputs })
     }
 
-    /// `--option`, else the output `output`.
+    /// `--option`, else the output `output`. The trust anchor is the KMS
+    /// CA's (`enrolment_trust_anchor_arn`) once Terraform made it.
     pub fn get(&self, option: &str, output: &str) -> Option<String> {
-        self.args.get(option).map(str::to_string).or_else(|| {
-            self.outputs[output]["value"]
+        let read = |name: &str| {
+            self.outputs[name]["value"]
                 .as_str()
                 .map(str::to_string)
                 .filter(|v| !v.is_empty())
+        };
+        self.args.get(option).map(str::to_string).or_else(|| {
+            if output == "trust_anchor_arn" {
+                read("enrolment_trust_anchor_arn").or_else(|| read(output))
+            } else {
+                read(output)
+            }
         })
     }
 
@@ -98,11 +106,11 @@ impl<'a> Side<'a> {
         if let Some(key) = self.args.get("ca-key") {
             return Ca::load(Path::new(&self.need("ca-cert", "-")?), Path::new(key));
         }
-        let kms = self.need("kms", "installations_ca_kms_key")?;
+        let kms = self.need("kms", "enrolment_ca_kms_key")?;
         let signer = Box::new(KmsKey::open(Kms::new(self.account()?, &kms))?);
         match self.args.get("ca-cert") {
             Some(file) => Ca::with_signer(Path::new(file), signer),
-            None => Ca::from_pem(&self.need("ca-cert", "installations_ca_pem")?, signer),
+            None => Ca::from_pem(&self.need("ca-cert", "enrolment_ca_pem")?, signer),
         }
     }
 
@@ -112,7 +120,14 @@ impl<'a> Side<'a> {
         let role = role_arn.rsplit('/').next().unwrap_or_default();
         let all = store.list()?;
         let now = now();
-        let doc = gate::policy(&all, &month(now))?;
+        // The enrolment CA's, whichever CA signs now (--ca-key: the offline one).
+        let pem = match (self.outputs["enrolment_ca_pem"]["value"].as_str(), self.args.get("ca-cert")) {
+            (Some(pem), _) if !pem.trim().is_empty() => pem.to_string(),
+            (_, Some(file)) if self.args.get("ca-key").is_none() => pki::read(Path::new(file))?,
+            _ => return Err("the download gate needs the enrolment CA's certificate: the outputs' enrolment_ca_pem (--outputs FILE)".into()),
+        };
+        let issuer = pki::common_name_of_pem(&pem)?;
+        let doc = gate::policy(&all, &month(now), &issuer)?;
         Iam::new(account("us-east-1")?)
             .put_role_policy(role, gate::POLICY_NAME, &doc)
             .map_err(|e| format!("the download gate: {e}"))?;
@@ -153,7 +168,7 @@ pub fn ca_init(args: &Args) -> Result<(), String> {
         )?)?)),
         None => Box::new(KmsKey::open(Kms::new(
             side.account()?,
-            &side.need("kms", "installations_ca_kms_key")?,
+            &side.need("kms", "enrolment_ca_kms_key")?,
         ))?),
     };
     let days = args
@@ -162,9 +177,7 @@ pub fn ca_init(args: &Args) -> Result<(), String> {
         .transpose()
         .map_err(|_| "--days is a number of days")?
         .unwrap_or(crate::ca::DEFAULT_DAYS);
-    let name = args
-        .get("name")
-        .unwrap_or("government-data installations CA");
+    let name = args.get("name").unwrap_or("government-data enrolment CA");
     let pem = crate::ca::init(signer.as_ref(), name, days)?;
     pki::write_replacing(&out, pem.as_bytes())?;
     let cert = x509_cert::Certificate::from_pem(pem.as_bytes()).map_err(|e| e.to_string())?;
@@ -174,7 +187,7 @@ pub fn ca_init(args: &Args) -> Result<(), String> {
         cert.tbs_certificate.validity.not_after
     );
     eprintln!(
-        "Give it to Terraform as installations_ca_pem (file(\"{}\")) and apply again.",
+        "Give it to Terraform as enrolment_ca_pem (file(\"{}\")) and apply again.",
         out.display()
     );
     Ok(())
@@ -265,7 +278,14 @@ pub fn revoke(args: &Args) -> Result<(), String> {
     use crate::revoke::{next_crl_many, parse_serial, upload, Uploaded};
     let side = Side::new(args)?;
     let ca = side.ca()?;
-    let trust_anchor = side.need("trust-anchor-arn", "trust_anchor_arn")?;
+    // The offline CA (--ca-key) has the base trust anchor, the KMS CA its own.
+    let trust_anchor = match (args.get("trust-anchor-arn"), args.get("ca-key")) {
+        (None, Some(_)) => side.outputs["trust_anchor_arn"]["value"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or("--trust-anchor-arn is required (or the outputs' trust_anchor_arn)")?,
+        _ => side.need("trust-anchor-arn", "trust_anchor_arn")?,
+    };
     let mut installation = None;
     let serials = match (
         args.get("serial"),
@@ -319,7 +339,7 @@ pub fn revoke(args: &Args) -> Result<(), String> {
         eprintln!("installation {id} revoked; the download gate lets {n} in");
     }
     if !serials.is_empty() {
-        let place = match side.get("crl", "crl_location") {
+        let place = match side.get("crl", "enrolment_crl_location") {
             Some(p) => p,
             None => crate::revoke::default_crl(std::env::var_os("HOME").as_deref())?
                 .display()

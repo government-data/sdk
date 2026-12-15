@@ -110,7 +110,7 @@ impl Context {
                     .0,
                 )
             };
-            Box::new(IamGate::new(iam_account, &role_arn)?)
+            Box::new(IamGate::new(iam_account, &role_arn, ca.common_name()?)?)
         };
         let role_name = role_arn.rsplit('/').next().unwrap_or_default().to_string();
         let origin = Origin {
@@ -120,7 +120,12 @@ impl Context {
             profile_arn: required("QD_ENROL_PROFILE_ARN")?,
             role_arn,
             channel: var("QD_ENROL_CHANNEL").unwrap_or_else(|| "stable".into()),
-            index_key_sha256: required("QD_ENROL_INDEX_KEY_SHA256")?,
+            index_key_sha256: match var("QD_ENROL_INDEX_KEY_SHA256") {
+                Some(sha) => sha,
+                // Terraform has the index key's PEM, not its DER's digest.
+                None => enrolment::index_key_sha256(&required("QD_ENROL_INDEX_KEY_PEM")?)
+                    .map_err(|e| format!("QD_ENROL_INDEX_KEY_PEM: {e}"))?,
+            },
         };
         let alerts = var("QD_ENROL_ALERT_TOPIC").map(|arn| Topic::new(account.clone(), &arn));
         Ok(Self {
