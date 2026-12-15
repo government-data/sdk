@@ -207,6 +207,11 @@ done
 declare -A CODE=()
 if [[ -n "${A[code]:-}" ]]; then
   decoder="${A[agent]:-${A[root]:-}/usr/local/bin/quality-data-agent}"
+  if [[ -n "${A[agent]:-}" ]]; then
+    [[ -e "$decoder" ]] || die "--agent $decoder does not exist"
+    [[ -f "$decoder" ]] || die "--agent $decoder is not a file"
+    [[ -x "$decoder" ]] || die "--agent $decoder is not executable: run chmod +x $decoder, then run this again"
+  fi
   [[ -x "$decoder" ]] || die "--code needs the agent to read it: give --agent"
   lines="$("$decoder" code show "${A[code]}")" || die "--code is not an installation code (see above)"
   while IFS='=' read -r key value; do

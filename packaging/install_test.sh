@@ -624,6 +624,12 @@ code_refused "--code and an index key that is not the code's: refused" "not the 
   --index-key "$WORK/index-key.pem"
 code_refused "--code with a --machine-name equal to the code's domain: refused" "is the app domain" \
   --machine-name code.example
+# An agent downloaded loose loses its mode: install.sh says so, not "give --agent".
+cp "$FAKES/quality-data-agent" "$WORK/agent-not-x" && chmod 0644 "$WORK/agent-not-x"
+code_refused "--code with an --agent that is not executable: refused, saying chmod +x" \
+  "is not executable: run chmod +x $WORK/agent-not-x" --agent "$WORK/agent-not-x"
+code_refused "--code with an --agent that does not exist: refused, naming it" \
+  "agent $WORK/no-such-agent does not exist" --agent "$WORK/no-such-agent"
 CARGS[1]=qdc1-bad
 code_refused "a code the agent refuses: refused" "not an installation code"
 new_root code-other
