@@ -9,7 +9,9 @@
 //! files. A secret that cannot be read, or that the core would refuse,
 //! leaves its role without secrets, with a warning naming module, role and
 //! secret: the role's machines then lack it, which is visible, rather than
-//! the whole call refused. A secret declared `from` a required capability
+//! the whole call refused. During the first install a secret file not
+//! written yet (its module not provisioned yet) is said at debug only: the
+//! provision writes it and tells the modules again, which hands it. A secret declared `from` a required capability
 //! (ruling 96) is read from the `secrets/` of the installed module that
 //! provides it.
 
@@ -41,6 +43,21 @@ pub fn of(
     installed: &[Manifest],
     read: &dyn Fn(&str, &str) -> Result<Secret, String>,
 ) -> Option<RoleSecrets> {
+    handed(module, manifest, told, installed, read, false)
+}
+
+/// [`of`]; `installing`: the first install runs, so a secret file not
+/// written yet is its module's provision still to come (it writes it, and
+/// the modules are told again right after): said at debug, not warned
+/// (manual install of 2026-12-15).
+pub fn handed(
+    module: &str,
+    manifest: &Manifest,
+    told: &[ModuleRole],
+    installed: &[Manifest],
+    read: &dyn Fn(&str, &str) -> Result<Secret, String>,
+    installing: bool,
+) -> Option<RoleSecrets> {
     let roles = &manifest.topology.as_ref()?.roles;
     if roles.iter().all(|r| r.secrets.is_empty()) {
         return None;
@@ -68,6 +85,14 @@ pub fn of(
         match values {
             Ok(values) => {
                 body.roles.insert(role.name.clone(), values);
+            }
+            Err((secret, why)) if installing && crate::module_secrets::not_written(&why) => {
+                tracing::debug!(
+                    %module,
+                    role = %role.name,
+                    %secret,
+                    "the role's secrets wait for the module's provision: {why}"
+                );
             }
             Err((secret, why)) => tracing::warn!(
                 %module,

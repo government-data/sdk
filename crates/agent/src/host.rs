@@ -220,14 +220,25 @@ impl AgentHost {
         manifests: &[Manifest],
     ) -> Result<(), String> {
         let provision = &self.adapters.provision;
+        // The first install runs: a module not provisioned yet has no
+        // secret files yet.
+        let installing = self
+            .names
+            .as_ref()
+            .is_some_and(|p| p.install_progress().exists());
         for manifest in manifests {
             let Some(told) = modules.iter().find(|m| m.name == manifest.name) else {
                 continue;
             };
             let read = |owner: &str, name: &str| provision.secret(owner, name);
-            if let Some(body) =
-                crate::role_secrets::of(&manifest.name, manifest, &told.roles, manifests, &read)
-            {
+            if let Some(body) = crate::role_secrets::handed(
+                &manifest.name,
+                manifest,
+                &told.roles,
+                manifests,
+                &read,
+                installing,
+            ) {
                 self.adapters.api.put_role_secrets(&manifest.name, &body)?;
             }
         }

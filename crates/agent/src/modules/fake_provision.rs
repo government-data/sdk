@@ -116,7 +116,12 @@ impl Provision for FakeProvision {
     fn secret(&self, module: &str, name: &str) -> Result<Secret, String> {
         self.secret_of(module, name)
             .map(Secret::new)
-            .ok_or_else(|| format!("{module}/secrets/{name} (read): not found"))
+            .ok_or_else(|| {
+                format!(
+                    "{module}/secrets/{name} (read): {}",
+                    crate::module_secrets::NOT_WRITTEN
+                )
+            })
     }
     fn stage_next(&self, module: &str, name: &str, bytes: u32) -> Result<(), String> {
         let next = format!("{name}.next");

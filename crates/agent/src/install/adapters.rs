@@ -100,6 +100,7 @@ impl Installer for Adapters {
                     .map_err(|e| format!("{module}: {e}"))?;
             }
             self.compose.up_one(&module)?;
+            crate::progress!("{module}: started");
         }
         self.compose.sync_routes()
     }
@@ -116,6 +117,7 @@ impl Installer for Adapters {
                 host.provision(&module)
                     .map_err(|e| call_error(format!("{module}: {e}")))?;
                 self.compose.up_one(&module).map_err(CallError::Failed)?;
+                crate::progress!("{module}: provisioned and started");
                 // The secrets its provision wrote (an OIDC client's) go to
                 // its roles' machines now: a later module may wait for one
                 // of them (observability for the lake's stores).

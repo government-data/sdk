@@ -89,7 +89,8 @@ chmod +x "$FAKES"/*
 # install.sh in the tarball: logs its arguments (and whether the token
 # file is 0600 and holds the token); --token-file enrols; --code without
 # --certificate stops with exit 10; QD_TEST_LAKE leaves install.json at
-# provision and exits 1; else installed. ENROLLING makes it an installer
+# provision and exits QD_TEST_LAKE_RC (1, an older install.sh; 13, paused
+# for the lake machine); else installed. ENROLLING makes it an installer
 # with an enrolment service.
 release() { # release VERSION [enrolling] [KEY_FPR]: a signed release in the site
   local name="government-data-installer-$1" d="$WORK/site/v$1" t="$WORK/tree"
@@ -110,7 +111,7 @@ while (($#)); do
 done
 [[ -s "$e/certificate.pem" ]] || { echo "-----BEGIN CERTIFICATE REQUEST-----"; exit 10; }
 mkdir -p "$u"
-if [[ -n "${QD_TEST_LAKE:-}" ]]; then printf '{\n  "version": "1.4.0",\n  "step": "provision"\n}\n' >"$u/install.json"; exit 1; fi
+if [[ -n "${QD_TEST_LAKE:-}" ]]; then printf '{\n  "version": "1.4.0",\n  "step": "provision"\n}\n' >"$u/install.json"; exit "${QD_TEST_LAKE_RC:-1}"; fi
 rm -f "$u/install.json"; echo '{}' >"$u/installed.json"
 EOF
   } >"$t/$name/packaging/install.sh"
@@ -265,6 +266,9 @@ check "code, again: remembered" logged "[--timezone] [America/Bogota] [--admin-e
 check "code, again: nothing downloaded" test "$(count curl "$WORK/log")" = 0
 check "code, again: says to join the lake" said "Settings → Machines, add a lake machine"
 check "code, again: says to run again" said "sudo bash install-government-data.sh"
+QD_TEST_LAKE=1 QD_TEST_LAKE_RC=13 run
+check "paused for the lake machine (13): passed on, says to run again once approved" bash -c \
+  "test $rc = 13 && grep -q 'once the lake machine is approved, run again: sudo bash install-government-data.sh' '$WORK/out'"
 : >"$WORK/log"
 run --timezone UTC -- --address 10.0.0.5
 check "code, third: installed" test "$rc" = 0

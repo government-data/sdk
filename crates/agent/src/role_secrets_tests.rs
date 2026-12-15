@@ -129,3 +129,36 @@ fn a_secret_from_a_capability_is_read_from_its_provider() {
         "no provider installed: the role gets none"
     );
 }
+
+#[test]
+fn a_secret_not_written_yet_during_the_install_leaves_its_role_out_quietly() {
+    // Before the module's provision writes it (the first install): its
+    // role gets nothing now, and no warning; the provision tells again.
+    let m = manifest(
+        "    - { name: trino-worker, services: [trino], strategy: one, secrets: [later] }\n",
+    );
+    let missing = |_: &str, name: &str| {
+        Err(format!(
+            "/opt/government-data/engine-trino/secrets/{name} (read): {}",
+            crate::module_secrets::NOT_WRITTEN
+        ))
+    };
+    for installing in [true, false] {
+        let body = handed(
+            "engine-trino",
+            &m,
+            &[told("trino-worker")],
+            &[],
+            &missing,
+            installing,
+        )
+        .unwrap();
+        assert!(body.roles.is_empty());
+    }
+    assert!(crate::module_secrets::not_written(
+        &missing("x", "later").unwrap_err()
+    ));
+    assert!(!crate::module_secrets::not_written(
+        "secrets/later (read): Permission denied"
+    ));
+}

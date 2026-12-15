@@ -102,6 +102,12 @@
 #    server: --sdk is refused (exit 2), and a qsdk or quality-sdk left in
 #    /usr/local/bin by an earlier install is noticed, not removed.
 # 5. agent.toml (no secret).
+# 5c. This server's names: when the machine name (--machine-name) or the
+#    domain does not resolve here, a line of /etc/hosts gives it the
+#    server's address (QD_CORE_ADDRESS below), marked
+#    `# government-data install`: `qd doctor` and the core reach them so
+#    with no DNS; the join commands carry the address for the joining
+#    machines (core's join.sh --master-address).
 # 6. The core's files beside its versions, in /opt/government-data/core
 #    (core decisions 0080, 0081, 0082): .env (0600), secrets/ (the database
 #    URL for the API's user, uid 65532; PostgreSQL's password for its user,
@@ -135,6 +141,16 @@
 #    internal.yml and machines-ca.crt into internal/; the third provisions
 #    and starts the modules that need the core (OIDC clients, a database),
 #    then verifies.
+#    The agent's runs show short progress lines here ("images 3/24",
+#    "waiting for a lake machine…"; QD_INSTALL_OUTPUT=human) and keep their
+#    JSON log in /var/lib/government-data/updater/install.log. The core's
+#    one-shots run with Compose's progress off and orphan containers of the
+#    core's project left alone and unremarked (COMPOSE_IGNORE_ORPHANS).
+#    The third run waits up to 60 minutes for a lake machine to be joined
+#    and approved, with a line every two minutes; none by then, it pauses
+#    (exit 13), which is no failure and sends no failure report: run this
+#    again once the lake machine is approved (Ctrl-C during the wait is
+#    safe too: a run again resumes).
 #    A run cut between them is resumed: before the agent's next run, once
 #    the agent's install.json says the version is prepared, every one-shot
 #    whose output is missing (ca/ca.crt, machine/machine.pem, internal/'s
@@ -146,9 +162,13 @@
 #    to choose the password is printed here, to this terminal only: no
 #    password exists, the link is written to no file. It is printed as soon
 #    as the core runs, before the agent's run that provisions the modules
-#    and waits for a lake machine (up to 10 minutes), with what to do next:
-#    choose the password, Settings → Machines, the join command on the lake
-#    machine, approve it; the install goes on by itself. A run that resumes
+#    and waits for a lake machine (up to 60 minutes), with what to do next,
+#    in order, while no lake machine is approved (`government-data-agent
+#    lake-ready`): open the link, choose the password, Settings → Machines,
+#    add a lake machine, run its join command there, approve it; the
+#    install goes on by itself. With a web certificate the installation's
+#    CA signs (no --tls-cert, not acme), it says where that CA is, its
+#    SHA-256 and how to trust it, here and at the end. A run that resumes
 #    an unfinished install (after that wait ran out) prints a fresh one
 #    while the password is not chosen (the core gives none once it is). At
 #    the end of a run that printed it, it is not printed again. Once
@@ -180,7 +200,10 @@
 # not run as root, says which owner each file would get (tests).
 #
 # Exit status: 0 installed; 2 usage or refusal; 10 waiting for the signed
-# enrolment certificate; 1 a step failed (run it again to resume).
+# enrolment certificate; 12 a restore waiting for its commands; 13 paused,
+# waiting for a lake machine to be joined and approved (run it again then);
+# 130 interrupted (run it again to resume); 1 a step failed (run it again
+# to resume).
 set -euo pipefail
 umask 077
 
@@ -771,6 +794,36 @@ set_env() { # set_env KEY VALUE: that line of an existing .env
 set_env QD_TLS_MODE "$TLS_MODE"
 set_env ACME_EMAIL "${A[acme-email]:-}"
 [[ -z "${A[address]:-}" ]] || set_env QD_CORE_ADDRESS "${A[address]}"
+
+# --- 5c. This server's names ---------------------------------------------------------
+
+# A name with no DNS entry (a machine name such as `core`) gets the
+# server's address in /etc/hosts: `qd doctor`, the core and the agent reach
+# it so (manual install of 2026-12-15). Under --root, the hosts file there
+# is the only source.
+HOSTS="$ROOT/etc/hosts"
+HOSTS_MARK="# government-data install"
+resolves() {
+  if [[ -n "$ROOT" ]]; then
+    [[ -f "$HOSTS" ]] && awk -v n="${1,,}" '{ sub(/#.*/, ""); for (i = 2; i <= NF; i++) if (tolower($i) == n) f = 1 } END { exit !f }' "$HOSTS"
+  else
+    getent hosts "$1" >/dev/null 2>&1
+  fi
+}
+host_names() {
+  local address names=() n
+  address="$(env_value QD_CORE_ADDRESS)"
+  [[ -n "$address" ]] || return 0
+  for n in "${A[machine-name]}" "${A[domain]}"; do
+    resolves "$n" || names+=("${n,,}")
+  done
+  ((${#names[@]})) || return 0
+  mkdir -p "$(dirname "$HOSTS")"
+  [[ -e "$HOSTS" ]] || install -m 0644 /dev/null "$HOSTS"
+  printf '%s %s %s\n' "$address" "${names[*]}" "$HOSTS_MARK" >>"$HOSTS"
+  say "${names[*]} did not resolve here: /etc/hosts gives it $address (${HOSTS_MARK#\# }); the join commands carry the address for the other machines"
+}
+host_names
 if [[ ! -f "$MOD/secrets/postgres_superuser_password" ]]; then
   env_value POSTGRES_SUPERUSER_PASSWORD >"$MOD/secrets/postgres_superuser_password"
 fi
@@ -857,13 +910,15 @@ fi
 
 # --- 7. The agent's install, and the core's first-start commands --------------------
 
-pkg() { # the agent's own command line for the module
-  docker compose --project-name core --project-directory "$MOD/current" \
+pkg() { # the agent's own command line for the module, Compose's progress off
+  docker compose --progress quiet --project-name core --project-directory "$MOD/current" \
     --file "$MOD/current/compose.yml" --env-file "$MOD/.env" "$@"
 }
 oneshot() { # oneshot NAME ARGS...: an overlay of the package's PostgreSQL
+  # The core's own services (api, traefik, web, node) are not in the
+  # overlay: Compose calls them orphans; they are the project's, kept.
   local name=$1; shift
-  docker compose --project-name core --env-file "$MOD/.env" \
+  COMPOSE_IGNORE_ORPHANS=true docker compose --progress quiet --project-name core --env-file "$MOD/.env" \
     --file "$MOD/current/infra/postgres/docker-compose.yml" --file "$MOD/current/infra/postgres/tls.yml" \
     --file "$MOD/current/infra/postgres/$name.yml" --profile "$name" run --rm --no-deps "$name" "$@"
 }
@@ -1001,20 +1056,68 @@ early_admin_link() {
   esac
   local out
   # Held in this shell only, printed to this terminal: written to no file.
-  if ! out="$(pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}")"; then
+  if ! out="$(admin_access)"; then
     say "the administrator's link could not be made yet (see above): this run asks again once installed (or: sudo qd admin-link ${A[admin-email]})"
     return 0
   fi
   : >"$ADMIN_PRINTED"
-  say "the administrator's link to choose the password (core's server admin-access):"
-  printf '%s\n' "$out"
-  if [[ "$out" == *://* ]]; then
-    ADMIN_LINK_NOW=printed
-    say "next: open that link and choose the password; sign in, open Settings → Machines, add a lake machine, run the join command it shows on that machine and approve the machine there. This install waits for it (up to 10 minutes) and goes on by itself; if the wait runs out, run this install again: it resumes, with a new link while the password is not chosen"
-  else
-    ADMIN_LINK_NOW=chosen
-    say "next: sign in, open Settings → Machines, add a lake machine, run the join command it shows on that machine and approve the machine there. This install waits for it (up to 10 minutes) and goes on by itself"
+  show_admin "$out"
+  if [[ "$out" == *://* ]]; then ADMIN_LINK_NOW=printed; else ADMIN_LINK_NOW=chosen; fi
+  ca_info short
+  lake_approved || next_steps
+}
+# The core's `server admin-access`: the link on stdout; its own log lines
+# (an older core logs one as JSON) shown only when it fails.
+admin_access() {
+  local err rc=0 out
+  err="$(mktemp)"
+  out="$(pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}" 2>"$err")" || rc=$?
+  ((rc == 0)) || cat "$err" >&2
+  rm -f "$err"
+  printf '%s' "$out"
+  return "$rc"
+}
+show_admin() { # show_admin OUT: the core's sentence and the link, plainly
+  say "the first administrator, ${A[admin-email]}:"
+  printf '%s\n' "$1" | sed 's/^/    /'
+}
+# Whether a lake machine is approved: the agent asks the core.
+lake_approved() { "${AGENT[@]}" lake-ready >/dev/null 2>&1; }
+# What to do next while no lake machine is approved, in order.
+next_steps() {
+  local n=1
+  say "next, in this order:"
+  if [[ "$ADMIN_LINK_NOW" == printed ]]; then
+    say "  $n. open the link above and choose the password"; n=$((n + 1))
   fi
+  say "  $n. sign in at https://${A[domain]} and open Settings → Machines"; n=$((n + 1))
+  say "  $n. add a machine with the role lake: it shows a join command"; n=$((n + 1))
+  say "  $n. run that join command as root on the lake machine"; n=$((n + 1))
+  say "  $n. back in Settings → Machines, approve that machine"
+  say "the install waits for it (up to 60 minutes) and then goes on by itself"
+}
+# Where the installation's CA is, when the web's certificate is one it
+# signs (no --tls-cert, not acme): browsers trust the web once they trust
+# that CA. `short` before the lake wait; the whole how-to at the end.
+ca_info() {
+  local ca="$MOD/ca/ca.crt" fp
+  [[ -s "$ca" && -s "$MOD/certs/local.crt" ]] || return 0
+  [[ "$(openssl x509 -in "$MOD/certs/local.crt" -noout -issuer 2>/dev/null | sed 's/^issuer=//')" == \
+    "$(openssl x509 -in "$ca" -noout -subject 2>/dev/null | sed 's/^subject=//')" ]] || return 0
+  fp="$(openssl x509 -in "$ca" -noout -fingerprint -sha256 2>/dev/null | sed 's/^.*=//')"
+  say "https://${A[domain]} uses a certificate this installation's own CA signs: trust that CA on each computer that opens it"
+  say "  the CA: ${ca#"$ROOT"} on this server, SHA-256 $fp"
+  say "  get it: curl -fsSk -o government-data-ca.crt https://${A[domain]}/api/install/ca.crt && openssl x509 -in government-data-ca.crt -noout -fingerprint -sha256"
+  say "  (the SHA-256 it prints must be the one above)"
+  if [[ "${1:-}" == short ]]; then
+    say "  how to trust it: at the end of this install, or https://${A[domain]}/docs/guide/install/#trust-the-installations-ca"
+    return 0
+  fi
+  say "  trust it, on Ubuntu or Debian: sudo cp government-data-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates"
+  say "  in Chrome or Chromium on Linux: certutil -d sql:\$HOME/.pki/nssdb -A -t C,, -n government-data -i government-data-ca.crt"
+  say "  on macOS: sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain government-data-ca.crt"
+  say "  on Windows (as administrator): certutil -addstore -f Root government-data-ca.crt"
+  say "  more: https://${A[domain]}/docs/guide/install/#trust-the-installations-ca"
 }
 
 if [[ -f "$VAR/updater/installed.json" && ! -f "$VAR/updater/install.json" ]]; then
@@ -1035,17 +1138,29 @@ else
   ask_repoint
   args=(install)
   [[ -z "${A[version]:-}" ]] || args+=(--version "${A[version]}")
+  say "the agent's detailed log: ${VAR#"$ROOT"}/updater/install.log"
+  # Ctrl-C (the lake wait above all): the install is resumable.
+  trap 'echo; say "interrupted: nothing is lost; run this install again to resume where it stopped"; exit 130' INT
   for _ in 1 2 3 4; do
     early_admin_link
     rc=0
-    "${AGENT[@]}" "${args[@]}" || rc=$?
+    QD_INSTALL_OUTPUT=human "${AGENT[@]}" "${args[@]}" || rc=$?
     case $rc in
     0) break ;;
     4) first_start ;;
     3) certificates ;;
+    5)
+      # No lake machine approved in time: a step of the install, not a
+      # failure (nothing is reported as one).
+      say "paused: waiting for a lake machine (nothing failed)"
+      next_steps
+      say "once it is approved, run this install again: it resumes where it stopped"
+      exit 13
+      ;;
     *) fail "government-data-agent install failed (exit $rc); run this again to resume" ;;
     esac
   done
+  trap - INT
   ((rc == 0)) || fail "government-data-agent install did not finish"
 fi
 if [[ -f "$RESTORING" ]]; then
@@ -1093,9 +1208,8 @@ elif [[ "$ADMIN_LINK_NOW" == chosen ]]; then
 elif [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
   say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"
 elif [[ -n "${A[admin-email]:-}" ]]; then
-  say "the administrator's link to choose the password (core's server admin-access):"
-  pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}" ||
-    fail "server admin-access failed: this core version may not have it"
+  out="$(admin_access)" || fail "server admin-access failed: this core version may not have it"
+  show_admin "$out"
   : >"$ADMIN_PRINTED"
 else
   say "no --admin-email: run this again with --admin-email ADDRESS for the first administrator's link"
@@ -1110,4 +1224,5 @@ if [[ -n "${A[timezone]:-}" ]]; then
 else
   say "no --timezone: the platform keeps its time zone (UTC unless set); --timezone ZONE sets it"
 fi
+[[ -n "$RESTORED" ]] || ca_info
 say "done"
