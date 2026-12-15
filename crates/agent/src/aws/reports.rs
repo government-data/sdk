@@ -7,7 +7,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use updater::state::{Outcome, OutcomeKind};
 
-use super::client::{AwsError, Bucket};
+use super::client::AwsError;
+use crate::source::store::OriginStore;
 
 /// The only report format this agent writes.
 pub const FORMAT: u32 = 1;
@@ -97,12 +98,12 @@ impl<'a> Report<'a> {
         )
     }
 
-    /// Write it; returns its key.
-    pub fn write(&self, bucket: &Bucket) -> Result<String, AwsError> {
+    /// Write it; returns its key, or none when the origin takes no report
+    /// (an HTTPS server, an anonymous bucket: decision 0033).
+    pub fn write(&self, store: &dyn OriginStore) -> Result<Option<String>, AwsError> {
         let key = self.key();
         let body = serde_json::to_vec_pretty(self).map_err(|e| AwsError::Failed(e.to_string()))?;
-        bucket.put(&key, body, "application/json")?;
-        Ok(key)
+        Ok(store.put(&key, body, "application/json")?.then_some(key))
     }
 }
 
@@ -130,6 +131,7 @@ mod tests {
         };
         let key = Report::of("inst-0001", &outcome)
             .write(&bucket(&aws))
+            .unwrap()
             .unwrap();
         assert_eq!(
             key,

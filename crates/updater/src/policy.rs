@@ -66,6 +66,9 @@ pub struct Policy {
     /// How long the backup waits for a role's machines to dump their
     /// critical volume before it fails (decision 0020).
     pub role_backup_timeout_secs: u64,
+    /// How long the joined machines are waited for to run a version (or
+    /// to follow one back) before it fails.
+    pub machines_timeout_secs: u64,
 }
 
 impl Default for Policy {
@@ -77,6 +80,7 @@ impl Default for Policy {
             skip_if_scheduled_within_secs: 15 * 60,
             paused: false,
             role_backup_timeout_secs: 2 * 3600,
+            machines_timeout_secs: 10 * 60,
         }
     }
 }

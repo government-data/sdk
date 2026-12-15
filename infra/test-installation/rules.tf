@@ -16,6 +16,14 @@
 # - the lake's one port (443: its gate, S3 and the Iceberg REST catalog,
 #   and its admin adapter, routed inside by host name or path) from the
 #   master and the worker;
+# - every lake machine (lake, its replica lake-2, the pool's lake-p1 to
+#   lake-p4) like the lake: the master's 443 from it, its 443 from the
+#   master and the worker; 443 between the lake machines (the move's
+#   replication goes gate to gate);
+# - with lake-2: DRBD (7789) between the lake machines with a disk and the
+#   master, the diskless tiebreaker;
+# - with lake-p1 to lake-p4: RustFS's port (9000) between the pool's
+#   machines;
 # - no PostgreSQL port: no cluster claims from the queue (the job runners
 #   are on the master);
 # - out: HTTPS and HTTP to the internet (ECR, S3, packages), and each port
@@ -33,14 +41,23 @@ resource "aws_security_group" "machine" {
 
 locals {
   # Between the machines: from the group of `from` to `port` on `to`.
-  flows = {
-    "lake-web"           = { from = "lake", to = "master", port = var.ports.web }
-    "trino-worker-web"   = { from = "trino-worker", to = "master", port = var.ports.web }
-    "worker-coordinator" = { from = "trino-worker", to = "master", port = var.ports.coordinator }
-    "master-worker"      = { from = "master", to = "trino-worker", port = var.ports.worker }
-    "master-lake"        = { from = "master", to = "lake", port = var.ports.lake }
-    "worker-lake"        = { from = "trino-worker", to = "lake", port = var.ports.lake }
-  }
+  pool_machines = [for k in local.lake_machines : k if startswith(k, "lake-p")]
+  has_replica   = contains(keys(var.machines), "lake-2")
+  flows = merge(
+    {
+      "trino-worker-web"   = { from = "trino-worker", to = "master", port = var.ports.web }
+      "worker-coordinator" = { from = "trino-worker", to = "master", port = var.ports.coordinator }
+      "master-worker"      = { from = "master", to = "trino-worker", port = var.ports.worker }
+    },
+    merge([for l in local.lake_machines : {
+      "${l}-web"    = { from = l, to = "master", port = var.ports.web }
+      "master-${l}" = { from = "master", to = l, port = var.ports.lake }
+      "worker-${l}" = { from = "trino-worker", to = l, port = var.ports.lake }
+    }]...),
+    merge([for a in local.lake_machines : { for b in local.lake_machines : "${a}-${b}" => { from = a, to = b, port = var.ports.lake } if a != b }]...),
+    merge([for a in local.pool_machines : { for b in local.pool_machines : "${a}-${b}-peer" => { from = a, to = b, port = var.ports.lake_peer } if a != b }]...),
+    local.has_replica ? merge([for a in ["master", "lake", "lake-2"] : { for b in ["master", "lake", "lake-2"] : "${a}-${b}-drbd" => { from = a, to = b, port = var.ports.drbd } if a != b }]...) : {},
+  )
   # From the person's address; the master's web from anywhere when open.
   person = merge(
     { for name in keys(var.machines) : "${name}-ssh" => { to = name, port = 22, open = false } },

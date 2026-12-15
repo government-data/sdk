@@ -1,5 +1,6 @@
 # Three EC2 instances in one VPC standing in for an installation's master
-# server and two clusters (decision 0012): Ubuntu 24.04 LTS (Canonical's
+# server and two clusters (decision 0012), and optionally the lake's DRBD
+# replica (lake-2) and the pool of four it moves into (lake-p1 to lake-p4): Ubuntu 24.04 LTS (Canonical's
 # AMI), IMDSv2 required with hop limit 1, encrypted gp3 volumes. No
 # instance profile: the master's only AWS credentials come from its Roles
 # Anywhere enrolment; the clusters do not enrol and pull with credentials
@@ -28,22 +29,37 @@ locals {
   # gates' check) and trino.<name> (the coordinator).
   master_names = "${var.app_domain} ${var.master_name} lakegate.${var.master_name} trino.${var.master_name}"
   # Fixed private addresses, so each machine's /etc/hosts names the others
-  # before they exist.
-  master_ip = cidrhost(aws_subnet.public.cidr_block, 10)
-  lake_ip   = cidrhost(aws_subnet.public.cidr_block, 11)
-  # The master's names are its private address, so the join, renewal and
-  # the lake's check stay inside the VPC; the lake's name (its S3 and
-  # catalog) and admin.<its name> (its admin adapter, decision 0091 ruling
-  # 72) are the lake's, on its one port.
-  hosts = {
-    master       = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}"
-    lake         = "${local.master_ip} ${local.master_names}"
-    trino-worker = <<-EOT
-      ${local.master_ip} ${local.master_names}
-      ${local.lake_ip} ${var.lake_name} admin.${var.lake_name}
-    EOT
+  # before they exist: .10 the master, .11 the lake, .13 its replica, .31 to
+  # .34 the pool.
+  pool_keys = ["lake-p1", "lake-p2", "lake-p3", "lake-p4"]
+  private_ip = merge(
+    {
+      master = cidrhost(aws_subnet.public.cidr_block, 10)
+      lake   = cidrhost(aws_subnet.public.cidr_block, 11)
+      lake-2 = cidrhost(aws_subnet.public.cidr_block, 13)
+    },
+    { for i, k in local.pool_keys : k => cidrhost(aws_subnet.public.cidr_block, 31 + i) },
+  )
+  # Every lake machine's host name.
+  lake_hostname = merge(
+    { lake = var.lake_name, lake-2 = var.lake_replica_name },
+    { for k in local.pool_keys : k => k },
+  )
+  lake_machines = [for k in keys(var.machines) : k if contains(keys(local.lake_hostname), k)]
+  # The lake machines' lines: the lake's name and admin.<it> (its admin
+  # adapter, decision 0091 ruling 72) on the lake's one port, its replica's
+  # and the pool's names (DRBD's peers, RustFS's, the move's gates).
+  lake_line = {
+    for k in local.lake_machines : k => k == "lake" ? "${local.private_ip.lake} ${var.lake_name} admin.${var.lake_name}" : "${local.private_ip[k]} ${local.lake_hostname[k]}"
   }
-  private_ip = { master = local.master_ip, lake = local.lake_ip }
+  # The master's names are its private address, so the join, renewal and
+  # the lake's check stay inside the VPC. A machine does not name itself.
+  hosts = {
+    for k in keys(var.machines) : k => join("\n", concat(
+      k == "master" ? [] : ["${local.private_ip.master} ${local.master_names}"],
+      [for o in local.lake_machines : local.lake_line[o] if o != k],
+    ))
+  }
 }
 
 resource "aws_instance" "machine" {
@@ -54,15 +70,18 @@ resource "aws_instance" "machine" {
   private_ip             = lookup(local.private_ip, each.key, null)
   vpc_security_group_ids = [aws_security_group.machine[each.key].id]
   key_name               = aws_key_pair.person.key_name
-  user_data = join("\n", [
+  # The replica and the pool's machines get their host name here (the
+  # names they join with); the master, the lake and the worker keep the
+  # user data they were made with.
+  user_data = format("%s\n", join("\n", compact([
     "#cloud-config",
+    contains(["lake-2", "lake-p1", "lake-p2", "lake-p3", "lake-p4"], each.key) ? "hostname: ${local.lake_hostname[each.key]}" : "",
     "write_files:",
     "  - path: /etc/hosts",
     "    append: true",
     "    content: |",
     "      ${indent(6, trimspace(local.hosts[each.key]))}",
-    "",
-  ])
+  ])))
 
   metadata_options {
     http_endpoint               = "enabled"
@@ -86,16 +105,13 @@ resource "aws_instance" "machine" {
 }
 
 locals {
-  # One entry per data disk: "lake-1" to "lake-4", attached as /dev/sdf on.
-  data_disks = merge([
-    for name, m in var.machines : {
-      for i in range(m.data_disks) : "${name}-${i + 1}" => {
-        machine = name
-        gb      = m.data_disk_gb
-        device  = "/dev/sd${substr("fghijklm", i, 1)}"
-      }
-    }
-  ]...)
+  # A lake machine's ONE data disk, attached as /dev/sdf (an NVMe disk on
+  # these types), left blank: the join of the lake and its replica puts it
+  # under DRBD, a pool machine's join (QD_JOIN_LAKE_DRIVES=xfs) makes it the
+  # pool's drive.
+  data_disks = {
+    for name, m in var.machines : name => { machine = name, gb = m.data_disk_gb, device = "/dev/sdf" } if m.data_disk_gb > 0
+  }
 }
 
 resource "aws_ebs_volume" "data" {

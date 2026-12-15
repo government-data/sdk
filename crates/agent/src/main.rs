@@ -44,7 +44,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
     };
     while let Some(arg) = args.next() {
         // `config init|apply|status` take their own options.
-        if a.command.as_deref() == Some("config") && !matches!(arg.as_str(), "-h" | "--help") {
+        if matches!(a.command.as_deref(), Some("config" | "backup" | "origin"))
+            && !matches!(arg.as_str(), "-h" | "--help")
+        {
             a.rest.push(arg);
             continue;
         }
@@ -80,14 +82,22 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             "-V" | "--version" => {
-                println!("quality-data-agent {}", env!("CARGO_PKG_VERSION"));
+                println!("{}", agent::self_update::version_line());
                 return Err(ExitCode::SUCCESS);
             }
             other if a.command.is_none() => a.command = Some(other.to_string()),
             other
                 if matches!(
                     a.command.as_deref(),
-                    Some("module" | "code" | "credentials" | "admin-link")
+                    Some(
+                        "module"
+                            | "code"
+                            | "credentials"
+                            | "admin-link"
+                            | "restore"
+                            | "postgres"
+                            | "renew"
+                    )
                 ) =>
             {
                 a.rest.push(other.to_string())
@@ -103,6 +113,12 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(code) => return code,
     };
+    let rooted = std::env::args().skip(1).any(|x| x == "--root");
+    if agent::root::needs_root(a.command.as_deref(), rooted) && !agent::root::is_root() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        eprintln!("{}", agent::root::refusal(&args));
+        return ExitCode::from(2);
+    }
     let paths = &a.paths;
     match a.command.as_deref() {
         Some("enrol") => enrol(paths, a.installation.as_deref()),
@@ -121,13 +137,30 @@ fn main() -> ExitCode {
         Some("install") => install(paths, a.version.as_deref()),
         Some("run") => run(paths, a.every, a.once),
         Some("update") => update(paths, a.wait),
-        Some("renew") => renew(paths, a.force),
+        Some("restore") => restore(paths, &a.rest),
+        Some("backup") => backup(paths, &a.rest),
+        Some("renew") => renew(paths, a.force, &a.rest),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
         Some("doctor") => doctor(paths),
         Some("admin-link") => admin_link(paths, &a.rest, a.force),
         Some("code") => code(&a.rest),
+        Some("version") => {
+            println!("{}", agent::self_update::version_line());
+            ExitCode::SUCCESS
+        }
         Some("credentials") => credentials(paths, &a.rest),
+        Some("postgres") => postgres(paths, &a.rest),
+        Some("origin") => match agent::origin::cli::run(paths, &a.rest) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some(other) => usage(&format!("unknown command {other:?}")),
         None => usage("a command is needed"),
     }
@@ -169,6 +202,34 @@ fn credentials(paths: &Paths, rest: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `postgres [drop-old]`: the PostgreSQL volumes since a major upgrade,
+/// and the old ones removed by a person (sdk decision 0030).
+fn postgres(paths: &Paths, rest: &[String]) -> ExitCode {
+    use agent::pg_major::cli;
+    let done = match rest {
+        [] => cli::report(paths).map(|text| print!("{text}")),
+        [action] if action == "drop-old" => {
+            logs();
+            cli::drop_old(paths).map(|removed| {
+                if removed.is_empty() {
+                    println!("no old PostgreSQL volume to remove");
+                }
+                for r in removed {
+                    println!("removed {r}");
+                }
+            })
+        }
+        _ => return usage("postgres takes nothing or drop-old"),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE
@@ -309,8 +370,10 @@ fn config(paths: &Paths) -> ExitCode {
         Ok(c) => {
             println!("installation: {}", c.installation);
             println!("channel:      {:?}", c.channel);
-            println!("region:       {}", c.aws.region);
-            println!("bucket:       {}", c.aws.bucket);
+            println!(
+                "origin:       {}",
+                agent::origin::describe_settings(&c, paths)
+            );
             println!("state file:   {}", paths.state_file().display());
             ExitCode::SUCCESS
         }
@@ -372,6 +435,16 @@ fn logs() {
 /// The agent as a service: its lock, the real host, rounds until stopped.
 fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     logs();
+    // What runs, a fall back the unit's guard made, and whether this start
+    // is a new binary's trial (gap 6).
+    let me = agent::self_update::SelfUpdate::current(paths);
+    let trial = match &me {
+        Ok(me) => me.starting(),
+        Err(err) => {
+            tracing::warn!("the agent cannot tell its own binary, so it keeps itself: {err}");
+            false
+        }
+    };
     let started = agent::service::lock(paths).and_then(|lock| {
         let host = agent::service::assemble(paths)?;
         let renewer = agent::service::renewer(paths)?;
@@ -385,8 +458,19 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Its start went well: a trial is over; systemd is told it is ready.
+    let host = match me {
+        Ok(me) => {
+            me.ready(trial);
+            host.with_self_update(me)
+        }
+        Err(_) => {
+            agent::self_update::notify_ready();
+            host
+        }
+    };
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        version = %agent::self_update::version(),
         every_secs = every.as_secs(),
         "quality-data-agent runs"
     );
@@ -398,17 +482,17 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     // after quality-data was told the modules anew (decision 0013); when it
     // lost the token handed (its API restarted), tell the modules and hand
     // the token again in this round (decision 0021).
-    let supply = agent::registry::Supply::default();
+    // The host keeps the token (it also hands it while an update waits for
+    // the joined machines).
+    let host = host.with_registry(registry);
     let mut before = || {
-        agent::service::renew(&renewer, chrono::Utc::now());
-        if agent::service::registry_lost(&supply, &registry, chrono::Utc::now()) {
-            host.tell_again();
+        // The release origin moved (decision 0032): the service stops for
+        // its unit to start it on the new origin.
+        if agent::service::origin_round(paths) {
+            return true;
         }
-        host.tell_modules_if_untold();
-        if host.take_told() {
-            supply.again_now();
-        }
-        agent::service::supply_registry(&supply, &registry, chrono::Utc::now());
+        agent::service::renew_round(paths, &renewer, chrono::Utc::now());
+        host.keep_told(chrono::Utc::now());
         agent::service::flush_audit(paths);
         agent::service::disable_left_clients(paths);
         agent::service::sync_machine_files(paths);
@@ -416,9 +500,18 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::sync_module_hosts(paths);
         agent::service::sync_mail(paths);
         agent::service::sync_timezone(paths);
+        agent::service::sync_lake_tiebreaker(paths);
         agent::service::configuration_round(paths);
+        agent::offsite::round(paths);
+        false
     };
-    agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before);
+    if agent::service::run_until(&host, &paths.state_file(), every, rounds, &mut before) {
+        tracing::info!(
+            "the agent stops: its service starts it again (the release's agent it put in its \
+             place, or the new release origin)"
+        );
+        return ExitCode::from(agent::self_update::EXIT_RESTART);
+    }
     ExitCode::SUCCESS
 }
 
@@ -466,6 +559,138 @@ fn update(paths: &Paths, wait: bool) -> ExitCode {
     }
 }
 
+/// `qd restore [BACKUP]`: out of critical, under the agent's lock (the
+/// service stopped): the previous version put back and the backup
+/// restored; exit status 1 unless it ended restored.
+fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
+    if rest.first().map(String::as_str) == Some("--from-remote") {
+        return restore_from_remote(paths, &rest[1..]);
+    }
+    let arg = match rest {
+        [] => None,
+        [backup] => Some(backup.as_str()),
+        _ => return usage("restore takes at most one backup"),
+    };
+    logs();
+    let done = agent::service::lock(paths)
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .and_then(|lock| {
+            let backup = agent::restore::backup(paths, arg)?;
+            let host = agent::service::assemble(paths)?;
+            // The registry's token too, as the service hands it: the lake
+            // machines report again only once the restarted core grants
+            // their role.
+            let host = match agent::service::registry(paths) {
+                Ok(registry) => host.with_registry(registry),
+                Err(e) => {
+                    tracing::warn!("the registry's token cannot be handed from here: {e}");
+                    host
+                }
+            };
+            let ended = agent::restore::retry(&host, &paths.state_file(), backup);
+            drop(lock);
+            ended
+        });
+    match done {
+        Ok(o) if o.kind == updater::state::OutcomeKind::Restored => {
+            println!("restored: {}", o.detail);
+            println!("start the service again: systemctl start quality-data-agent");
+            ExitCode::SUCCESS
+        }
+        Ok(o) => {
+            eprintln!("{:?}: {}", o.kind, o.detail);
+            ExitCode::FAILURE
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `restore --from-remote NAME|latest [--from lake|remote]
+/// [--stage|--databases|--moved|--finish]` (decision 0034): an off-host
+/// copy put back, under the agent's lock; on a new server, the install's
+/// three steps.
+fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
+    use agent::offsite::{remote_restore, Which};
+    let mut name = None;
+    let mut from = None;
+    let mut step = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--from" => match it.next().map(|w| Which::parse(w)) {
+                Some(Ok(w)) => from = Some(w),
+                Some(Err(e)) => return usage(&e),
+                None => return usage("--from needs lake or remote"),
+            },
+            "--stage" | "--databases" | "--moved" | "--finish" if step.is_none() => {
+                step = Some(a.clone())
+            }
+            n if !n.starts_with('-') && name.is_none() => name = Some(n.to_string()),
+            other => return usage(&format!("restore --from-remote: {other:?}")),
+        }
+    }
+    let needs_name = !matches!(
+        step.as_deref(),
+        Some("--databases" | "--moved" | "--finish")
+    );
+    if needs_name && name.is_none() {
+        return usage("restore --from-remote NAME|latest [--from lake|remote] [--stage]");
+    }
+    let name = name.unwrap_or_default();
+    logs();
+    let done = agent::service::lock(paths)
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .and_then(|lock| {
+            let lines = match step.as_deref() {
+                Some("--stage") => remote_restore::stage(paths, &name, from),
+                Some("--databases") => remote_restore::databases(paths),
+                Some("--moved") => remote_restore::moved(paths),
+                Some("--finish") => remote_restore::finish(paths),
+                _ => remote_restore::run(paths, &name, from),
+            };
+            drop(lock);
+            lines
+        });
+    match done {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            if step.is_none() {
+                println!("restored: start the service again: systemctl start quality-data-agent");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `backup …` (decision 0034): a backup now, its off-host copies, their
+/// target and key.
+fn backup(paths: &Paths, rest: &[String]) -> ExitCode {
+    if !matches!(rest.first().map(String::as_str), Some("status" | "list")) {
+        logs();
+    }
+    match agent::offsite::cli::run(paths, rest) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `module add|remove|rotate NAME` and `module purge NAME [--confirm
 /// NAME]`, under the agent's lock (decisions 0002 and 0009).
 fn module(paths: &Paths, rest: &[String]) -> ExitCode {
@@ -481,7 +706,23 @@ fn module(paths: &Paths, rest: &[String]) -> ExitCode {
             (action, name, Box::new(move |h, m| purge(h, m, &typed)))
         }
         [action, name] => match action.as_str() {
-            "add" => (action, name, Box::new(|h, m| add(h, m).map(print_gets))),
+            "add" => (
+                action,
+                name,
+                Box::new({
+                    let paths = paths.clone();
+                    move |h, m| {
+                        use agent::modules::ModuleHost;
+                        let mut warnings = add(h, m).map(print_gets)?;
+                        let manifest = h.manifest(m).ok().flatten();
+                        warnings.extend(agent::configuration::dashboards_after_add_here(
+                            &paths,
+                            manifest.as_ref(),
+                        ));
+                        Ok(warnings)
+                    }
+                }),
+            ),
             "remove" => (action, name, Box::new(|h, m| remove(h, m))),
             "rotate" => (action, name, Box::new(|h, m| rotate(h, m))),
             other => return usage(&format!("module {other:?}: add, remove, rotate or purge")),
@@ -525,13 +766,93 @@ fn confirmation(module: &str) -> String {
     typed.trim().to_string()
 }
 
+/// `qd renew [--timeout MINUTES]`: every certificate of the installation
+/// renewed now ([`agent::renew_all`]); `qd renew --agent-only [--force]`:
+/// the agent's own, as the command was.
+fn renew(paths: &Paths, force: bool, rest: &[String]) -> ExitCode {
+    let mut agent_only = false;
+    let mut minutes = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--agent-only" => agent_only = true,
+            "--timeout" => match it.next() {
+                Some(m) => minutes = Some(m.as_str()),
+                None => return usage("--timeout needs minutes"),
+            },
+            other => return usage(&format!("renew: unexpected argument {other:?}")),
+        }
+    }
+    if agent_only {
+        return renew_agent(paths, force);
+    }
+    let wait = match agent::renew_all::timeout(minutes) {
+        Ok(wait) => wait,
+        Err(e) => return usage(&e),
+    };
+    if let Err(err) = agent::origin::refuse_during_update(paths) {
+        eprintln!("error: {err}");
+        return ExitCode::FAILURE;
+    }
+    let api = match agent::update::client(paths) {
+        Ok(api) => api,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let own = OwnCertificate { paths };
+    let ended = agent::renew_all::run(&api, &own, wait, &mut std::thread::sleep, &mut |line| {
+        println!("{line}")
+    });
+    match ended {
+        Ok(agent::renew_all::Ended::Done) => ExitCode::SUCCESS,
+        Ok(agent::renew_all::Ended::Partly) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The agent's own certificate for [`agent::renew_all`]: renewed here
+/// under the agent's lock, or asked of the running service, which holds it.
+struct OwnCertificate<'a> {
+    paths: &'a Paths,
+}
+
+impl agent::renew_all::OwnCertificate for OwnCertificate<'_> {
+    fn serial(&self) -> Result<String, String> {
+        agent::service::renewer(self.paths)?.serial()
+    }
+
+    fn renew(&self) -> Result<bool, String> {
+        match agent::service::lock(self.paths) {
+            Ok(_lock) => {
+                agent::service::renewer(self.paths)?.renew_now()?;
+                Ok(true)
+            }
+            Err(e) if e.contains("another agent runs") => {
+                let file = agent::service::renew_request_file(self.paths);
+                std::fs::write(&file, format!("{}\n", chrono::Utc::now().to_rfc3339()))
+                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// The internal certificate renewed when due, or now with `force`, under
 /// the agent's lock (the service renews too).
-fn renew(paths: &Paths, force: bool) -> ExitCode {
+fn renew_agent(paths: &Paths, force: bool) -> ExitCode {
     use agent::api::renew::Renewal;
     let renewed = agent::service::lock(paths)
         .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
-        .and_then(|lock| Ok((lock, agent::service::renewer(paths)?)))
+        .and_then(|lock| {
+            agent::origin::refuse_during_update(paths)?;
+            Ok((lock, agent::service::renewer(paths)?))
+        })
         .and_then(|(_lock, renewer)| {
             let done = if force {
                 renewer
@@ -549,7 +870,8 @@ fn renew(paths: &Paths, force: bool) -> ExitCode {
         }
         Ok((Renewal::NotDue { not_after }, serial)) => {
             println!(
-                "not due: certificate {serial} until {not_after} (`qd renew --force` renews now)"
+                "not due: certificate {serial} until {not_after} (`qd renew --agent-only --force` \
+                 renews now)"
             );
             ExitCode::SUCCESS
         }
@@ -557,5 +879,33 @@ fn renew(paths: &Paths, force: bool) -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn rest(args: &[&str]) -> Vec<String> {
+        match parse(args.iter().map(|s| s.to_string())) {
+            Ok(a) => a.rest,
+            Err(code) => panic!("{args:?} refused: {code:?}"),
+        }
+    }
+
+    #[test]
+    fn the_commands_that_take_words_get_them() {
+        assert_eq!(rest(&["postgres", "drop-old"]), ["drop-old"]);
+        assert!(rest(&["postgres"]).is_empty());
+        assert_eq!(
+            rest(&["restore", "--from-remote", "B"]),
+            ["--from-remote", "B"]
+        );
+        assert_eq!(rest(&["backup", "key", "show"]), ["key", "show"]);
+        assert_eq!(rest(&["module", "add", "docs"]), ["add", "docs"]);
+        assert_eq!(
+            rest(&["renew", "--agent-only", "--timeout", "5"]),
+            ["--agent-only", "--timeout", "5"]
+        );
     }
 }

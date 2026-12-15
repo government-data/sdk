@@ -50,7 +50,7 @@ impl ConfigFiles {
         self.dir.join("state.json")
     }
 
-    fn package(&self, version: &str, sha256: &str) -> PathBuf {
+    pub(crate) fn package(&self, version: &str, sha256: &str) -> PathBuf {
         self.dir
             .join("packages")
             .join(format!("{version}-{sha256}.tar.gz"))

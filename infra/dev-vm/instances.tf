@@ -1,31 +1,53 @@
 # Ubuntu 24.04 guests at fixed addresses (.10 master, .11 the lake, .12 the
-# worker). cloud-init installs Docker from Docker's repository at the
-# versions packaging/docker-apt.sh pins, the tools the dev platform calls,
-# and Rust for the ubuntu user.
+# worker, .13 the optional second lake machine, .31 to .34 the optional
+# pool of four, lake-p1 to lake-p4, core decision 0110). cloud-init installs Docker
+# from Docker's repository at the versions packaging/docker-apt.sh pins, the
+# tools the dev platform calls, and Rust for the ubuntu user. The image has
+# xfsprogs, which the join formats the lake machines' data disks with.
 locals {
   enabled = { for k, m in var.machines : k => m if m.enabled }
   ip = {
-    master       = cidrhost(var.cidr, 10)
+    master       = cidrhost(var.cidr, var.master_host)
     lake         = cidrhost(var.cidr, 11)
     trino-worker = cidrhost(var.cidr, 12)
+    lake-2       = cidrhost(var.cidr, 13)
+    lake-p1      = cidrhost(var.cidr, 31)
+    lake-p2      = cidrhost(var.cidr, 32)
+    lake-p3      = cidrhost(var.cidr, 33)
+    lake-p4      = cidrhost(var.cidr, 34)
   }
   hostname = {
     master       = var.master_name
     lake         = var.lake_name
     trino-worker = "trino-worker"
+    lake-2       = var.lake_pool_name
+    lake-p1      = "lake-p1"
+    lake-p2      = "lake-p2"
+    lake-p3      = "lake-p3"
+    lake-p4      = "lake-p4"
   }
   # Each machine's /etc/hosts names the other running machines and, as
   # test-installation's cloud-init does, the names the joins reach: on the
   # clusters the master's (the app domain, lakegate.<master>,
   # trino.<master>), on the master and the worker the lake's admin.<lake>.
+  # The two lake machines, with lake-2, name each other (RustFS's peers).
   aliases = {
     master       = [var.app_domain, "lakegate.${var.master_name}", "trino.${var.master_name}"]
     lake         = ["admin.${var.lake_name}"]
     trino-worker = []
+    lake-2       = []
+    lake-p1      = []
+    lake-p2      = []
+    lake-p3      = []
+    lake-p4      = []
   }
+  # The pool's machines name every machine; the others do not name them
+  # (their seed, made before, stays as it is: the core's hosts reach the
+  # containers, qd-node writes them).
+  pool_machines = ["lake-p1", "lake-p2", "lake-p3", "lake-p4"]
   hosts = {
     for k in keys(local.enabled) : k => join("\n", [
-      for o in keys(local.enabled) : join(" ", concat([local.ip[o], local.hostname[o]], o == "master" || k != "lake" ? local.aliases[o] : [])) if o != k
+      for o in keys(local.enabled) : join(" ", concat([local.ip[o], local.hostname[o]], o == "master" || k != "lake" ? local.aliases[o] : [])) if o != k && (contains(local.pool_machines, k) || !contains(local.pool_machines, o))
     ])
   }
   authorized_keys = compact([trimspace(tls_private_key.person.public_key_openssh), var.ssh_public_key])
@@ -48,7 +70,8 @@ resource "libvirt_volume" "root" {
 }
 
 locals {
-  # One entry per data disk: "lake-1" to "lake-4", seen as /dev/vdb on.
+  # One entry per data disk: "lake-1" to "lake-4" (and "lake-2-1" on), seen
+  # as /dev/vdb on (virtio, 1 GB or more), blank: the join formats them.
   data_disks = merge([
     for name, m in local.enabled : {
       for i in range(m.data_disks) : "${name}-${i + 1}" => { machine = name, gb = m.data_disk_gb }
@@ -151,8 +174,13 @@ resource "libvirt_domain" "machine" {
 
   # cloud-init runs on the first boot only: a changed seed does not
   # replace a running guest (replace it with -replace).
+  # The provider reads an interface's addresses back from DHCP leases only;
+  # the guests set theirs statically (network_config), so it reads [] and
+  # every plan would add the address again. The address still goes into
+  # the network's DHCP host entry when the guest is made, and a running
+  # guest keeps the address its first boot set whatever this says.
   lifecycle {
-    ignore_changes = [cloudinit]
+    ignore_changes = [cloudinit, network_interface[0].addresses]
   }
 }
 

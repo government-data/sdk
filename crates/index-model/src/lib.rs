@@ -12,12 +12,18 @@
 
 mod error;
 mod index;
+mod origin;
 mod rollout;
 mod signature;
 
 pub use error::IndexError;
 pub use index::{
-    Channel, Index, Module, Package, PlatformVersion, Rollout, FORMAT, RESERVED_MODULE_NAMES,
+    is_date, Agent, Binary, Channel, Index, Module, Origin, Package, PlatformVersion, Rollout,
+    Withdrawal, FORMAT, RESERVED_MODULE_NAMES,
 };
-pub use rollout::{bucket, installation_hash};
+pub use origin::{
+    Location, ReleaseOrigin, RolesAnywhere, AUTH_ACCESS_KEY, AUTH_MTLS, AUTH_NONE,
+    AUTH_ROLES_ANYWHERE, REGISTRY_BASIC, REGISTRY_ECR, REGISTRY_MTLS, REGISTRY_NONE,
+};
+pub use rollout::{bucket, installation_hash, Support};
 pub use signature::{verify, IndexKey};

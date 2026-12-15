@@ -18,8 +18,12 @@
 //!    the update, asked here and before maintenance. A critical volume of
 //!    a role's service is dumped on the role's own machines, and the
 //!    backup waits until each of them checked it.
-//! 5. **Apply**: keep the current package, put the new one, bring it up.
-//! 6. **Verify** that the expected version answers.
+//! 5. **Apply**: keep the current package, put the new one, upgrade the
+//!    database when its PostgreSQL major changes (dump and reload on a new
+//!    volume, the old one kept to go back to), bring it up.
+//! 6. **Verify** that the expected version answers, every module of the
+//!    master is healthy, and every joined machine runs it healthy
+//!    ([`machines`]).
 //! 7. If not: **go back** to the previous package on the same database (the
 //!    migrations only add); if that fails too, **restore** the backup; if
 //!    that fails too, **critical**, and it warns.
@@ -30,10 +34,12 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use crate::policy::Orders;
-use crate::state::{Modules, Outcome, OutcomeKind, Phase, State};
+use crate::state::{ModulePackage, Modules, Outcome, OutcomeKind, Phase, State, Support};
 
 mod apply;
 mod drain;
+mod lake;
+mod machines;
 mod order;
 mod prepare;
 mod recover;
@@ -42,8 +48,11 @@ mod role_backup;
 
 use apply::{apply, verify};
 use drain::{back_up, drain};
+pub use lake::{LakeAction, LakePoint, APART_WITHIN, LAKE_POLL, REVERT_WITHIN};
+pub use machines::{Machine, MachineState, MACHINES_GRACE, MACHINES_POLL};
 pub use order::apply_order;
 use prepare::waiting;
+pub use recover::retry_restore;
 use recover::{restore, roll_back};
 pub use replica::{Replica, ReplicaState};
 pub use role_backup::{RoleBackup, ROLE_BACKUP_POLL};
@@ -59,6 +68,40 @@ pub struct Offer {
     pub notes: String,
     /// The registry's temporary credential (host, user, token).
     pub registry: Option<(String, String, String)>,
+    /// The update agent the version ships for this machine's architecture
+    /// (gap 6); none when it ships none (or none for this architecture).
+    pub agent: Option<OfferedAgent>,
+    /// It does not wait for the window (decision 0029): the offered
+    /// version is `urgent`, or the installed one was withdrawn.
+    pub urgent: bool,
+    /// What the index says of the installed version; none when it does
+    /// not list it.
+    pub support: Option<Support>,
+}
+
+/// The release's agent binary for this machine, as the cloud offers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedAgent {
+    pub version: String,
+    /// The release bucket's key.
+    pub key: String,
+    /// Its SHA-256, which the host checks before keeping it.
+    pub sha256: String,
+}
+
+/// What the agent does with the release's agent when the moment of an
+/// update comes (gap 6 of the update tests).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentStep {
+    /// It runs that agent already (or keeps itself: an older one, or a
+    /// layout that cannot replace itself): the update goes on.
+    Current,
+    /// It put the release's agent in its place and stops, so that its
+    /// service starts the new binary, which goes on from the state file.
+    Restart,
+    /// That agent did not start here (it went back to itself): the update
+    /// fails, nothing changed.
+    Refused(String),
 }
 
 /// A module's package, as the cloud offers it.
@@ -117,11 +160,57 @@ pub trait Host {
     fn report_replica_refused(&self, outcome: &Outcome);
 
     fn free_space(&self) -> Result<(), String>;
+    /// Whether the joined machines have room for the role backups the
+    /// update takes (the machine holding the lake: the lake's dump), asked
+    /// before maintenance; the reason names the machine and the bytes.
+    /// Not known: it goes ahead (each machine checks again before it
+    /// stops anything). `lake_apart`: a copy of the DRBD lake is to be
+    /// kept apart instead of dumping the lake, so the lake's dump needs no
+    /// room.
+    fn role_backup_room(&self, _lake_apart: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// How the core would keep the lake under DRBD for an update now
+    /// ([`LakePoint`]); [`LakePoint::None`] when it does not say.
+    fn lake_point(&self) -> Result<LakePoint, String> {
+        Ok(LakePoint::None)
+    }
+    /// Ask the core to keep, read, release or revert the update `id`'s
+    /// rollback point of the lake ([`lake`]); [`LakePoint::None`] from a
+    /// core without it.
+    fn lake_rollback(&self, _id: &str, _action: LakeAction) -> Result<LakePoint, String> {
+        Ok(LakePoint::None)
+    }
     /// Download one module's package of `offer` and check its SHA-256;
     /// returns where it was left.
     fn download_package(&self, offer: &Offer, package: &OfferedPackage) -> Result<PathBuf, String>;
     /// Pull the images by digest (with the offer's credential).
     fn pull_images(&self, offer: &Offer) -> Result<(), String>;
+    /// Whether the downloaded `packages` of one version agree with each
+    /// other: the agent refuses a module requiring a capability at a
+    /// version its provider in that version carries at another (decision
+    /// 0011's Trino lockstep: query-trino's Trino release must be
+    /// engine-trino's), naming both. By default they do.
+    fn check_packages(&self, _packages: &[ModulePackage]) -> Result<(), String> {
+        Ok(())
+    }
+    /// Download the release's agent binary and check its SHA-256; returns
+    /// where it was left.
+    fn download_agent(&self, agent: &OfferedAgent) -> Result<PathBuf, String> {
+        Err(format!(
+            "this host does not take the release's agent {}",
+            agent.version
+        ))
+    }
+    /// Take the release's agent, before the update starts.
+    fn agent_step(&self, _agent: &crate::state::TargetAgent) -> AgentStep {
+        AgentStep::Current
+    }
+    /// Whether the agent stops now for its service to start the new
+    /// binary ([`AgentStep::Restart`]).
+    fn restart_requested(&self) -> bool {
+        false
+    }
 
     /// The API's policy and request. Without the API (or an old one),
     /// approval and no request: nothing is done by itself.
@@ -162,9 +251,55 @@ pub trait Host {
     /// That it answers; with `version`, that quality-data answers that
     /// version (its own module's, decision 0014).
     fn healthy(&self, version: Option<&str>) -> Result<(), String>;
+    /// Where each joined machine of a role an installed module declares
+    /// stands against the installed version, as the core says it
+    /// ([`machines`]); `None` when the core does not say (an older one).
+    fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
+        Ok(None)
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
+    /// The core's own module started alone, after its database was
+    /// restored and before any other module: the lake's copy kept apart
+    /// takes the lake back through it before anything else writes to the
+    /// lake. By default nothing to start.
+    fn start_core(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// The lake is back on the copy kept apart, a machine at another
+    /// address: the modules' names of the other machines (`qd-lake`)
+    /// written again before they start, else they would start on the old
+    /// holder's address. By default nothing to write.
+    fn lake_moved(&self) {}
+    /// After `version`'s packages and modules were put and before anything
+    /// is provisioned or started: when the PostgreSQL major the core's new
+    /// package declares is newer than its data's, the data dumped from the
+    /// old server and loaded into the new one on a volume of its own,
+    /// checked, then switched to (the old volume kept untouched, to go back
+    /// to); `previous` are the modules running before. What it did, in
+    /// words; `None` when nothing needed it. A failure leaves the data
+    /// where it was. By default nothing is needed.
+    fn upgrade_database(
+        &self,
+        _version: &str,
+        _previous: &Modules,
+        _target: &Modules,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// What the database's upgrade or going back during the update to
+    /// `version` did, for its outcome; `None` when neither happened.
+    fn database_note(&self, _version: &str) -> Option<String> {
+        None
+    }
     /// The new package's commands, in the system.
     fn install_commands(&self) -> Result<(), String>;
+    /// The failing containers' last lines gathered since it was last
+    /// asked (on the master when a start or a health check failed, from a
+    /// joined machine's report), one block each, already bounded and
+    /// masked; asking empties them. A failed outcome ends with them.
+    fn failure_logs(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Who asks for the step.
@@ -182,6 +317,64 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 const MAINTENANCE: Duration = Duration::from_secs(2 * 3600);
 /// How often to look whether what runs finished.
 const DRAIN_POLL: Duration = Duration::from_secs(10);
+/// A waiting line is logged at most this often.
+const QUIET: Duration = Duration::from_secs(30);
+/// The longest outcome detail: the core keeps this much of it in its
+/// history, and its mail quotes it.
+pub const DETAIL_MAX: usize = 4000;
+/// The most of it the summary (before the containers' lines) takes.
+const SUMMARY_MAX: usize = 1500;
+
+/// Milliseconds since `t`, for a log line's `duration_ms`.
+pub(crate) fn millis(t: std::time::Instant) -> u64 {
+    u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `summary` then each block of `logs` after a blank line, within
+/// [`DETAIL_MAX`] characters: the summary first (cut at its end when
+/// longer than [`SUMMARY_MAX`]), then the blocks sharing what is left,
+/// each keeping its first line (which container) and its last lines.
+pub fn with_logs(summary: &str, logs: &[String]) -> String {
+    let mut out: String = if summary.chars().count() > SUMMARY_MAX {
+        let mut s: String = summary.chars().take(SUMMARY_MAX - 1).collect();
+        s.push('…');
+        s
+    } else {
+        summary.to_string()
+    };
+    let logs: Vec<&String> = logs.iter().filter(|l| !l.trim().is_empty()).collect();
+    if logs.is_empty() {
+        return out;
+    }
+    let left = DETAIL_MAX.saturating_sub(out.chars().count());
+    let each = (left / logs.len()).saturating_sub(2);
+    for block in logs {
+        out.push_str("\n\n");
+        out.push_str(&fit_block(block, each));
+    }
+    out
+}
+
+/// A block within `max` characters: its first line, then its last lines.
+fn fit_block(block: &str, max: usize) -> String {
+    if block.chars().count() <= max {
+        return block.to_string();
+    }
+    let (head, body) = block.split_once('\n').unwrap_or((block, ""));
+    let room = max.saturating_sub(head.chars().count() + 2);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for line in body.lines().rev() {
+        let n = line.chars().count() + 1;
+        if size + n > room {
+            break;
+        }
+        size += n;
+        kept.push(line);
+    }
+    kept.reverse();
+    format!("{head}\n…\n{}", kept.join("\n"))
+}
 
 /// `X.Y.Z` as numbers (`None` if it is not a version).
 fn semver(v: &str) -> Option<(u64, u64, u64)> {
@@ -245,14 +438,41 @@ pub fn step(host: &dyn Host, s: &mut State, who: Who) -> Result<bool, String> {
 }
 
 fn enter(host: &dyn Host, s: &mut State, phase: Phase) -> Result<bool, String> {
+    let now = host.now();
+    let ended = s.phase.name();
+    let lasted = s
+        .phase_since
+        .map_or(0, |t| (now - t).num_milliseconds().max(0));
+    let version = phase
+        .target()
+        .map(|t| t.version.clone())
+        .unwrap_or_default();
+    let next = phase.name();
+    if matches!(phase, Phase::RollingBack { .. } | Phase::Restoring { .. }) {
+        tracing::warn!(
+            version = %version,
+            phase = next,
+            ended,
+            duration_ms = lasted,
+            "update phase {next} begins ({ended} took {lasted} ms)"
+        );
+    } else {
+        tracing::info!(
+            version = %version,
+            phase = next,
+            ended,
+            duration_ms = lasted,
+            "update phase {next} begins ({ended} took {lasted} ms)"
+        );
+    }
     s.phase = phase;
-    s.phase_since = Some(host.now());
+    s.phase_since = Some(now);
     s.progress = None;
     host.save(s)?;
     Ok(true)
 }
 
-fn finish(host: &dyn Host, s: &mut State, outcome: Outcome) -> Result<(), String> {
+fn finish(host: &dyn Host, s: &mut State, mut outcome: Outcome) -> Result<(), String> {
     let terminal = matches!(
         outcome.kind,
         OutcomeKind::Updated
@@ -260,11 +480,34 @@ fn finish(host: &dyn Host, s: &mut State, outcome: Outcome) -> Result<(), String
             | OutcomeKind::Restored
             | OutcomeKind::Critical
     );
+    // The failing containers' last lines end a failed outcome; asked
+    // anyway so none is left for the next attempt.
+    let logs = host.failure_logs();
+    // The lake's copy kept apart reconnects, unless it went critical; the
+    // path the lake took ends the summary.
+    if outcome.kind != OutcomeKind::Postponed {
+        if let Some(lake) = lake::end(host, s, outcome.kind) {
+            outcome.detail = format!("{}\n{lake}", outcome.detail);
+        }
+    }
+    if !matches!(outcome.kind, OutcomeKind::Updated | OutcomeKind::Postponed) {
+        outcome.detail = with_logs(&outcome.detail, &logs);
+    }
+    let lasted = s
+        .phase_since
+        .map_or(0, |t| (host.now() - t).num_milliseconds().max(0));
     let (version, kind, detail) = (&outcome.version, outcome.kind, &outcome.detail);
+    let from = &outcome.from;
     match log_level(kind) {
-        tracing::Level::ERROR => tracing::error!(version = %version, kind = ?kind, "{detail}"),
-        tracing::Level::WARN => tracing::warn!(version = %version, kind = ?kind, "{detail}"),
-        _ => tracing::info!(version = %version, kind = ?kind, "{detail}"),
+        tracing::Level::ERROR => {
+            tracing::error!(version = %version, from = %from, phase = "done", kind = ?kind, duration_ms = lasted, "{detail}")
+        }
+        tracing::Level::WARN => {
+            tracing::warn!(version = %version, from = %from, phase = "done", kind = ?kind, duration_ms = lasted, "{detail}")
+        }
+        _ => {
+            tracing::info!(version = %version, from = %from, phase = "done", kind = ?kind, duration_ms = lasted, "{detail}")
+        }
     }
     s.last = Some(outcome.clone());
     s.phase_since = Some(host.now());

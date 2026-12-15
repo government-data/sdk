@@ -11,7 +11,19 @@ use crate::IndexError;
 /// take a version comes with a new format, so an older agent refuses the
 /// index rather than ignoring the restriction. An optional field that does
 /// not (a module's `provides` and `requires`, which order its packages) is
-/// added within the format: an older agent ignores it.
+/// added within the format: an older agent ignores it. So are a version's
+/// `withdrawn` and `supported_until` (decision 0029): a withdrawn version is
+/// always `paused` as well, which every agent already honours, so an older
+/// agent never takes it either; the new fields only add what a newer agent
+/// tells its installation. So is the index's `moved_to` (decision 0032): an
+/// older agent ignores it and keeps reading this origin, which the publisher
+/// keeps serving until every installation has moved. So is its generic form
+/// `moved_to_origin` (decision 0033): an agent of decision 0032 ignores it
+/// (its `moved_to` stays absent when the new origin is not of the AWS form,
+/// which it could not follow), an agent of 0033 prefers it. It is checked
+/// where it is acted on (the agent's probe, `qsdk origin move`), not here:
+/// an authentication kind a later SDK adds must not make an agent refuse
+/// the whole index.
 pub const FORMAT: u32 = 1;
 
 /// A channel's index: `index/<channel>.json`.
@@ -25,6 +37,42 @@ pub struct Index {
     /// When it was published (RFC 3339): for people, not for decisions.
     pub published_at: String,
     pub versions: Vec<PlatformVersion>,
+    /// The release origin moved (decision 0032): where an installation
+    /// reads its index, packages and images from now on. Signed with the
+    /// rest of the index by the key the installation trusts, so the new
+    /// origin and its announced key are as trusted as this index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<Origin>,
+    /// The move in its generic form (decision 0033): any store, any
+    /// registry. Preferred to `moved_to` when both are there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to_origin: Option<crate::ReleaseOrigin>,
+}
+
+/// A release origin (decision 0032): the release bucket, its region and
+/// the IAM Roles Anywhere names an installation trades its enrolment
+/// certificate with there. The registry is the account's ECR in that
+/// region (the role's account), as at the first origin; the KMS key that
+/// signs is the publisher's alone: an installation knows only its public
+/// key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub region: String,
+    pub bucket: String,
+    pub trust_anchor_arn: String,
+    pub profile_arn: String,
+    pub role_arn: String,
+    /// The index public key of the new origin (PEM), when it signs with
+    /// another key; none: the same key. Announced inside an index the
+    /// current key signed, it is a key rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_key: Option<String>,
+    /// When the move was announced (RFC 3339): for people.
+    #[serde(default)]
+    pub at: String,
+    /// Why, in words an administrator reads.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Where a version is published.
@@ -54,14 +102,59 @@ pub struct PlatformVersion {
     #[serde(default)]
     pub paused: bool,
     pub rollout: Rollout,
+    /// Withdrawn from the channel (decision 0029): never offered again, its
+    /// number never published again, and an installation running it is told
+    /// so and offered the newest version it may take. Always with `paused`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<Withdrawal>,
+    /// The last day (UTC, `YYYY-MM-DD`) the version is supported; from the
+    /// next day an installation running it is told it is unsupported. Not a
+    /// restriction: it is still offered as a step to a newer one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supported_until: Option<String>,
     /// Every module of the platform at this version, by its name.
     pub modules: BTreeMap<String, Module>,
     #[serde(default)]
     pub notes: String,
+    /// The update agent this version ships, per machine architecture (gap
+    /// 6 of the update tests): an agent takes it, verified, before it
+    /// applies the version. Optional within the format: an older agent
+    /// ignores it and keeps itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
+}
+
+/// The update agent a platform version ships.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agent {
+    /// Its version: an agent never takes one older than itself.
+    pub version: Version,
+    /// Its binary for each architecture, by Rust's name of it (`x86_64`,
+    /// `aarch64`).
+    pub binaries: BTreeMap<String, Binary>,
+}
+
+/// A binary in the release bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Binary {
+    /// Its key, under `agents/`.
+    pub key: String,
+    /// Its SHA-256, 64 lowercase hex.
+    pub sha256: String,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// Why and when a version was withdrawn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withdrawal {
+    /// When (RFC 3339): for people, not for decisions.
+    pub at: String,
+    /// Why, in words an administrator reads on the Updates page.
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// Who gets a version: the pilots, then a share of the rest.
@@ -141,7 +234,83 @@ impl Index {
             }
             v.validate()?;
         }
+        if let Some(origin) = &self.moved_to {
+            origin
+                .validate()
+                .map_err(|e| invalid(format!("moved_to: {e}")))?;
+        }
         Ok(())
+    }
+}
+
+impl Index {
+    /// The move this index announces, generic: `moved_to_origin`, else
+    /// `moved_to` in its generic form.
+    pub fn announced_move(&self) -> Option<crate::ReleaseOrigin> {
+        self.moved_to_origin.clone().or_else(|| {
+            self.moved_to
+                .as_ref()
+                .map(crate::ReleaseOrigin::from_legacy)
+        })
+    }
+}
+
+impl Origin {
+    /// The values an agent could not use, refused before it acts on them:
+    /// a region and bucket name of their characters, the ARNs of their
+    /// service, a key that is a P-256 public key.
+    pub fn validate(&self) -> Result<(), String> {
+        let region_ok = !self.region.is_empty()
+            && self
+                .region
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !region_ok {
+            return Err(format!("region {:?} is not a region", self.region));
+        }
+        let bucket_char =
+            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+        if self.bucket.len() < 3 || self.bucket.len() > 63 || !self.bucket.chars().all(bucket_char)
+        {
+            return Err(format!("bucket {:?} is not a bucket name", self.bucket));
+        }
+        for (name, arn, service) in [
+            ("trust_anchor_arn", &self.trust_anchor_arn, "rolesanywhere"),
+            ("profile_arn", &self.profile_arn, "rolesanywhere"),
+            ("role_arn", &self.role_arn, "iam"),
+        ] {
+            let prefix = format!("arn:aws:{service}:");
+            if !arn.starts_with(&prefix) || arn.chars().any(char::is_whitespace) {
+                return Err(format!("{name} is not an {service} ARN"));
+            }
+        }
+        if let Some(pem) = &self.index_key {
+            crate::IndexKey::from_public_key_pem(pem).map_err(|e| format!("index_key: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// The same place: bucket, region and the three ARNs (the key, the
+    /// time and the note aside).
+    pub fn same_place(&self, other: &Origin) -> bool {
+        self.region == other.region
+            && self.bucket == other.bucket
+            && self.trust_anchor_arn == other.trust_anchor_arn
+            && self.profile_arn == other.profile_arn
+            && self.role_arn == other.role_arn
+    }
+
+    /// The registry's account: the role's (`arn:aws:iam::<account>:role/…`).
+    pub fn account(&self) -> &str {
+        self.role_arn.split(':').nth(4).unwrap_or_default()
+    }
+
+    /// A short fingerprint of the record (SHA-256 of its JSON, 16 hex
+    /// digits): the move's name in logs, files and on the Updates page.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        hex::encode(Sha256::digest(json))[..16].to_string()
     }
 }
 
@@ -154,6 +323,16 @@ impl PlatformVersion {
         if self.rollout.percent > 100 {
             return Err(invalid(format!("{at}: rollout over 100 %")));
         }
+        if self.withdrawn.is_some() && !self.paused {
+            return Err(invalid(format!(
+                "{at}: withdrawn but not paused (an older agent would still take it)"
+            )));
+        }
+        if let Some(d) = self.supported_until.as_deref().filter(|d| !is_date(d)) {
+            return Err(invalid(format!(
+                "{at}: supported_until {d:?} is not YYYY-MM-DD"
+            )));
+        }
         if let Some(p) = self.rollout.pilots.iter().find(|p| !is_sha256(p)) {
             return Err(invalid(format!("{at}: pilot {p:?} is not a SHA-256")));
         }
@@ -164,6 +343,34 @@ impl PlatformVersion {
                 )));
             }
             module.validate(&format!("{at}, {name}"))?;
+        }
+        if let Some(agent) = &self.agent {
+            agent.validate(&format!("{at}, agent"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Agent {
+    fn validate(&self, at: &str) -> Result<(), IndexError> {
+        if self.binaries.is_empty() {
+            return Err(invalid(format!("{at}: no binaries")));
+        }
+        for (arch, b) in &self.binaries {
+            let named = !arch.is_empty()
+                && arch
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !named {
+                return Err(invalid(format!("{at}: architecture {arch:?}")));
+            }
+            if !b.key.starts_with("agents/") || b.key.split('/').any(|s| s.is_empty() || s == "..")
+            {
+                return Err(invalid(format!("{at}, {arch}: key {:?}", b.key)));
+            }
+            if !is_sha256(&b.sha256) {
+                return Err(invalid(format!("{at}, {arch}: SHA-256")));
+            }
         }
         Ok(())
     }
@@ -213,6 +420,33 @@ pub(crate) fn is_sha256(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// `YYYY-MM-DD`, a day that exists (leap years counted).
+pub fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<u32> {
+        let part = &s[r];
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else {
+        return false;
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&d)
 }
 
 fn invalid(message: String) -> IndexError {

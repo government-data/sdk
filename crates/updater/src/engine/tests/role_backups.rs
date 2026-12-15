@@ -106,3 +106,23 @@ fn the_default_time_is_two_hours() {
         "a core that does not say"
     );
 }
+
+#[test]
+fn no_room_for_a_role_backup_refuses_before_anything_stops() {
+    let f = Fake::new().failing("room");
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+    not_updated(
+        &f,
+        &s,
+        "not updated: no room for a role backup: lake-1, which holds the lake, has 12 bytes free",
+    );
+    assert!(f.did("role_backup_room"));
+    assert!(!f.did("maintenance:on"), "never in maintenance");
+    assert!(!f.did("back_up"));
+    // Room made: the next start updates.
+    f.fails.borrow_mut().remove("room");
+    run(&f, &mut s, Who::Person);
+    assert_eq!(s.installed_version, "1.3.0");
+    in_order(&f, &["role_backup_room", "maintenance:on", "back_up"]);
+}

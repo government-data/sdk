@@ -34,11 +34,13 @@ use crate::command::{Cmd, Runner};
 pub mod dashboards;
 mod health;
 mod hosts;
+mod logs;
 mod mail;
 mod master;
 mod one;
 mod record;
 mod run;
+mod started;
 mod timezone;
 
 pub use master::OnMaster;
@@ -59,6 +61,16 @@ pub struct DockerCompose {
     pub runner: Box<dyn Runner>,
     /// How long `up --wait` waits for the healthchecks.
     pub wait_secs: u64,
+    /// How long a recreated module is watched after its `up` for a
+    /// container that crashes and restarts ([`started`]).
+    pub settle: std::time::Duration,
+    /// The failing containers' last lines kept since last taken
+    /// ([`logs`]).
+    pub(crate) failure_logs: std::cell::RefCell<Vec<String>>,
+    /// The agent's helper image (`agent.toml`'s `helper_image`), with
+    /// which the other machines' names are written into running
+    /// containers ([`hosts`]); without it they are recreated.
+    pub helper: Option<String>,
 }
 
 impl std::fmt::Debug for DockerCompose {
@@ -178,6 +190,13 @@ impl DockerCompose {
             journal: paths.journal().to_path_buf(),
             runner: Box::new(crate::command::System),
             wait_secs: 300,
+            settle: if cfg!(test) {
+                std::time::Duration::ZERO
+            } else {
+                std::time::Duration::from_secs(5)
+            },
+            failure_logs: std::cell::RefCell::default(),
+            helper: None,
         }
     }
 

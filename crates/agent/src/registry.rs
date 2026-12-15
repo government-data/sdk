@@ -137,14 +137,22 @@ impl Supply {
     }
 }
 
-impl TokenSource for crate::aws::ecr::Ecr {
+/// The origin's registry (decision 0033): ECR's token, a `basic`
+/// registry's user and password (handed again as ECR's would be), or for an
+/// anonymous registry an empty user and password, which the joined machines
+/// take as "pull without logging in". The host is the registry's
+/// (`host[:port]`), without its path. An `mtls` registry hands an empty
+/// login too: the joined machines present their own certificate only if
+/// the registry's CA trusts it (decision 0033, open).
+impl TokenSource for crate::source::images::BoxedImages {
     fn token(&self, now: DateTime<Utc>) -> Result<RegistryToken, String> {
-        let (auth, expires_at) = self.authorization_until().map_err(|e| e.to_string())?;
+        let c = self.credential().map_err(|e| e.to_string())?;
+        let (username, password) = c.login.clone().unwrap_or_default();
         Ok(RegistryToken {
-            host: auth.host,
-            username: auth.user,
-            password: auth.password,
-            expires_at: expires_at.unwrap_or(now + LIFE),
+            host: c.host().to_string(),
+            username,
+            password,
+            expires_at: c.expires_at.unwrap_or(now + LIFE),
         })
     }
 }

@@ -147,3 +147,104 @@ fn a_module_states_the_cores_versions_it_runs_against() {
         Manifest::parse("name: q\nversion: 1.0.0\nrequires:\n  core: \"not a range\"\n").is_err()
     );
 }
+
+fn trino(name: &str, version: &str, provides: &str, requires: &str) -> Manifest {
+    Manifest::parse(&format!(
+        "name: {name}\nversion: {version}\nprovides: {{ capabilities: [{provides}] }}\n\
+         requires: {{ capabilities: [{requires}] }}\n"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_release_whose_worker_requires_another_trino_than_its_coordinator_is_skewed() {
+    let coordinator = |v: u32| {
+        trino(
+            "engine-trino",
+            "0.1.4",
+            &format!("{{ name: trino-cluster, version: {v}, protocols: [trino-internal] }}"),
+            "",
+        )
+    };
+    let worker = trino(
+        "query-trino",
+        "0.2.2",
+        "",
+        "{ name: trino-cluster, version: 484, protocols: [trino-internal] }",
+    );
+    assert!(module_manifest::skewed(&[coordinator(484), worker.clone()]).is_empty());
+    assert_eq!(
+        module_manifest::skewed(&[coordinator(483), worker.clone()]),
+        [
+            "query-trino 0.2.2 requires trino-cluster 484, and engine-trino 0.1.4 provides \
+          trino-cluster 483"
+        ]
+    );
+    // No provider in the release at all is not a skew; neither is an
+    // optional requirement.
+    assert!(module_manifest::skewed(std::slice::from_ref(&worker)).is_empty());
+    let optional = trino(
+        "query-trino",
+        "0.2.2",
+        "",
+        "{ name: trino-cluster, version: 484, protocols: [trino-internal], optional: true }",
+    );
+    assert!(module_manifest::skewed(&[coordinator(483), optional]).is_empty());
+}
+
+/// The real manifests of engine-trino (orchestrator) and query-trino
+/// (trino), when those checkouts sit beside this one: their Trino releases
+/// agree.
+#[test]
+fn the_checked_out_trino_modules_agree_on_their_trino_release() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let read = |rel: &str| {
+        std::fs::read_to_string(root.join(rel))
+            .ok()
+            .map(|text| Manifest::parse(&text).unwrap())
+    };
+    let (Some(engine), Some(query)) = (
+        read("orchestrator/modules/engine-trino/module.yaml"),
+        read("trino/module.yaml"),
+    ) else {
+        return;
+    };
+    let ships = engine
+        .provides
+        .capabilities
+        .iter()
+        .find(|c| c.name == "trino-cluster")
+        .expect("engine-trino provides trino-cluster")
+        .version;
+    let needs = query
+        .requires
+        .capabilities
+        .iter()
+        .find(|c| c.name == "trino-cluster")
+        .expect("query-trino requires trino-cluster");
+    assert!(!needs.optional);
+    assert_eq!(needs.version, ships);
+    assert!(module_manifest::skewed(&[engine, query]).is_empty());
+}
+
+#[test]
+fn a_release_whose_module_needs_another_core_is_named_before_an_update() {
+    let core = |v: &str| Manifest::parse(&format!("name: core\nversion: {v}\n")).unwrap();
+    let quality = |range: &str| {
+        Manifest::parse(&format!(
+            "name: quality\nversion: 0.2.0\nrequires:\n  core: \"{range}\"\n"
+        ))
+        .unwrap()
+    };
+    let check = module_manifest::core_unmet_in_release;
+    // The release's own core is the one it will run with.
+    assert!(check(&[core("1.5.0"), quality(">=1.5.0")], Some(&core("1.4.0"))).is_empty());
+    assert_eq!(
+        check(&[core("1.4.0"), quality(">=1.5.0")], None),
+        ["quality 0.2.0 requires the core >=1.5.0, and the core would be 1.4.0"]
+    );
+    // Without a core in the release, the installed one.
+    assert_eq!(check(&[quality(">=1.5.0")], Some(&core("1.4.0"))).len(), 1);
+    assert!(check(&[quality(">=1.4.0")], Some(&core("1.4.0"))).is_empty());
+    assert!(check(&[quality(">=1.4.0")], None)[0].contains("none is installed"));
+}

@@ -6,9 +6,12 @@
 //!    yet is sequence 0); the version must not be in it.
 //! 2. The next index (sequence + 1) is built and checked by the index's own
 //!    rules before anything is written, and every image it names must be
-//!    in the installations' ECR registry by digest ([`images`]).
-//! 3. Each module's package is uploaded, or kept when the same bytes are
-//!    there; other bytes under its key are refused.
+//!    in the installations' ECR registry by digest ([`images`]) and pass
+//!    the vulnerability scan ([`scan`], decision 0031).
+//! 3. Each module's package, and the agent's binaries it ships, are
+//!    uploaded, or kept when the same bytes are there; other bytes under
+//!    a key are refused.
+//!    The scan's report goes beside them, `reports/<version>/image-scan.json`.
 //! 4. KMS signs the SHA-256 of the index (`MessageType=DIGEST`); the
 //!    signature must verify with the index key.
 //! 5. The index is read again: if another publication came in between, it
@@ -20,10 +23,17 @@
 //! Every step can run again: a failed publication is published again.
 
 pub mod agents;
+pub mod icons;
 pub mod images;
 pub mod input;
 pub mod logs;
+pub mod origin;
+pub mod push;
+pub mod scan;
 pub mod shared;
+pub mod stores;
+pub mod volumes;
+pub mod withdraw;
 
 use std::collections::BTreeMap;
 
@@ -37,12 +47,15 @@ use sha2::{Digest, Sha256};
 use images::Registry;
 use input::Release;
 
-/// Where indexes and packages are read and written: the release bucket.
+/// Where indexes and packages are read and written: the release bucket
+/// (under a prefix), or a directory tree to serve ([`stores`]).
 pub trait Store {
     fn get_if_exists(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
     fn put(&self, key: &str, body: Vec<u8>, content_type: &str) -> Result<(), String>;
     /// Every key under `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<String>, String>;
+    /// Delete `key` (a package a withdrawn version alone named).
+    fn delete(&self, key: &str) -> Result<(), String>;
 }
 
 impl Store for Bucket {
@@ -57,6 +70,10 @@ impl Store for Bucket {
     fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
         Bucket::list(self, prefix).map_err(|e| e.to_string())
     }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        Bucket::delete(self, key).map_err(|e| e.to_string())
+    }
 }
 
 /// Signs a SHA-256 digest: the DER ECDSA signature.
@@ -67,6 +84,25 @@ pub trait DigestSigner {
 impl DigestSigner for Kms {
     fn sign_digest(&self, digest: &[u8; 32]) -> Result<Vec<u8>, String> {
         Kms::sign_digest(self, digest).map_err(|e| e.to_string())
+    }
+}
+
+/// The vulnerability scan a publication runs: the scanner and the policy
+/// (decision 0031). [`scan::Mode::Off`] scans nothing.
+#[derive(Clone, Copy)]
+pub struct Scanning<'a> {
+    pub scanner: &'a dyn scan::Scanner,
+    pub policy: &'a scan::Policy,
+    /// Where the report is also written on this computer, refused or not.
+    pub report_file: Option<&'a std::path::Path>,
+}
+
+impl std::fmt::Debug for Scanning<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scanning")
+            .field("scanner", &self.scanner.describe())
+            .field("policy", self.policy)
+            .finish()
     }
 }
 
@@ -81,6 +117,8 @@ pub struct Published {
     /// Packages whose manifest needs a newer agent than the channel's
     /// oldest ([`agents`]).
     pub warnings: Vec<String>,
+    /// The images' scan, as written into the release (none when off).
+    pub scan: Option<scan::Report>,
 }
 
 pub fn channel_key(channel: Channel) -> String {
@@ -105,11 +143,50 @@ fn published(store: &dyn Store, channel: Channel, key: &IndexKey) -> Result<Opti
     Ok(Some(index))
 }
 
+/// Sign `next` (its `bytes`, already checked by [`Index::parse`]) with
+/// `signer`, check the signature with `key`, and write it with its `.sig`
+/// unless another publication came in between (the published sequence
+/// reached `next`'s).
+fn sign_and_write(
+    store: &dyn Store,
+    signer: &dyn DigestSigner,
+    key: &IndexKey,
+    channel: Channel,
+    next: &Index,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    let at = channel_key(channel);
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    let der = signer.sign_digest(&digest)?;
+    let signature = base64::engine::general_purpose::STANDARD.encode(der);
+    index_model::verify(&bytes, &signature, key).map_err(|e| {
+        format!("the new index's signature does not verify with the index key: {e}")
+    })?;
+
+    if let Some(now) = published(store, channel, key)? {
+        if now.sequence >= next.sequence {
+            return Err(format!(
+                "{at} reached sequence {} while writing {}: run it again",
+                now.sequence, next.sequence
+            ));
+        }
+    }
+    store.put(&at, bytes, "application/json")?;
+    store.put(&format!("{at}.sig"), signature.into_bytes(), "text/plain")?;
+    Ok(())
+}
+
 /// Publish `release` on `channel` at `now`.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "each is a separate collaborator the tests replace; one release's steps in order"
+)]
 pub fn publish(
     store: &dyn Store,
     signer: &dyn DigestSigner,
     registry: &dyn Registry,
+    scanning: Scanning<'_>,
     key: &IndexKey,
     channel: Channel,
     release: Release,
@@ -117,10 +194,21 @@ pub fn publish(
 ) -> Result<Published, String> {
     let at = channel_key(channel);
     let current = published(store, channel, key)?;
-    let (sequence, mut versions) = current.map_or((0, Vec::new()), |i| (i.sequence, i.versions));
+    // A move announced stays announced (decision 0032).
+    let (sequence, mut versions, moved_to, moved_to_origin) = current
+        .map_or_else(Default::default, |i| {
+            (i.sequence, i.versions, i.moved_to, i.moved_to_origin)
+        });
     let version = release.version.version.clone();
-    if versions.iter().any(|v| v.version == version) {
-        return Err(format!("{version} is already in {at}"));
+    if let Some(there) = versions.iter().find(|v| v.version == version) {
+        return Err(match &there.withdrawn {
+            Some(w) => format!(
+                "{version} was withdrawn from {at} ({}): a withdrawn version number is never \
+                 published again; publish a newer one",
+                withdraw::reason_or_none(&w.reason)
+            ),
+            None => format!("{version} is already in {at}"),
+        });
     }
     versions.push(release.version);
     let next = Index {
@@ -129,6 +217,8 @@ pub fn publish(
         sequence: sequence + 1,
         published_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
         versions,
+        moved_to,
+        moved_to_origin,
     };
     let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
     Index::parse(&bytes).map_err(|e| format!("{version} cannot be published: {e}"))?;
@@ -147,45 +237,70 @@ pub fn publish(
         .collect();
     shared::check(&version.to_string(), &shared_images, &manifests)?;
     logs::check(&release.packages)?;
+    volumes::check(&release.packages, &manifests)?;
+    icons::check(&release.packages, &manifests)?;
     images::check(registry, added)?;
 
     let reported = agents::oldest_reported(store, channel)?;
-    let warnings = agents::warnings(&release.packages, reported, release.min_agent.as_ref())?;
+    let mut warnings = agents::warnings(&release.packages, reported, release.min_agent.as_ref())?;
+
+    let report = match scanning.policy.mode {
+        scan::Mode::Off => None,
+        mode => {
+            let report = scan::scan(scanning.scanner, scanning.policy, added, now);
+            if let Some(file) = scanning.report_file {
+                let json = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
+                std::fs::write(file, json)
+                    .map_err(|e| format!("could not write {}: {e}", file.display()))?;
+            }
+            let refusals = report.refusals();
+            if !refusals.is_empty() {
+                if mode == scan::Mode::Enforce {
+                    return Err(format!(
+                        "{version} cannot be published: the image scan (threshold {}) refuses it: {}",
+                        scanning.policy.threshold.name(),
+                        refusals.join("; ")
+                    ));
+                }
+                warnings.extend(refusals.into_iter().map(|r| format!("scan: {r}")));
+            }
+            Some(report)
+        }
+    };
 
     let (mut uploaded, mut kept) = (Vec::new(), Vec::new());
-    for p in release.packages {
+    let packages = release
+        .packages
+        .into_iter()
+        .map(|p| (p, "application/gzip"));
+    let binaries = (release.agent_binaries.into_iter()).map(|p| (p, "application/octet-stream"));
+    for (p, content_type) in packages.chain(binaries) {
         match store.get_if_exists(&p.key)? {
             Some(there) if hex::encode(Sha256::digest(&there)) == p.sha256 => kept.push(p.key),
             Some(_) => return Err(format!("{} already holds another package", p.key)),
             None => {
-                store.put(&p.key, p.bytes, "application/gzip")?;
+                store.put(&p.key, p.bytes, content_type)?;
                 uploaded.push(p.key);
             }
         }
     }
 
-    let digest: [u8; 32] = Sha256::digest(&bytes).into();
-    let der = signer.sign_digest(&digest)?;
-    let signature = base64::engine::general_purpose::STANDARD.encode(der);
-    index_model::verify(&bytes, &signature, key).map_err(|e| {
-        format!("the new index's signature does not verify with the index key: {e}")
-    })?;
-
-    if let Some(now) = published(store, channel, key)? {
-        if now.sequence >= next.sequence {
-            return Err(format!(
-                "{at} reached sequence {} while publishing {}: publish again",
-                now.sequence, next.sequence
-            ));
-        }
+    if let Some(report) = &report {
+        let json = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
+        store.put(
+            &scan::report_key(&version.to_string()),
+            json,
+            "application/json",
+        )?;
     }
-    store.put(&at, bytes, "application/json")?;
-    store.put(&format!("{at}.sig"), signature.into_bytes(), "text/plain")?;
+
+    sign_and_write(store, signer, key, channel, &next, bytes)?;
     Ok(Published {
         index_key: at,
         sequence: next.sequence,
         uploaded,
         kept,
         warnings,
+        scan: report,
     })
 }

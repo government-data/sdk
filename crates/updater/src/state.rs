@@ -33,6 +33,17 @@ pub struct Module {
 /// it passes them to the host.
 pub type Modules = BTreeMap<String, Module>;
 
+/// The version quality-data answers at platform `version` with `modules`:
+/// its own module's, which a platform version that changes only other
+/// modules leaves as it was (decision 0014); the platform version when
+/// `modules` carries no such module. What the engine waits for after
+/// applying and what `qd doctor` expects are this one.
+pub fn core_version<'a>(version: &'a str, modules: &'a Modules) -> &'a str {
+    modules
+        .get(CORE_MODULE)
+        .map_or(version, |m| m.version.as_str())
+}
+
 /// A module's package of a target: downloaded and checked against its
 /// SHA-256 (decision 0003: one package per module).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +74,17 @@ pub struct Target {
     pub packages: Vec<ModulePackage>,
     #[serde(default)]
     pub notes: String,
+    /// The update agent the version ships for this machine, downloaded and
+    /// checked (gap 6): the agent takes it before the version is applied.
+    pub agent: Option<TargetAgent>,
+}
+
+/// The release's agent binary, kept where its SHA-256 was checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetAgent {
+    pub version: String,
+    pub sha256: String,
+    pub path: PathBuf,
 }
 
 /// The version installed before applying: to go back to it.
@@ -214,6 +236,22 @@ pub struct Outcome {
     pub at: DateTime<Utc>,
 }
 
+/// The path an update took for the lake, kept in the state until it ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LakeKept {
+    /// The update's id, as the core knows it.
+    pub id: String,
+    /// The machine whose copy is kept apart; none: the lake was dumped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// Why the lake was dumped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The copy took the lake back (the backup was restored).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverted: bool,
+}
+
 /// What is stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -244,6 +282,15 @@ pub struct State {
     /// What happens inside the phase, in words ("2 flows running").
     #[serde(default)]
     pub progress: Option<String>,
+    /// What the index said of the installed version at the last check
+    /// (decision 0029): none when it does not list it or was not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<Support>,
+    /// How the update under way keeps the lake under DRBD: a copy kept
+    /// apart, or dumped (the user's ruling of 2026-12-13); none outside an
+    /// update or with no DRBD lake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lake: Option<LakeKept>,
 }
 
 /// A version the cloud offers.
@@ -252,6 +299,71 @@ pub struct Available {
     pub version: String,
     #[serde(default)]
     pub notes: String,
+    /// It does not wait for the window (decision 0029): the version is
+    /// `urgent`, or the installed one was withdrawn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
+}
+
+/// Whether the installed version is still supported (decision 0029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportStatus {
+    Supported,
+    /// Past its last supported day.
+    Unsupported,
+    /// Withdrawn from the channel by its publisher.
+    Withdrawn,
+}
+
+/// What the index says of the installed version (decision 0029).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Support {
+    pub status: SupportStatus,
+    /// Its last supported day (`YYYY-MM-DD`), when the index sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// Why it was withdrawn, as the publisher wrote it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The newest version the index offers this installation now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_to: Option<String>,
+}
+
+impl Support {
+    /// Whether an administrator is told to move off it.
+    pub fn warns(&self) -> bool {
+        self.status != SupportStatus::Supported
+    }
+
+    /// One line for a person: `withdrawn: <reason>; update to 1.4.3`.
+    pub fn describe(&self, installed: &str) -> String {
+        let mut out = match self.status {
+            SupportStatus::Supported => match &self.until {
+                Some(until) => format!("{installed} is supported until {until}"),
+                None => format!("{installed} is supported"),
+            },
+            SupportStatus::Unsupported => format!(
+                "{installed} is no longer supported (its support ended {})",
+                self.until.as_deref().unwrap_or("?")
+            ),
+            SupportStatus::Withdrawn if self.reason.trim().is_empty() => {
+                format!("{installed} was withdrawn by its publisher")
+            }
+            SupportStatus::Withdrawn => format!(
+                "{installed} was withdrawn by its publisher: {}",
+                self.reason.trim()
+            ),
+        };
+        if self.warns() {
+            match &self.update_to {
+                Some(v) => out.push_str(&format!("; update to {v} (qd update)")),
+                None => out.push_str("; no supported version is offered to it yet"),
+            }
+        }
+        out
+    }
 }
 
 impl State {
@@ -267,6 +379,8 @@ impl State {
             warning: None,
             phase_since: None,
             progress: None,
+            support: None,
+            lake: None,
         }
     }
 
@@ -326,6 +440,7 @@ mod tests {
                 path: "/var/lib/quality-data/updater/packages/1.3.0.tar.gz".into(),
             }],
             notes: String::new(),
+            agent: None,
         }
     }
 

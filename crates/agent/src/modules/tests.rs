@@ -120,6 +120,9 @@ impl ModuleHost for Fake {
                 .collect(),
             notes: String::new(),
             registry: None,
+            agent: None,
+            urgent: false,
+            support: None,
         })
     }
     fn download(&self, offer: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {
@@ -290,4 +293,37 @@ fn what_cannot_be_added_or_removed_is_refused_before_anything_changes() {
     f.update_running = true;
     assert!(add(&f, "docs").unwrap_err().contains("update is under way"));
     assert!(f.calls().is_empty());
+}
+
+#[test]
+fn a_module_whose_role_an_approved_machine_holds_is_not_removed() {
+    const WORKERS: &str =
+        "topology: { roles: [{ name: trino-worker, services: [worker], strategy: all }] }\n";
+    let f = Fake::new(&[("core", ""), ("query-trino", WORKERS)]);
+    *f.provision.approved.borrow_mut() = Some(vec![
+        ("lake-1".into(), "lake".into()),
+        ("trino-worker".into(), "trino-worker".into()),
+    ]);
+    let err = remove(&f, "query-trino").unwrap_err();
+    assert!(
+        err.contains("approved machines trino-worker (trino-worker): retire them first"),
+        "{err}"
+    );
+    assert!(f.calls().is_empty(), "nothing stopped");
+    // Purge removes first, with remove's refusal: nothing is deleted.
+    let err = purge::purge(&f, "query-trino", "query-trino").unwrap_err();
+    assert!(err.contains("retire them first"), "{err}");
+    assert!(f.calls().is_empty(), "nothing stopped");
+
+    // No machine of the role (or a core that cannot say): removed.
+    *f.provision.approved.borrow_mut() = Some(vec![("lake-1".into(), "lake".into())]);
+    assert!(remove(&f, "query-trino").is_ok());
+    let f = Fake::new(&[("core", ""), ("query-trino", WORKERS)]);
+    assert!(remove(&f, "query-trino").is_ok());
+
+    // A core that does not answer: refused, try again.
+    let f = Fake::new(&[("core", ""), ("query-trino", WORKERS)]);
+    *f.provision.core_down.borrow_mut() = true;
+    let err = remove(&f, "query-trino").unwrap_err();
+    assert!(err.contains("could not be asked"), "{err}");
 }

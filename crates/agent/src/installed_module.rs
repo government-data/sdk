@@ -47,6 +47,9 @@ impl Features {
     pub const MODULE_MAIL: &'static str = "module-mail";
     /// `GET /updater/v1/platform`: the platform's time zone.
     pub const MODULE_TIMEZONE: &'static str = "module-timezone";
+    /// `GET /updater/v1/machines/rollout`: whether each joined machine runs
+    /// the installed version (gap 5 of the update tests).
+    pub const ROLE_ROLLOUT: &'static str = "role-rollout";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)

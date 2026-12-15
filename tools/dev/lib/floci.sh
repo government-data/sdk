@@ -177,22 +177,39 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   [ -x "$QSDK" ] || die "no qsdk at $QSDK: cargo build -j 2 -p sdk-cli"
   local version
   version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$FLOCI_RELEASE" | head -1)"
-  if floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
-    jq -e --arg v "$version" 'any(.versions[]?; .version == $v)' >/dev/null 2>&1; then
-    say "floci: $version is already in the signed index"
-    return
-  fi
+  local listed
+  listed="$(floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -r --arg v "$version" 'first(.versions[]? | select(.version == $v) |
+      if .withdrawn then "withdrawn" else "listed" end) // ""' 2>/dev/null)"
+  case "$listed" in
+    withdrawn) die "$version was withdrawn from Floci's index: its number is never published again" ;;
+    listed) say "floci: $version is already in the signed index"; return ;;
+  esac
   mkdir -p "$rel"
   toml="$rel/$(basename "$FLOCI_RELEASE")"
   cp "$FLOCI_RELEASE" "$toml"
+  # The scan's exceptions beside the version (qsdk publish's default): the
+  # made version's own, else the sdk's (packaging/scan-allowlist.yaml).
+  if [ -f "$(dirname "$FLOCI_RELEASE")/scan-allowlist.yaml" ]; then
+    cp "$(dirname "$FLOCI_RELEASE")/scan-allowlist.yaml" "$rel/scan-allowlist.yaml"
+  else
+    cp "$SDK/packaging/scan-allowlist.yaml" "$rel/scan-allowlist.yaml"
+  fi
   # Packages stay where they are: their paths made absolute.
   sed -i -E "s|^package = \"([^/\"][^\"]*)\"|package = \"$(dirname "$FLOCI_RELEASE")/\\1\"|" "$toml"
+  # The agent's binaries too ([agent.binaries]: an architecture's file).
+  sed -i -E "s|^(x86_64\|aarch64) = \"([^/\"][^\"]*)\"|\\1 = \"$(dirname "$FLOCI_RELEASE")/\\2\"|" "$toml"
   say "floci: pushing the version's images"
   floci_images "$toml"
   floci_env
-  "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
-    --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem" "$toml" 2>&1 | tee -a "$DEV/logs/floci" |
-    grep -E '^(index|warning|error)' || true
+  # The images' vulnerability scan (decision 0031) warns here and never
+  # stops a development version (QD_DEV_SCAN=enforce to see a release's
+  # refusal); its report is kept beside the version.
+  QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
+    "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
+    --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem" \
+    --scan "${QD_DEV_SCAN:-warn}" --scan-report "$rel/image-scan.json" "$toml" 2>&1 | tee -a "$DEV/logs/floci" |
+    grep -E '^(index|warning|error|scan .*BLOCKS)' || true
   floci_aws s3api head-object --bucket "$FLOCI_BUCKET" --key index/stable.json.sig >/dev/null 2>&1 ||
     die "qsdk publish did not write the signed index (see $DEV/logs/floci)"
 }

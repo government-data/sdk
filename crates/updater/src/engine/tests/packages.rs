@@ -88,6 +88,25 @@ fn a_damaged_package_of_one_module_prepares_nothing() {
 }
 
 #[test]
+fn packages_that_disagree_on_a_required_version_prepare_nothing() {
+    let f = Fake::new().failing("check_packages");
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+    assert_eq!(s.phase, Phase::Idle);
+    let last = s.last.as_ref().unwrap();
+    assert_eq!(last.kind, OutcomeKind::Failed);
+    assert!(
+        last.detail.contains("could not prepare: 1.3.0: query-trino 0.2.2 requires trino-cluster 484, and engine-trino 0.1.4 provides trino-cluster 483"),
+        "{}",
+        last.detail
+    );
+    assert!(f.did("check_packages:2"));
+    assert!(!f.did("pull_images:1.3.0"));
+    assert!(!f.did("maintenance:on"));
+    assert_eq!(s.installed_version, "1.2.0");
+}
+
+#[test]
 fn if_one_module_does_not_apply_the_whole_version_goes_back() {
     let f = Fake::new().failing("put:/packages/orchestrator-1.3.0.tar.gz");
     let mut s = State::new("1.2.0");
@@ -150,4 +169,39 @@ fn a_module_the_installation_has_not_added_is_left_alone() {
     let put = f.put.borrow();
     let (_, modules) = put.last().unwrap();
     assert_eq!(modules.keys().collect::<Vec<_>>(), ["core", "orchestrator"]);
+}
+
+#[test]
+fn going_back_puts_the_previous_packages_in_the_order_they_are_applied() {
+    // The orchestrator provides what the core requires: name order is the
+    // wrong one, and the previous version's modules start in the order
+    // their packages are put (Superset's init waits for Trino).
+    let f = Fake::new().failing("put:/packages/core-1.3.0.tar.gz");
+    let mut o = offer("1.3.0");
+    for p in &mut o.packages {
+        match p.module.as_str() {
+            "orchestrator" => p.provides = vec!["lake".into()],
+            _ => p.requires = vec!["lake".into()],
+        }
+    }
+    *f.cloud.borrow_mut() = Some(Ok(o));
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+    assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::RolledBack);
+    in_order(
+        &f,
+        &[
+            "put_package:orchestrator:/releases/orchestrator-1.2.0.tar:remove=assets/app-1.3.0.js",
+            "put_package:core:/releases/core-1.2.0.tar:remove=assets/app-1.3.0.js",
+            "put_version:1.2.0",
+        ],
+    );
+    let calls = f.calls.borrow();
+    let back = |m: &str| {
+        calls
+            .iter()
+            .position(|c| c.starts_with(&format!("put_package:{m}:/releases/")))
+            .unwrap()
+    };
+    assert!(back("orchestrator") < back("core"), "{calls:#?}");
 }

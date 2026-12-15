@@ -17,6 +17,29 @@
 # Also: the core's labelled metrics ports (core_metrics) and `core-update`,
 # which puts a running platform's core on a checkout's images.
 
+# QD_DEV_CORE_BUILD=TAG names the build of qd-node (`qd-node version`,
+# what a joined machine reports), so two builds of one version are told apart.
+# The lake's DRBD kit (core decision 0109), as the core's api.Dockerfile
+# serves it: the debs infra/lake/kit/SOURCES names, checked against its
+# SHA256SUMS, kept under $DEV/lake-kit/<the sums' hash> so a rebuild does not
+# fetch them again. Copied into DEST (an empty folder when the checkout
+# names no kit: the image then serves none, as before).
+core_lake_kit() { # DIR DEST
+  local dir=$1 dest=$2 sums cache url
+  mkdir -p "$dest"
+  sums="$dir/infra/lake/kit/SHA256SUMS"
+  [ -f "$sums" ] || return 0
+  cache="$DEV/lake-kit/$(sha256sum "$sums" | cut -c1-16)"
+  if ! (cd "$cache" 2>/dev/null && sha256sum -c --strict --quiet SHA256SUMS >/dev/null 2>&1); then
+    rm -rf -- "$cache" && mkdir -p "$cache" && cp "$sums" "$cache/"
+    grep -v '^#' "$dir/infra/lake/kit/SOURCES" | grep . | while read -r url; do
+      curl -fsSL --retry 3 -o "$cache/$(basename "$url")" "$url" || die "the lake kit's $url did not download"
+    done
+    (cd "$cache" && sha256sum -c --strict --quiet SHA256SUMS) || die "the lake kit does not match $sums"
+  fi
+  cp "$cache"/* "$dest/" && chmod 0644 "$dest"/*
+}
+
 core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
   local dir=$1 v ctx="$DEV/build/core" tag
   v="$(tr -d '[:space:]' <"$dir/version.txt")"
@@ -26,7 +49,7 @@ core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
   local cpus="${QD_DEV_BUILD_CPUS:-2}"
   say "building the core's server and node-agent from $dir in a container ($cpus CPUs, ${QD_DEV_BUILD_MEMORY:-4g})"
   nice -n 19 ionice -c3 docker run --rm --name qd-dev-build-core --cpus "$cpus" --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
-    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -e "APP_VERSION=$v" -v "$dir:/src:ro" -v qd-dev-cargo:/cargo \
+    -e "CARGO_BUILD_JOBS=$cpus" -e CARGO_HOME=/cargo -e "APP_VERSION=$v" -e "QD_BUILD=${QD_DEV_CORE_BUILD:-}" -v "$dir:/src:ro" -v qd-dev-cargo:/cargo \
     -v qd-dev-target-core:/target -w /src "$RUST_BUILDER" \
     cargo build --release --locked -p server -p node-agent --target-dir /target >&2 ||
     die "the core's server did not build"
@@ -36,10 +59,12 @@ core_checkout_images() { # DIR: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_DIR
     docker run --rm -v qd-dev-target-core:/target:ro "$PIN_BUSYBOX" cat "/target/release/$b" >"$ctx/api/$b"
     chmod 0755 "$ctx/api/$b"
   done
+  core_lake_kit "$dir" "$ctx/api/lake-kit"
   cat >"$ctx/api/Dockerfile" <<EOF
 FROM $DISTROLESS
 WORKDIR /app
 COPY server qd-node /usr/local/bin/
+COPY lake-kit /usr/share/qd/lake-kit
 COPY --chown=65532:65532 settings /var/lib/quality-data/settings
 EXPOSE 8080
 USER nonroot
@@ -51,9 +76,27 @@ EOF
   QD_API_IMAGE="qd-dev/core-api:$tag" CORE_WEB_IMAGE="qd-dev/core-web:$tag" CORE_FILES_DIR="$dir"
 }
 
+# The nginx the checkout's own web image runs on (infra/docker/web.Dockerfile's
+# runtime stage, pinned by digest), with Alpine's packages upgraded as that
+# Dockerfile does: qd-dev/core-web-base:<its digest's first 12>. Nothing when
+# the checkout has no such stage (an older core: the local qd-web then).
+core_web_base() { # DIR
+  local from tag ctx="$DEV/build/core/web-base"
+  from="$(sed -n 's/^FROM \([^ ]*\) AS runtime$/\1/p' "$1/infra/docker/web.Dockerfile" 2>/dev/null | head -1)"
+  [ -n "$from" ] || return 0
+  tag="qd-dev/core-web-base:$(printf '%s' "${from##*:}" | cut -c1-12)"
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    mkdir -p "$ctx"
+    printf 'FROM %s\nUSER root\nRUN apk upgrade --no-cache\nUSER 101\n' "$from" >"$ctx/Dockerfile"
+    docker build -q -t "$tag" "$ctx" >/dev/null || return 0
+  fi
+  printf '%s\n' "$tag"
+}
+
 core_checkout_web() { # DIR VERSION TAG: qd-dev/core-web:TAG
   local dir=$1 v=$2 tag=$3 ctx="$DEV/build/core/web" base pnpm
-  base="${QD_DEV_WEB_BASE:-$(docker image ls --format '{{.Repository}}:{{.Tag}}' qd-web | head -1)}"
+  base="${QD_DEV_WEB_BASE:-$(core_web_base "$dir")}"
+  [ -n "$base" ] || base="$(docker image ls --format '{{.Repository}}:{{.Tag}}' qd-web | head -1)"
   [ -n "$base" ] || die "no local qd-web image to take nginx from: --core-image REF once, or QD_DEV_WEB_BASE"
   pnpm="${QD_DEV_CORE_PNPM:-$HOME/.cache/node/corepack/v1/pnpm/9.15.4/bin/pnpm.cjs}"
   [ -f "$pnpm" ] || die "no pnpm at $pnpm (QD_DEV_CORE_PNPM)"

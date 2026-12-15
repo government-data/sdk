@@ -23,17 +23,24 @@ pub(super) fn drain(
         Who::Service => host.orders().policy.max_drain_secs,
         Who::Person => crate::policy::Policy::default().max_drain_secs,
     };
+    let mut said: Option<std::time::Instant> = None;
     loop {
         match host.drain(Duration::ZERO) {
             Ok(d) if d.drained => {
                 return enter(host, s, Phase::BackingUp { target, request });
             }
             Ok(d) => {
-                tracing::info!(
-                    running = d.running,
-                    deploying = d.deploying,
-                    "waiting for running work to finish"
-                );
+                // At most every 30 s (it is asked every 10 s).
+                if said.is_none_or(|t| t.elapsed() >= super::QUIET) {
+                    said = Some(std::time::Instant::now());
+                    tracing::info!(
+                        version = %target.version,
+                        phase = "draining",
+                        running = d.running,
+                        deploying = d.deploying,
+                        "waiting for running work to finish"
+                    );
+                }
                 // So the web shows what is left; if it cannot be saved, it
                 // keeps waiting anyway.
                 let progress = Some(what_runs(&d));
@@ -92,17 +99,36 @@ pub(super) fn back_up(
     target: Target,
     _request: Option<String>,
 ) -> Result<bool, String> {
-    let dump = match to_dump(host) {
+    let mut dump = match to_dump(host) {
         Ok(dump) => dump,
         Err(why) => {
             refuse(host, s, target, &why, true)?;
             return Ok(false);
         }
     };
+    // The DRBD lake: a copy kept apart, or the lake dumped (and its room).
+    let kept = super::lake::keep(host, s, &target.version, &mut dump);
+    let version = target.version.clone();
     let prepare = || -> Result<(PathBuf, Previous), String> {
+        kept?;
+        let t = std::time::Instant::now();
         let backup = host.back_up(&dump)?;
+        tracing::info!(
+            version = %version,
+            phase = "backing_up",
+            backup = %backup.display(),
+            duration_ms = super::millis(t),
+            "the master's backup checked"
+        );
         let timeout = Duration::from_secs(host.orders().policy.role_backup_timeout_secs);
+        let t = std::time::Instant::now();
         wait_role_backup(host, &backup, &dump, timeout)?;
+        tracing::info!(
+            version = %version,
+            phase = "backing_up",
+            duration_ms = super::millis(t),
+            "the roles' backups checked"
+        );
         let installed = host.installed()?;
         let mut packages = Vec::with_capacity(installed.modules.len());
         // Each module at its own installed version, not the platform's.

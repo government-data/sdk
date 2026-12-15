@@ -3,7 +3,7 @@
 # from infra/aws: destroying it never touches the release side. Applied and
 # destroyed by a person, never by an agent.
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.9" # variable validations read other variables
   required_providers {
     aws = {
       source  = "hashicorp/aws"

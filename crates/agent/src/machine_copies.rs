@@ -7,6 +7,12 @@
 //!
 //! - `ca.crt`, mode `0444`, and `machine.pem` (the certificate then the
 //!   key), mode `0400`, owned by the uid;
+//! - `revoked-serials` and `revoked-before`, mode `0444`, when the core's
+//!   `node` has them (sdk decision 0034, second and third amendments): the
+//!   installation's revoked certificates, which the modules' checks that
+//!   do not ask the core read (the observability gate, Alloy's OTLP gate,
+//!   the metrics ports); while the source has none, a copy keeps what it
+//!   had;
 //! - the folder owned by the uid, mode `0500`;
 //! - each file written aside in the folder and renamed, and only when its
 //!   bytes, owner or mode differ, so a container that watches the folder
@@ -23,6 +29,8 @@ use crate::CORE;
 
 /// The files copied, with their modes.
 pub const FILES: [(&str, u32); 2] = [("ca.crt", 0o444), ("machine.pem", 0o400)];
+/// Copied when the source has them, with their modes.
+pub const OPTIONAL: [(&str, u32); 2] = [("revoked-serials", 0o444), ("revoked-before", 0o444)];
 /// The copy's folder's name in a module's folder.
 pub const DIR: &str = "machine";
 
@@ -68,6 +76,21 @@ impl MachineCopies {
                 .map(|w| wrote |= w);
             if copied.is_err() {
                 break;
+            }
+        }
+        if copied.is_ok() {
+            for (name, mode) in OPTIONAL {
+                let from = source.join(name);
+                if !from.is_file() {
+                    continue;
+                }
+                copied = std::fs::read(&from)
+                    .map_err(io(&from, "read"))
+                    .and_then(|bytes| put(&dir, name, &bytes, mode, uid))
+                    .map(|w| wrote |= w);
+                if copied.is_err() {
+                    break;
+                }
             }
         }
         // Closed again whatever happened; then given.

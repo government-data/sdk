@@ -79,7 +79,7 @@ floci_module_section() {
 # public images its compose runs (PostgreSQL, Traefik) by digest; Dolt is
 # the quality module's (core decision 0107).
 floci_core_section() {
-  local core=$1 version tag pkg out ref name img
+  local core=$1 version tag pkg out name img
   version="$(tr -d '[:space:]' <"$core/version.txt")"
   out="$MADE/core-package"
   rm -rf "$out" && mkdir -p "$out"
@@ -96,11 +96,11 @@ floci_core_section() {
     echo "$name = \"local/core/$name@$FLOCI_LOCAL_DIGEST\"" >>"$TOML"
     echo "core/$name=$img" >>"$IMAGES"
   done
-  for name in postgres:postgres:16-alpine traefik:traefik:v3.6; do
-    img="${name#*:}" name="${name%%:*}"
+  # PostgreSQL and Traefik by the digests modules.sh pins, never a moving tag.
+  for name in "postgres=$PIN_POSTGRES" "traefik=$PIN_TRAEFIK"; do
+    img="${name#*=}" name="${name%%=*}"
     docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null || die "no $img"
-    ref="$(floci_pinned "$img")" || die "no registry digest for $img"
-    echo "$name = \"$ref\"" >>"$TOML"
+    echo "$name = \"$img\"" >>"$TOML"
   done
 }
 
@@ -141,6 +141,8 @@ cmd_floci_release() {
   MADE="$FD/made/$version" TOML="$FD/made/$version/$version.toml" IMAGES="$FD/made/$version/images.txt"
   rm -rf "$MADE" && mkdir -p "$MADE"
   : >"$IMAGES"
+  # The release's scan exceptions (decision 0031), beside the version.
+  cp "$SDK/packaging/scan-allowlist.yaml" "$MADE/scan-allowlist.yaml"
   cat >"$TOML" <<EOF
 # Made by platform.sh floci-release from the checkouts on $(date -u +%FT%TZ):
 # core $(git -C "$core" rev-parse --short=12 HEAD), the modules' working trees.
@@ -168,8 +170,24 @@ EOF
     cp "$pkg" "$MADE/$m-$(basename "$pkg")"
     floci_module_section "$m" "$MADE/$m-$(basename "$pkg")"
   done
+  floci_agent_section
   say "floci: version $version made: $TOML" >&2
   echo "$TOML"
+}
+
+# The agent the version ships (gap 6: the installed agents replace
+# themselves with it): QD_DEV_AGENT_BINARY, or the one `release.sh agent`
+# built on the master ($FD/agent/x86_64/quality-data-agent, a Linux build
+# for the guests). None: the version ships no agent.
+floci_agent_section() {
+  local bin="${QD_DEV_AGENT_BINARY:-$FD/agent/x86_64/quality-data-agent}" v
+  if [ ! -s "$bin" ]; then
+    say "floci: no agent at $bin: the version ships none (release.sh agent builds one)" >&2
+    return
+  fi
+  v="$(sed -n 's/^version = "\(.*\)"/\1/p' "$SDK/crates/agent/Cargo.toml" | head -1)"
+  cp "$bin" "$MADE/quality-data-agent-x86_64"
+  printf '\n[agent]\nversion = "%s"\n\n[agent.binaries]\nx86_64 = "quality-data-agent-x86_64"\n' "$v" >>"$TOML"
 }
 
 # cmd_floci_publish [VERSION]: the version made from the checkouts (made now
@@ -183,4 +201,135 @@ cmd_floci_publish() {
   else toml="$(cmd_floci_release "${1:-}")" || die "no version made"; fi
   FLOCI_RELEASE="$toml" QD_DEV_FLOCI_IMAGES="$(dirname "$toml")/images.txt" floci_publish
   say "floci: $(basename "$toml" .toml) published (index s3://$FLOCI_BUCKET/index/stable.json)"
+}
+
+# The signed index's side of qsdk against Floci (decision 0029).
+floci_index_args() {
+  printf '%s\n' --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
+    --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem"
+}
+
+floci_running() {
+  [ -n "$(docker ps -q --filter "name=^$FLOCI\$")" ] || die "Floci is not running: nothing published to withdraw"
+  [ -x "$QSDK" ] || die "no qsdk at $QSDK: cargo build -j 2 -p sdk-cli"
+}
+
+# cmd_floci_withdraw VERSION [REASON] [--purge]: VERSION withdrawn from
+# Floci's signed index with the real qsdk (never offered again, its number
+# never published again); with --purge its packages no version still offered
+# names are deleted. The version made locally ($FD/made/VERSION) is kept.
+cmd_floci_withdraw() {
+  local version="" reason="" purge=() a args
+  for a in "$@"; do
+    case "$a" in
+      --purge) purge=(--purge) ;;
+      *) if [ -z "$version" ]; then version="$a"; else reason="${reason:+$reason }$a"; fi ;;
+    esac
+  done
+  [ -n "$version" ] || die "floci-withdraw VERSION [REASON] [--purge]"
+  floci_running
+  floci_env
+  mapfile -t args < <(floci_index_args)
+  "$QSDK" withdraw "${args[@]}" --reason "${reason:-withdrawn in development}" "${purge[@]}" "$version" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|package|warning|error)' || true
+  floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -e --arg v "$version" 'any(.versions[]?; .version == $v and .withdrawn != null)' >/dev/null 2>&1 ||
+    die "$version is not withdrawn in Floci's index (see $DEV/logs/floci)"
+  say "floci: $version withdrawn"
+}
+
+# cmd_floci_support VERSION DAY|none: VERSION's last supported day in
+# Floci's signed index (YYYY-MM-DD), or none to clear it.
+cmd_floci_support() {
+  local version="${1:-}" until="${2:-}" args
+  [ -n "$version" ] && [ -n "$until" ] || die "floci-support VERSION YYYY-MM-DD|none"
+  floci_running
+  floci_env
+  mapfile -t args < <(floci_index_args)
+  "$QSDK" support "${args[@]}" --until "$until" "$version" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
+}
+
+# A second release origin in the same Floci (decision 0032), to test a move:
+# its own bucket and, unless --same-key, its own KMS key (a key rotation).
+FLOCI_BUCKET2=qd-dev-releases-2
+FLOCI_KEY2=alias/qd-dev-index-2
+FLOCI_ORIGIN2_TRUST="arn:aws:rolesanywhere:$FLOCI_REGION:$FLOCI_ACCOUNT:trust-anchor/qd-dev-2"
+FLOCI_ORIGIN2_PROFILE="arn:aws:rolesanywhere:$FLOCI_REGION:$FLOCI_ACCOUNT:profile/qd-dev-2"
+FLOCI_ORIGIN2_ROLE="arn:aws:iam::$FLOCI_ACCOUNT:role/quality-data-installation"
+
+floci_second_origin() { # [--same-key]: the bucket, the key and $FD/index-key-2.pem
+  floci_aws s3api head-bucket --bucket "$FLOCI_BUCKET2" >/dev/null 2>&1 ||
+    floci_aws s3api create-bucket --bucket "$FLOCI_BUCKET2" >/dev/null || die "no second bucket in Floci"
+  if [ "${1:-}" = --same-key ]; then
+    SECOND_KEY="$FLOCI_KEY" SECOND_PEM="$FD/index-key.pem"
+    return
+  fi
+  if ! floci_aws kms describe-key --key-id "$FLOCI_KEY2" >/dev/null 2>&1; then
+    local key
+    key="$(floci_aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \
+      --query KeyMetadata.KeyId --output text)" || die "no second KMS key in Floci"
+    floci_aws kms create-alias --alias-name "$FLOCI_KEY2" --target-key-id "$key" || die "no second KMS alias"
+  fi
+  floci_aws kms get-public-key --key-id "$FLOCI_KEY2" --query PublicKey --output text | base64 -d |
+    openssl pkey -pubin -inform DER -out "$FD/index-key-2.pem" || die "no second index key"
+  SECOND_KEY="$FLOCI_KEY2" SECOND_PEM="$FD/index-key-2.pem"
+}
+
+# cmd_floci_publish_second [--same-key] [VERSION]: a version already
+# published at the first origin (its images in Floci's ECR, its TOML
+# rewritten in $FD/release/) published again at the second one, signed by
+# the second key (or the first with --same-key). VERSION defaults to the
+# newest made.
+cmd_floci_publish_second() {
+  local same="" version="" a toml
+  for a in "$@"; do
+    case "$a" in --same-key) same=--same-key ;; *) version="$a" ;; esac
+  done
+  floci_running
+  [ -n "$version" ] || version="$(ls "$FD/release" 2>/dev/null | sed -n 's/\.toml$//p' | sort -V | tail -1)"
+  toml="$FD/release/$version.toml"
+  [ -f "$toml" ] || die "no $toml: floci-publish $version first (the second origin reuses its images)"
+  floci_second_origin $same
+  floci_env
+  local out
+  out="$(QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
+    "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET2" --region "$FLOCI_REGION" \
+    --kms-key "$SECOND_KEY" --index-key "$SECOND_PEM" --scan "${QD_DEV_SCAN:-off}" "$toml" 2>&1 |
+    tee -a "$DEV/logs/floci")"
+  grep -E '^(index|warning|error)' <<<"$out" || true
+  # An index already there signed by the other key (--same-key after a
+  # rotation, or back) is refused: remove the second bucket's index/ first.
+  ! grep -q '^error' <<<"$out" ||
+    die "qsdk publish refused $version at the second origin (see $DEV/logs/floci)"
+  floci_aws s3api head-object --bucket "$FLOCI_BUCKET2" --key index/stable.json.sig >/dev/null 2>&1 ||
+    die "qsdk publish did not write the second origin's index (see $DEV/logs/floci)"
+  say "floci: $version published at the second origin (s3://$FLOCI_BUCKET2, key $SECOND_KEY)"
+}
+
+# cmd_floci_move [--same-key] [--cancel]: the move to the second origin
+# announced in the first origin's signed index with the real qsdk (or taken
+# back with --cancel). The agents take it at their next index check
+# (hourly, or `qd check` / `qd update`), probed first.
+cmd_floci_move() {
+  local same="" cancel="" a args to_key=()
+  for a in "$@"; do
+    case "$a" in --same-key) same=--same-key ;; --cancel) cancel=yes ;; *) die "floci-move [--same-key] [--cancel]" ;; esac
+  done
+  floci_running
+  floci_env
+  mapfile -t args < <(floci_index_args)
+  if [ -n "$cancel" ]; then
+    "$QSDK" origin cancel "${args[@]}" 2>&1 | tee -a "$DEV/logs/floci" | grep -E '^(index|warning|error)' || true
+    return
+  fi
+  floci_second_origin $same
+  [ -n "$same" ] || to_key=(--to-index-key "$SECOND_PEM")
+  "$QSDK" origin move "${args[@]}" --to-bucket "$FLOCI_BUCKET2" --to-region "$FLOCI_REGION" \
+    --to-trust-anchor-arn "$FLOCI_ORIGIN2_TRUST" --to-profile-arn "$FLOCI_ORIGIN2_PROFILE" \
+    --to-role-arn "$FLOCI_ORIGIN2_ROLE" "${to_key[@]}" --note "development: the second Floci origin" 2>&1 |
+    tee -a "$DEV/logs/floci" | grep -E '^(index|new|warning|error)' || true
+  floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null | jq -e '.moved_to.bucket' >/dev/null ||
+    die "the move is not in Floci's index (see $DEV/logs/floci)"
+  say "floci: the move to s3://$FLOCI_BUCKET2 is announced"
 }

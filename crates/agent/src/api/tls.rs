@@ -40,15 +40,17 @@ pub fn https(
     private_key: &Path,
     connect: Option<SocketAddr>,
 ) -> Result<Https, String> {
-    agent(ca, certificate, private_key, connect).map(Https::with_agent)
+    agent(ca, certificate, private_key, connect, TIMEOUT).map(Https::with_agent)
 }
 
-/// The ureq agent [`https`] sends through.
+/// The ureq agent [`https`] sends through; a call that takes longer than
+/// `timeout` fails.
 fn agent(
     ca: &Path,
     certificate: &Path,
     private_key: &Path,
     connect: Option<SocketAddr>,
+    timeout: Duration,
 ) -> Result<ureq::Agent, String> {
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let pem_error = |p: &Path, e: ureq::Error| format!("{}: {e}", p.display());
@@ -71,7 +73,7 @@ fn agent(
         .https_only(true)
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .build();
     Ok(match connect {
         Some(addr) => ureq::Agent::with_parts(config, DefaultConnector::new(), Fixed(addr)),
@@ -97,6 +99,7 @@ fn stamp(files: &InternalFiles) -> Stamp {
 pub struct Internal {
     files: InternalFiles,
     connect: Option<SocketAddr>,
+    timeout: Duration,
     agent: Mutex<(Stamp, ureq::Agent)>,
 }
 
@@ -112,11 +115,28 @@ impl std::fmt::Debug for Internal {
 impl Internal {
     /// The files are read now: missing or wrong, it is refused at once.
     pub fn new(files: InternalFiles, connect: Option<SocketAddr>) -> Result<Self, String> {
+        Self::with_timeout(files, connect, TIMEOUT)
+    }
+
+    /// As [`Internal::new`], a call failing after `timeout` (a backup's
+    /// part to the lake takes longer than an `updater/v1` call).
+    pub fn with_timeout(
+        files: InternalFiles,
+        connect: Option<SocketAddr>,
+        timeout: Duration,
+    ) -> Result<Self, String> {
         let now = stamp(&files);
-        let agent = agent(&files.ca, &files.certificate, &files.private_key, connect)?;
+        let agent = agent(
+            &files.ca,
+            &files.certificate,
+            &files.private_key,
+            connect,
+            timeout,
+        )?;
         Ok(Self {
             files,
             connect,
+            timeout,
             agent: Mutex::new((now, agent)),
         })
     }
@@ -130,7 +150,13 @@ impl Internal {
             let f = &self.files;
             *held = (
                 now,
-                agent(&f.ca, &f.certificate, &f.private_key, self.connect)?,
+                agent(
+                    &f.ca,
+                    &f.certificate,
+                    &f.private_key,
+                    self.connect,
+                    self.timeout,
+                )?,
             );
         }
         Ok(held.1.clone())

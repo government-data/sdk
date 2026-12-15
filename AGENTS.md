@@ -129,7 +129,8 @@ cargo test -p <crate> --locked
   pass (`core` and `sdk` through the merge queue; the others by a `main`
   ruleset that requires their CI). Never merge with checks failing or
   pending, never bypass a ruleset, never push to `main`.
-- Tags, releases, `qsdk publish` and `terraform apply` stay a person's.
+- Tags, releases, `qsdk publish`, `qsdk withdraw`, `qsdk support` and
+  `terraform apply` stay a person's.
 - **Versions change only in a release pull request** (the user's ruling
   of 2026-11-30), in every repository: a change does not touch
   `version.txt`, a crate's or the agent's `version` in `Cargo.toml`, or a

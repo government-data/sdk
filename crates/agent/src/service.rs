@@ -51,7 +51,7 @@ pub fn assemble(paths: &Paths) -> Result<AgentHost, String> {
         )),
         clock: Box::new(SystemClock),
     };
-    Ok(AgentHost::new(adapters, paths.state_file()))
+    Ok(AgentHost::new(adapters, paths.state_file()).with_names(paths))
 }
 
 /// The renewal of the agent's certificate for the `internal` entry point,
@@ -64,6 +64,34 @@ pub fn renewer(paths: &Paths) -> Result<Renewer, String> {
     let files = InternalFiles::new(paths);
     let transport = tls::Internal::new(files.clone(), api.connect)?;
     Ok(Renewer::new(&api.url, Box::new(transport), files))
+}
+
+/// The file `qd renew` writes to ask the running service to renew the
+/// agent's certificate at its next round (the service holds the lock).
+pub fn renew_request_file(paths: &Paths) -> std::path::PathBuf {
+    paths.data_dir().join("updater/renew-requested")
+}
+
+/// Renew when due, or now when `qd renew` asked ([`renew_request_file`]),
+/// and say what happened; a failure is tried again at the next round (the
+/// certificate in use keeps working meanwhile).
+pub fn renew_round(paths: &Paths, renewer: &Renewer, now: chrono::DateTime<chrono::Utc>) {
+    let asked = renew_request_file(paths);
+    if !asked.exists() {
+        return renew(renewer, now);
+    }
+    match renewer.renew_now() {
+        Ok(not_after) => {
+            tracing::info!(%not_after, "the internal certificate was renewed, as qd renew asked");
+            if let Err(e) = std::fs::remove_file(&asked) {
+                tracing::warn!("{}: {e}", asked.display());
+            }
+        }
+        Err(err) => tracing::warn!(
+            "the internal certificate could not be renewed as qd renew asked, again at the next \
+             round: {err}"
+        ),
+    }
 }
 
 /// Renew when due, and say what happened; a failure is tried again at the
@@ -80,23 +108,24 @@ pub fn renew(renewer: &Renewer, now: chrono::DateTime<chrono::Utc>) {
     }
 }
 
-/// What hands the registry's token to quality-data (decision 0013): ECR
-/// with the installation's credentials, and `updater/v1`.
-pub fn registry(paths: &Paths) -> Result<(crate::aws::ecr::Ecr, UpdaterApi), String> {
+/// What hands the registry's token to quality-data (decision 0013): the
+/// origin's registry (ECR with the installation's credentials, or a
+/// generic registry's, decision 0033), and `updater/v1`.
+pub fn registry(paths: &Paths) -> Result<(crate::source::images::BoxedImages, UpdaterApi), String> {
     let config = Config::load(&paths.config_file())?;
     let settings = config
         .api
         .as_ref()
         .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
     let api = UpdaterApi::from_settings(settings, paths)?;
-    Ok((AwsCloud::from_config(&config, paths)?.ecr, api))
+    Ok((AwsCloud::from_config(&config, paths)?.images, api))
 }
 
 /// Hand the registry's token when due, and say what happened (never the
 /// token).
 pub fn supply_registry(
     supply: &crate::registry::Supply,
-    registry: &(crate::aws::ecr::Ecr, UpdaterApi),
+    registry: &(crate::source::images::BoxedImages, UpdaterApi),
     now: chrono::DateTime<chrono::Utc>,
 ) {
     use crate::registry::Supplied;
@@ -120,7 +149,7 @@ pub fn supply_registry(
 /// roles' secrets, kept in memory too, are handed again.
 pub fn registry_lost(
     supply: &crate::registry::Supply,
-    registry: &(crate::aws::ecr::Ecr, UpdaterApi),
+    registry: &(crate::source::images::BoxedImages, UpdaterApi),
     now: chrono::DateTime<chrono::Utc>,
 ) -> bool {
     let lost = supply.lost(now, &registry.1);
@@ -245,10 +274,12 @@ pub fn sync_gate_routes(paths: &Paths) {
 }
 
 /// Each master module's `hosts.yml` written again from the core's machines
-/// before each round (decision 0013, amendment of 2026-11-30); nothing is
-/// asked of a core without `machine-hosts`.
+/// before each round (decision 0013, amendment of 2026-11-30), and the
+/// names written into the running containers in place with the helper
+/// image; nothing is asked of a core without `machine-hosts`.
 pub fn sync_module_hosts(paths: &Paths) {
     let hosts = Config::load(&paths.config_file()).and_then(|config| {
+        let helper = config.helper_image();
         let settings = config
             .api
             .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
@@ -257,17 +288,20 @@ pub fn sync_module_hosts(paths: &Paths) {
         if !features.has(crate::installed_module::Features::MACHINE_HOSTS) {
             return Ok(None);
         }
-        api.machines().map(Some)
+        api.machines().map(|m| Some((m, helper)))
     });
-    let hosts = match hosts {
-        Ok(Some(hosts)) => hosts,
+    let (hosts, helper) = match hosts {
+        Ok(Some(found)) => found,
         Ok(None) => return,
         Err(err) => {
             tracing::debug!("the other machines' names were not asked: {err}");
             return;
         }
     };
-    match DockerCompose::new(paths).sync_hosts(&hosts) {
+    crate::offsite::lake::follow(paths, &hosts);
+    let mut compose = DockerCompose::new(paths);
+    compose.helper = Some(helper);
+    match compose.sync_hosts(&hosts) {
         Ok(failed) => {
             for (module, err) in failed {
                 tracing::warn!(%module, "its hosts.yml is not up to date: {err}");
@@ -364,6 +398,78 @@ pub fn sync_timezone(paths: &Paths) {
     }
 }
 
+/// The master's part of the lake's DRBD (core decision 0109) before each
+/// round: the tool, the kit and the arguments its root unit runs
+/// ([`crate::lake_tiebreaker`]); nothing from a core without it.
+pub fn sync_lake_tiebreaker(paths: &Paths) {
+    let answer = Config::load(&paths.config_file()).and_then(|config| {
+        let settings = config
+            .api
+            .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+        let api = UpdaterApi::from_settings(&settings, paths)?;
+        Ok(api.lake_drbd()?.map(|a| (a, api)))
+    });
+    let (answer, api) = match answer {
+        Ok(Some(found)) => found,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::debug!("the lake's DRBD was not asked: {err}");
+            return;
+        }
+    };
+    let dir = std::path::Path::new(crate::lake_tiebreaker::DIR);
+    match crate::lake_tiebreaker::look(&answer, &api, dir) {
+        Ok(crate::lake_tiebreaker::Done::Written) => {
+            tracing::info!("the master's part of the lake's DRBD was written: its unit applies it")
+        }
+        Ok(crate::lake_tiebreaker::Done::Nothing) => {}
+        Err(err) => tracing::warn!("the master's part of the lake's DRBD: {err}"),
+    }
+}
+
+/// The release origin's round (decision 0032): an announced move probed
+/// and taken while no update is under way. `true` when it switched: the
+/// service stops for its unit to start it on the new origin. After a
+/// switch or a failure the state goes to the core again, with the origin.
+pub fn origin_round(paths: &Paths) -> bool {
+    use crate::origin::{probe::OriginProber, round, Given, Round};
+    let prober = OriginProber {
+        paths: paths.clone(),
+        given: Given::default(),
+    };
+    let done = round(paths, &prober, chrono::Utc::now());
+    let tell = || {
+        let sent = Config::load(&paths.config_file()).and_then(|config| {
+            let settings = config
+                .api
+                .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+            let api = UpdaterApi::from_settings(&settings, paths)?;
+            match State::load(&paths.state_file())? {
+                Some(state) => crate::host_ports::Api::put_state(&api, &state),
+                None => Ok(()),
+            }
+        });
+        if let Err(e) = sent {
+            tracing::debug!("the origin was not told to the core: {e}");
+        }
+    };
+    match done {
+        Round::Nothing => false,
+        Round::Waits => {
+            tracing::debug!("the release origin's move waits for the update to end");
+            false
+        }
+        Round::Failed(_) => {
+            tell();
+            false
+        }
+        Round::Switched(_) => {
+            tell();
+            true
+        }
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");
@@ -445,23 +551,48 @@ pub fn run(host: &dyn Host, state_file: &Path, every: Duration, rounds: Option<u
     run_with(host, state_file, every, rounds, &mut || ());
 }
 
-/// [`run`], doing `before` ahead of each round (the certificate's renewal).
+/// [`run`], doing `before` ahead of each round (the certificate's renewal);
+/// `true` when it stopped for its service to start the release's agent it
+/// put in its place.
 pub fn run_with(
     host: &dyn Host,
     state_file: &Path,
     every: Duration,
     rounds: Option<u64>,
     before: &mut dyn FnMut(),
-) {
+) -> bool {
+    run_until(host, state_file, every, rounds, &mut || {
+        before();
+        false
+    })
+}
+
+/// [`run_with`], where `before` may stop the service for its unit to start
+/// it again (`true`): the release origin switched (decision 0032), and the
+/// adapters must be made anew from the new agent.toml.
+pub fn run_until(
+    host: &dyn Host,
+    state_file: &Path,
+    every: Duration,
+    rounds: Option<u64>,
+    before: &mut dyn FnMut() -> bool,
+) -> bool {
     let mut done = 0;
     loop {
-        before();
+        if before() {
+            return true;
+        }
         if let Err(err) = round(host, state_file) {
             tracing::error!("the round failed: {err}");
         }
+        // It put the release's agent in its place (gap 6): it stops, and
+        // its service starts the new binary.
+        if host.restart_requested() {
+            return true;
+        }
         done += 1;
         if rounds.is_some_and(|n| done >= n) {
-            return;
+            return false;
         }
         host.wait(every);
     }

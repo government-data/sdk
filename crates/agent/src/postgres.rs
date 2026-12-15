@@ -42,11 +42,28 @@ pub struct Postgres {
     pub service: String,
     /// `/var/lib/quality-data/backups`.
     pub backups: PathBuf,
+    /// `/etc/quality-data`: its `configuration.yaml` is backed up.
+    pub config: PathBuf,
+    /// `/var/lib/quality-data`: its `configuration/` is backed up.
+    pub data_dir: PathBuf,
     pub runner: Box<dyn Runner>,
     /// How long the database's service may take to be healthy.
     pub wait_secs: u64,
     /// The modules' volumes and keys.
     pub data: ModuleData,
+    /// Which volume holds which PostgreSQL major
+    /// (`/var/lib/quality-data/updater/postgres.json`, [`crate::pg_major`]).
+    pub record: PathBuf,
+    /// Where a major upgrade keeps its dump while it runs and its checks
+    /// after (`/var/lib/quality-data/postgres-upgrade`).
+    pub work: PathBuf,
+    /// For the verify test only: a step of a major upgrade made to fail.
+    pub fail_at: Option<String>,
+    /// A new server being restored (`qd restore --from-remote
+    /// --databases`): the database's healthcheck needs the machine
+    /// certificate install.sh makes only after, so it is waited for as
+    /// accepting connections, not healthy.
+    pub accepting_only: bool,
 }
 
 impl std::fmt::Debug for Postgres {
@@ -60,7 +77,7 @@ impl std::fmt::Debug for Postgres {
 }
 
 /// A database name the agent passes on: letters, digits, `_` and `-`.
-fn check_database(name: &str) -> Result<(), String> {
+pub(crate) fn check_database(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.len() <= 63
         && name
@@ -82,9 +99,51 @@ impl Postgres {
             module: "core".into(),
             service: "postgres".into(),
             backups: paths.backups_dir(),
+            config: paths.config_dir().to_path_buf(),
+            data_dir: paths.data_dir().to_path_buf(),
             runner: Box::new(crate::command::System),
             wait_secs: 300,
             data: ModuleData::new(paths, helper),
+            record: paths.data_dir().join("updater/postgres.json"),
+            work: paths.data_dir().join("postgres-upgrade"),
+            fail_at: None,
+            accepting_only: false,
+        }
+    }
+
+    /// The database's service started and waited for: healthy, or (for a
+    /// new server's restore) accepting connections over TCP (the image's
+    /// first-start server listens on its socket only).
+    pub(crate) fn start(&self) -> Result<(), String> {
+        let wait = self.wait_secs.to_string();
+        if !self.accepting_only {
+            let up = [
+                "up",
+                "--detach",
+                "--no-build",
+                "--wait",
+                "--wait-timeout",
+                &wait,
+                &self.service,
+            ];
+            return self
+                .run(&compose::command(&self.install, &self.module, &up)?)
+                .map(|_| ());
+        }
+        let up = ["up", "--detach", "--no-build", &self.service];
+        self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        let ready = self.in_database(r#"pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER""#, &[])?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(self.wait_secs);
+        loop {
+            match self.run(&ready) {
+                Ok(_) => return Ok(()),
+                Err(e) if std::time::Instant::now() >= until => {
+                    return Err(format!(
+                        "the database did not accept connections in {wait} s: {e}"
+                    ))
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_secs(2)),
+            }
         }
     }
 
@@ -162,9 +221,9 @@ impl Postgres {
 }
 
 /// How backups are named: the time, to the millisecond, so they sort.
-const NAME: &str = "%Y%m%dT%H%M%S%3fZ";
+pub const NAME: &str = "%Y%m%dT%H%M%S%3fZ";
 
-fn is_backup_name(name: &str) -> bool {
+pub fn is_backup_name(name: &str) -> bool {
     chrono::NaiveDateTime::parse_from_str(name, NAME).is_ok()
 }
 
@@ -181,13 +240,30 @@ impl Postgres {
                 .stdout(&dir.join("globals.sql")),
         )?;
         for db in &databases {
+            let t = std::time::Instant::now();
             let file = dir.join(format!("{db}.dump"));
             let dump = r#"pg_dump -U "$POSTGRES_USER" -d "$1" --format=custom"#;
             self.run(&self.in_database(dump, &[db])?.stdout(&file))?;
             self.check_dump(&file)?;
+            tracing::info!(
+                phase = "backing_up",
+                database = %db,
+                bytes = std::fs::metadata(&file).map_or(0, |m| m.len()),
+                duration_ms = crate::log_tail::millis(t),
+                "database dumped and read back"
+            );
         }
         let pieces = self.data.back_up_into(dir, &databases, dump)?;
         tracing::info!(pieces, "module data backed up");
+        let files = crate::installation_files::back_up(
+            &crate::installation_files::Roots {
+                install: &self.install,
+                config: &self.config,
+                data: &self.data_dir,
+            },
+            dir,
+        )?;
+        tracing::info!(files, "the installation's files backed up");
         let list = format!("{}\n", databases.join("\n"));
         std::fs::write(dir.join("databases"), list)
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -219,6 +295,26 @@ impl crate::host::Database for Postgres {
         Ok(dir)
     }
 
+    fn major_plan(
+        &self,
+        previous: &updater::state::Modules,
+        target: &updater::state::Modules,
+    ) -> Result<Option<crate::pg_major::Plan>, String> {
+        Postgres::major_plan(self, previous, target)
+    }
+
+    fn upgrade_major(&self, version: &str, plan: &crate::pg_major::Plan) -> Result<String, String> {
+        Postgres::upgrade_major(self, version, plan)
+    }
+
+    fn follow_major(&self) -> Result<Option<String>, String> {
+        Postgres::follow_major(self)
+    }
+
+    fn major_note(&self, version: &str) -> Option<String> {
+        Postgres::major_note(self, version)
+    }
+
     /// The machines' dumps of a role's volume, listed in the backup `id`.
     fn list_role_pieces(
         &self,
@@ -229,9 +325,22 @@ impl crate::host::Database for Postgres {
     }
 
     /// The database's service brought up alone (the host stopped every
-    /// module), then each database restored in one transaction, then the
-    /// modules' data.
+    /// module); every dump read back whole and naming its database before
+    /// anything is dropped; then each database dropped and created again
+    /// from its dump (owner, encoding, locale and grants as backed up), so
+    /// nothing a newer version made in it survives; then the modules'
+    /// data. A restore cut halfway is done again whole.
     fn restore(&self, backup: &Path) -> Result<(), String> {
+        self.restore_databases(backup)?;
+        self.data.restore(backup)
+    }
+}
+
+impl Postgres {
+    /// The databases of `backup` alone, as [`crate::host::Database::restore`]
+    /// restores them (a new server's restore puts the modules' volumes
+    /// back before any of their containers exists, decision 0034).
+    pub fn restore_databases(&self, backup: &Path) -> Result<(), String> {
         let list = std::fs::read_to_string(backup.join("databases"))
             .map_err(|e| format!("{} is not a whole backup: {e}", backup.display()))?;
         let databases: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
@@ -242,25 +351,61 @@ impl crate::host::Database for Postgres {
                 return Err(format!("{} is missing", file.display()));
             }
         }
-        let wait = self.wait_secs.to_string();
-        let up = [
-            "up",
-            "--detach",
-            "--no-build",
-            "--wait",
-            "--wait-timeout",
-            &wait,
-            &self.service,
-        ];
-        self.run(&compose::command(&self.install, &self.module, &up)?)?;
+        self.start()?;
+        // Nothing is dropped before every dump was read back.
         for db in &databases {
-            let restore = r#"pg_restore -U "$POSTGRES_USER" -d "$1" --clean --if-exists --single-transaction"#;
-            let file = backup.join(format!("{db}.dump"));
-            self.run(&self.in_database(restore, &[db])?.stdin(&file))
-                .map_err(|e| format!("restoring {db}: {e}"))?;
+            self.check_restorable(&backup.join(format!("{db}.dump")), db)
+                .map_err(|e| format!("nothing was dropped: {e}"))?;
         }
-        tracing::warn!(backup = %backup.display(), "database restored");
-        self.data.restore(backup)
+        for db in &databases {
+            let t = std::time::Instant::now();
+            let file = backup.join(format!("{db}.dump"));
+            self.run(&self.in_database(DROP, &[db])?)
+                .map_err(|e| format!("dropping {db} to restore it: {e}"))?;
+            self.run(&self.in_database(RESTORE, &[])?.stdin(&file))
+                .map_err(|e| format!("restoring {db}: {e}"))?;
+            tracing::info!(
+                phase = "restoring",
+                database = %db,
+                duration_ms = crate::log_tail::millis(t),
+                "database restored from its dump"
+            );
+        }
+        tracing::warn!(backup = %backup.display(), databases = databases.len(), "databases restored");
+        Ok(())
+    }
+}
+
+/// A database dropped, whoever is connected to it (no module runs while
+/// restoring). `$1` is a name [`check_database`] passed.
+const DROP: &str = r#"psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$1\" WITH (FORCE)""#;
+
+/// A dump restored as it was taken: `--create` makes its database from the
+/// dump's own entry (owner, encoding, locale, its grants and settings),
+/// then fills it; the first error stops it.
+const RESTORE: &str = r#"pg_restore -U "$POSTGRES_USER" -d postgres --create --exit-on-error"#;
+
+impl Postgres {
+    /// The dump at `file` reads back whole, holds something and creates
+    /// the database `db` (its `DATABASE` entry, listed with `--create`).
+    pub(crate) fn check_restorable(&self, file: &Path, db: &str) -> Result<(), String> {
+        let list = self.run(
+            &self
+                .in_database("pg_restore --list --create", &[])?
+                .stdin(file),
+        )?;
+        let creates = list.lines().any(|l| {
+            l.split_once(" DATABASE - ")
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .is_some_and(|name| name == db)
+        });
+        if !creates {
+            return Err(format!(
+                "{} does not create the database {db}",
+                file.display()
+            ));
+        }
+        self.check_dump(file)
     }
 }
 

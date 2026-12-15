@@ -278,3 +278,25 @@ fn a_route_with_s3_also_takes_the_signed_requests_on_any_path() {
     );
     assert!(!plain.contains("-s3:"), "{plain}");
 }
+
+#[test]
+fn the_core_s_internal_routes_follow_its_package_in_use() {
+    let install = root("core-internal");
+    let dir = install.join("core/internal");
+    let pkg = install.join("core/current/infra/traefik");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("internal.yml"), "release's").unwrap();
+    // Not made before install.sh wrote it (the internal certificate first).
+    assert!(!core_internal(&install, &dir).unwrap());
+    assert!(!dir.join("internal.yml").exists());
+    std::fs::write(dir.join("internal.yml"), "install's").unwrap();
+    assert!(core_internal(&install, &dir).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("internal.yml")).unwrap(),
+        "release's"
+    );
+    assert!(!dir.join(".internal.yml.new").exists());
+    // The same: left alone.
+    assert!(!core_internal(&install, &dir).unwrap());
+}

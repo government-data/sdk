@@ -35,7 +35,14 @@ impl DevEndpoint {
 
     /// `http[s]://host[:port]`, a trailing `/` allowed.
     pub fn parse(value: &str) -> Result<Self, String> {
-        let bad = || format!("{VARIABLE}={value:?} is not http[s]://host[:port]");
+        Self::parse_named(value, VARIABLE)
+    }
+
+    /// As [`DevEndpoint::parse`], for an S3-compatible service's endpoint
+    /// that is not the development mode's (an installation's off-host
+    /// backups): every call goes there, path style; errors name `what`.
+    pub fn parse_named(value: &str, what: &str) -> Result<Self, String> {
+        let bad = || format!("{what}={value:?} is not http[s]://host[:port]");
         let rest = value
             .strip_prefix("http://")
             .or_else(|| value.strip_prefix("https://"))

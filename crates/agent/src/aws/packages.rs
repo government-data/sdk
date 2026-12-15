@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use updater::engine::OfferedPackage;
 
-use super::client::Bucket;
+use crate::source::store::OriginStore;
 
 /// Where a module's package at `version` is kept under `dir`
 /// (`/var/lib/quality-data/updater/packages`).
@@ -29,7 +29,7 @@ pub fn package_path(dir: &Path, module: &str, version: &str) -> Result<PathBuf, 
 /// and leave it whole (a temporary file renamed); a package that does not
 /// match is not kept.
 pub fn download(
-    bucket: &Bucket,
+    bucket: &dyn OriginStore,
     package: &OfferedPackage,
     version: &str,
     dir: &Path,
@@ -55,6 +55,45 @@ pub fn download(
         }
         let mut f = std::fs::File::create(&temporary)?;
         f.write_all(&bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&temporary, &path)
+    };
+    write().map_err(|e| format!("could not keep {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Download the release's agent binary into `dir`, named by its SHA-256,
+/// check it and leave it whole (0700: it is run); one already kept and
+/// whole is not downloaded again (gap 6).
+pub fn download_agent(
+    bucket: &dyn OriginStore,
+    agent: &updater::engine::OfferedAgent,
+    dir: &Path,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    if agent.sha256.len() != 64 || !agent.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("the agent's SHA-256 {:?} is not one", agent.sha256));
+    }
+    let path = dir.join(&agent.sha256);
+    if std::fs::read(&path).is_ok_and(|kept| sha256(&kept) == agent.sha256) {
+        return Ok(path);
+    }
+    let bytes = bucket
+        .get(&agent.key)
+        .map_err(|e| format!("{}: {e}", agent.key))?;
+    let got = sha256(&bytes);
+    if got != agent.sha256 {
+        return Err(format!(
+            "{}: the SHA-256 is {got}, the index says {}",
+            agent.key, agent.sha256
+        ));
+    }
+    let temporary = path.with_extension("tmp");
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut f = std::fs::File::create(&temporary)?;
+        f.write_all(&bytes)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o700))?;
         f.sync_all()?;
         std::fs::rename(&temporary, &path)
     };
@@ -99,6 +138,31 @@ mod tests {
         // Again: already whole, nothing is asked.
         download(&bucket(&aws), &p, "1.4.0", &d).unwrap();
         assert_eq!(aws.sent.borrow().len(), 1);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_release_s_agent_is_kept_by_its_sha256_when_it_matches() {
+        let d = dir("agent");
+        let aws = FakeAws::default();
+        let sha = sha256(b"binary");
+        aws.answer(&format!("GET /agents/x86_64/{sha}"), 200, b"binary");
+        let a = updater::engine::OfferedAgent {
+            version: "0.26.0".into(),
+            key: format!("agents/x86_64/{sha}"),
+            sha256: sha.clone(),
+        };
+        let path = download_agent(&bucket(&aws), &a, &d).unwrap();
+        assert_eq!(path, d.join(&sha));
+        download_agent(&bucket(&aws), &a, &d).unwrap();
+        assert_eq!(aws.sent.borrow().len(), 1, "kept, not read twice");
+        let wrong = updater::engine::OfferedAgent {
+            sha256: "0".repeat(64),
+            ..a
+        };
+        let err = download_agent(&bucket(&aws), &wrong, &d).unwrap_err();
+        assert!(err.contains("the SHA-256 is"), "{err}");
+        assert!(!d.join("0".repeat(64)).exists());
         std::fs::remove_dir_all(d).unwrap();
     }
 

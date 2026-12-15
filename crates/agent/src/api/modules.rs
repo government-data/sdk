@@ -194,6 +194,47 @@ impl UpdaterApi {
             .map_err(|e| format!("GET {}/mail: its answer does not read: {e}", super::PREFIX))
     }
 
+    /// `GET /updater/v1/lake/drbd` (core decision 0109): the master's part
+    /// of the lake's DRBD and the tool and kit the core serves; `None`
+    /// from a core older than it (404).
+    pub fn lake_drbd(&self) -> Result<Option<crate::lake_tiebreaker::Answer>, String> {
+        let answer = match self.call("GET", "/lake/drbd", None) {
+            Ok(answer) => answer,
+            Err(e) if e.contains("answered 404") => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        serde_json::from_value(answer).map(Some).map_err(|e| {
+            format!(
+                "GET {}/lake/drbd: its answer does not read: {e}",
+                super::PREFIX
+            )
+        })
+    }
+
+    /// `POST /updater/v1/lake/drbd/rollback` `{id, action}` (the user's
+    /// ruling of 2026-12-13): an update's rollback point of the lake under
+    /// DRBD; [`LakePoint::None`] from a core older than it (404).
+    pub fn lake_rollback(
+        &self,
+        id: &str,
+        action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        let body = serde_json::json!({ "id": id, "action": action.as_str() });
+        let answer = match self.call("POST", "/lake/drbd/rollback", Some(&body)) {
+            Ok(answer) => answer,
+            Err(e) if e.contains("answered 404") => return Ok(updater::engine::LakePoint::None),
+            Err(e) => return Err(e),
+        };
+        serde_json::from_value::<crate::lake_room::PointAnswer>(answer)
+            .map(|p| p.point())
+            .map_err(|e| {
+                format!(
+                    "POST {}/lake/drbd/rollback: its answer does not read: {e}",
+                    super::PREFIX
+                )
+            })
+    }
+
     /// `GET /updater/v1/platform`: the platform's time zone (Settings →
     /// Platform), for the modules that show times themselves.
     pub fn platform_timezone(&self) -> Result<String, String> {

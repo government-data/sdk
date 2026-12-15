@@ -32,11 +32,13 @@ impl DockerCompose {
         if on_master == OnMaster::Only(Vec::new()) {
             return Ok(());
         }
+        let before = self.fingerprint(module).ok();
         let env = self.install.join(module).join(".env");
         if !module_timezone::write_env(&env, timezone)? {
             return Ok(());
         }
         tracing::info!(%module, %timezone, "the platform's time zone was written");
-        self.up_running(module, &on_master)
+        self.up_running(module, &on_master)?;
+        self.follow_started(module, before)
     }
 }

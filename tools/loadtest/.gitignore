@@ -1,0 +1,19 @@
+# Nothing of a run is kept here: state, secrets, results and terraform files live in
+# $QD_LOADTEST_STATE (default ~/.local/state/qd-loadtest).
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.plan
+*.out
+*.pem
+*.key
+*.csr
+*.jar
+*.env
+users.json
+public_ips.json
+raw/
+logs/
+bin/k6

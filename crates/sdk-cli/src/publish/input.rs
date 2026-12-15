@@ -8,6 +8,7 @@
 //! upgrade_from = ">=1.3.0, <1.4.0"   # admits nothing below UPGRADE_FROM_FLOOR
 //! reversible = true          # default true
 //! urgent = false             # default false
+//! supported_until = "2027-06-30"   # optional: its last supported day (UTC)
 //! notes = "What is new."
 //! min_agent = "0.2.0"        # optional: the oldest agent of the channel
 //!
@@ -22,12 +23,20 @@
 //!
 //! [modules.quality-data.images]
 //! api = "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:…"
+//!
+//! [agent]                    # optional: the update agent it ships (gap 6)
+//! version = "0.26.0"
+//! [agent.binaries]
+//! x86_64 = "quality-data-agent-x86_64"     # relative to this file
 //! ```
+//!
+//! Each agent binary goes to `agents/<arch>/<sha256>`: its key names its
+//! bytes, so the same binary is kept and another never overwrites one.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use index_model::{installation_hash, Module, Package, PlatformVersion, Rollout};
+use index_model::{installation_hash, Agent, Binary, Module, Package, PlatformVersion, Rollout};
 use semver::{Comparator, Op, Prerelease, Version, VersionReq};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -90,6 +99,10 @@ struct Input {
     urgent: bool,
     #[serde(default)]
     paused: bool,
+    /// Its last supported day, `YYYY-MM-DD` (decision 0029); `qsdk
+    /// support` changes it later.
+    #[serde(default)]
+    supported_until: Option<String>,
     #[serde(default)]
     notes: String,
     /// The oldest agent enrolled in the channel, as a person knows it
@@ -98,6 +111,16 @@ struct Input {
     min_agent: Option<Version>,
     rollout: InputRollout,
     modules: BTreeMap<String, InputModule>,
+    #[serde(default)]
+    agent: Option<InputAgent>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputAgent {
+    version: Version,
+    /// Each architecture's binary, a file relative to the input.
+    binaries: BTreeMap<String, PathBuf>,
 }
 
 fn yes() -> bool {
@@ -140,6 +163,8 @@ pub struct Release {
     pub packages: Vec<LocalPackage>,
     /// The input's `min_agent`.
     pub min_agent: Option<Version>,
+    /// The agent's binaries it ships, one per architecture.
+    pub agent_binaries: Vec<LocalPackage>,
 }
 
 /// Read the file at `path`; packages are read relative to its directory.
@@ -154,6 +179,13 @@ pub fn read(path: &Path) -> Result<Release, String> {
 pub fn parse(text: &str, dir: &Path) -> Result<Release, String> {
     let input: Input = toml::from_str(text).map_err(|e| e.to_string())?;
     check_upgrade_from(&input.upgrade_from)?;
+    if let Some(d) = input
+        .supported_until
+        .as_deref()
+        .filter(|d| !index_model::is_date(d))
+    {
+        return Err(format!("supported_until {d:?} is not a day (YYYY-MM-DD)"));
+    }
     let mut pilots = Vec::with_capacity(input.rollout.pilots.len());
     for id in &input.rollout.pilots {
         agent::config::check_installation(id).map_err(|e| format!("pilot: {e}"))?;
@@ -193,22 +225,49 @@ pub fn parse(text: &str, dir: &Path) -> Result<Release, String> {
         };
         modules.insert(name, module);
     }
+    let mut agent = None;
+    let mut binaries_out = Vec::new();
+    if let Some(a) = input.agent {
+        let mut binaries = BTreeMap::new();
+        for (arch, file) in a.binaries {
+            let file = dir.join(&file);
+            let bytes = std::fs::read(&file)
+                .map_err(|e| format!("agent {arch}: could not read {}: {e}", file.display()))?;
+            let sha256 = hex::encode(Sha256::digest(&bytes));
+            let key = format!("agents/{arch}/{sha256}");
+            binaries_out.push(LocalPackage {
+                module: format!("agent ({arch})"),
+                key: key.clone(),
+                sha256: sha256.clone(),
+                bytes,
+            });
+            binaries.insert(arch, Binary { key, sha256 });
+        }
+        agent = Some(Agent {
+            version: a.version,
+            binaries,
+        });
+    }
     let version = PlatformVersion {
         version: input.version,
         upgrade_from: input.upgrade_from,
         reversible: input.reversible,
         urgent: input.urgent,
         paused: input.paused,
+        withdrawn: None,
+        supported_until: input.supported_until,
         rollout: Rollout {
             pilots,
             percent: input.rollout.percent,
         },
         modules,
         notes: input.notes,
+        agent,
     };
     Ok(Release {
         version,
         packages,
         min_agent: input.min_agent,
+        agent_binaries: binaries_out,
     })
 }

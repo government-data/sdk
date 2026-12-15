@@ -18,18 +18,24 @@
 # capped at QD_DEV_BUILD_CPUS (2) and QD_DEV_BUILD_MEMORY, then copied into the release's
 # distroless base), or the CI artifact of the checkout's commit.
 
-PIN_TRAEFIK=docker.io/library/traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
-PIN_RUSTFS=docker.io/rustfs/rustfs@sha256:b81d16a90ee25bd9511280127ca1471788c6e874cf0f0da759645f46b2dc1d74
-PIN_GRAFANA=docker.io/grafana/grafana@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84
-PIN_LOKI=docker.io/grafana/loki@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
-PIN_MIMIR=docker.io/grafana/mimir@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8
-PIN_ALLOY=docker.io/grafana/alloy@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4
-PIN_VALKEY=docker.io/valkey/valkey@sha256:139d21c97b1a956e42e29b1e4ede4752a6ff52d1a0db9ef0ff4954a570f23976
-PIN_TRINO=docker.io/trinodb/trino@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
-PIN_DOLT=docker.io/dolthub/dolt-sql-server@sha256:24bdcff7a90bef6d15e8825be502f1c057842d079411390448dc13398c8bf619
-PIN_BUSYBOX=docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-RUST_BUILDER=docker.io/library/rust:1.90-bookworm
-DISTROLESS=gcr.io/distroless/cc-debian12:nonroot
+# Each pin by digest, its human tag in the comment beside it (what Renovate's
+# regex manager reads and updates, sdk renovate.json): a PIN_ is copied by
+# skopeo, which takes no reference holding both a tag and a digest.
+PIN_TRAEFIK=docker.io/library/traefik@sha256:24841fe2de7304c149343d877d2923b4c8800a38ba015dea9174c23b20e344a0 # v3.7.13
+PIN_RUSTFS=docker.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c # 1.0.7
+PIN_GRAFANA=docker.io/grafana/grafana@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84 # 13.2.5
+PIN_LOKI=docker.io/grafana/loki@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28 # 3.7.9
+PIN_MIMIR=docker.io/grafana/mimir@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8 # 3.2.4
+PIN_ALLOY=docker.io/grafana/alloy@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4 # v1.21.3
+PIN_VALKEY=docker.io/valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a # 9.2.2-alpine
+PIN_TRINO=docker.io/trinodb/trino@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f # 484
+PIN_DOLT=docker.io/dolthub/dolt-sql-server@sha256:24bdcff7a90bef6d15e8825be502f1c057842d079411390448dc13398c8bf619 # 2.6.1
+PIN_BUSYBOX=docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec # 1.37
+# The core's own third-party images (floci_release.sh's [modules.core]).
+PIN_POSTGRES=docker.io/library/postgres@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf # 16-alpine
+# Builders and bases: by tag and digest (Docker takes both).
+RUST_BUILDER=docker.io/library/rust:1.90-bookworm@sha256:3914072ca0c3b8aad871db9169a651ccfce30cf58303e5d6f2db16d1d8a7e58f
+DISTROLESS=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 
 # The modules in the order they are added: what each requires comes first.
 modules_of() { # WITH_TRINO

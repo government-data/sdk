@@ -16,6 +16,7 @@ fn a_prepared_version_goes_back_to_idle_and_an_update_under_way_refuses() {
         modules: Modules::new(),
         packages: Vec::new(),
         notes: String::new(),
+        agent: None,
     };
     let mut s = State::new("1.4.0");
     s.phase = Phase::Prepared {

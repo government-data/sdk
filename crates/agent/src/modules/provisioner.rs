@@ -212,13 +212,18 @@ impl Provision for Provisioner {
     }
     /// Asked again, every [`LAKE_WAIT_EVERY`] and [`LAKE_WAIT_TIMES`] times
     /// at most, while the lake is `unavailable`: a lake machine just
-    /// approved starts its services within a minute or two of it.
+    /// approved starts its services within a minute or two of it. The
+    /// master's modules take the other machines' names first and before
+    /// each new try: the core reaches a lake on DRBD by its stable name
+    /// (`qd-lake`, core decision 0109), which only those names resolve, and
+    /// the lake's first DRBD report may come while this waits.
     fn put_lake_stores(
         &self,
         module: &str,
         stores: &std::collections::BTreeMap<String, super::lake::StoreKeys>,
     ) -> Result<Vec<super::lake::StoreAnswer>, String> {
         let api = self.api()?;
+        crate::service::sync_module_hosts(&self.paths);
         let mut answers = api.put_lake_stores(module, stores)?;
         for _ in 1..LAKE_WAIT_TIMES {
             let unavailable = answers.iter().any(|a| {
@@ -232,22 +237,30 @@ impl Provision for Provisioner {
             }
             tracing::info!(%module, "the lake does not answer yet: its stores asked again");
             std::thread::sleep(LAKE_WAIT_EVERY);
+            crate::service::sync_module_hosts(&self.paths);
             answers = api.put_lake_stores(module, stores)?;
         }
         Ok(answers)
     }
     /// Asked every [`LAKE_WAIT_EVERY`], [`LAKE_WAIT_TIMES`] times at most,
-    /// while no lake machine is approved.
+    /// while no lake machine is approved. Once given, the master's modules
+    /// take the other machines' names again: the values may name the lake's
+    /// stable name (`qd-lake`, core decision 0109), which the core lists
+    /// among those names from the lake's first DRBD report on, and a module
+    /// with no store of its own (engine-trino) would otherwise start with
+    /// names written before that report and never reach the lake (seen on a
+    /// clean VM cycle: superset-init's Trino reads 502, the install stopped).
     fn lake_values(&self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
         let api = self.api()?;
         for i in 0..LAKE_WAIT_TIMES {
             if let Some(values) = api.lake_values()? {
+                crate::service::sync_module_hosts(&self.paths);
                 return Ok(Some(values));
             }
             if i == 0 {
                 tracing::info!(
                     "waiting for a lake machine to be approved (up to {} minutes): join a lake \
-                     machine in Settings → Execution and approve it; this goes on by itself",
+                     machine in Settings → Machines and approve it; this goes on by itself",
                     (LAKE_WAIT_EVERY * LAKE_WAIT_TIMES).as_secs() / 60
                 );
             }
@@ -273,6 +286,19 @@ impl Provision for Provisioner {
         module: &str,
     ) -> Result<Vec<crate::api::modules::RemovalRefusal>, String> {
         self.api()?.removal_refusals(module)
+    }
+    fn approved_machines(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        let api = self.api()?;
+        if !api.features()?.has(Features::ROLE_ROLLOUT) {
+            return Ok(None);
+        }
+        Ok(Some(
+            api.rollout()?
+                .into_iter()
+                .filter(|m| m.required)
+                .map(|m| (m.name, m.role))
+                .collect(),
+        ))
     }
     fn drop_database(&self, role: &str, databases: &[String]) -> Result<(), String> {
         self.postgres.drop_module(role, databases)

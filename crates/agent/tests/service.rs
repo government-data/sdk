@@ -52,6 +52,8 @@ fn updater_v1() -> (String, Asked) {
             reader.read_exact(&mut vec![0; length]).unwrap();
             let answer = if what == "GET /updater/v1/orders" {
                 r#"{"policy":{"mode":"approval","paused":false},"request":null}"#
+            } else if what == "GET /updater/v1/version" {
+                r#"{"version":"1.4.0"}"#
             } else {
                 "{}"
             };
@@ -72,6 +74,9 @@ struct World {
     checked: Cell<u32>,
     /// What `installed` answers; `None` is an error.
     installed: RefCell<Option<String>>,
+    /// The core module's version in what is installed (none: no such
+    /// module recorded).
+    core: RefCell<Option<String>>,
     waited: RefCell<Vec<Duration>>,
 }
 
@@ -88,6 +93,9 @@ impl Cloud for Fakes {
             packages: Vec::new(),
             notes: String::new(),
             registry: None,
+            agent: None,
+            urgent: false,
+            support: None,
         })
     }
     fn report(&self, _o: &Outcome) {}
@@ -112,11 +120,21 @@ impl Compose for Fakes {
     }
     fn installed(&self) -> Result<Installed, String> {
         let version = self.0.installed.borrow().clone();
-        version
-            .map(|version| Installed {
-                version,
-                modules: Modules::new(),
+        let modules: Modules = self
+            .0
+            .core
+            .borrow()
+            .iter()
+            .map(|v| {
+                let module = updater::state::Module {
+                    version: v.clone(),
+                    images: Default::default(),
+                };
+                ("core".to_string(), module)
             })
+            .collect();
+        version
+            .map(|version| Installed { version, modules })
             .ok_or_else(|| "no platform version is recorded".to_string())
     }
     fn modules_healthy(&self) -> Result<(), String> {
@@ -243,4 +261,54 @@ fn each_round_is_preceded_by_the_chores_before_it() {
     // Before the first round, and after each wait.
     assert_eq!(before, [0, 1, 2]);
     std::fs::remove_dir_all(file.ancestors().nth(4).unwrap()).unwrap();
+}
+
+#[test]
+fn doctor_expects_the_core_modules_version_not_the_platforms() {
+    // The core answers 1.4.0 (the fake server): a platform 1.4.8 that left
+    // the core module at 1.4.0 passes, as the engine's check after applying.
+    let file = state_file("doctor-core");
+    let (agent, fakes, _) = host(&file, Some("1.4.8"));
+    *fakes.0.core.borrow_mut() = Some("1.4.0".into());
+    let core = agent
+        .doctor()
+        .into_iter()
+        .find(|f| f.check == "core")
+        .unwrap();
+    assert_eq!(
+        core.outcome,
+        agent::doctor::Outcome::Pass,
+        "{}",
+        core.detail
+    );
+    assert!(core.detail.contains("1.4.8"), "{}", core.detail);
+
+    // A core module recorded at 1.4.1 that answers 1.4.0 fails.
+    *fakes.0.core.borrow_mut() = Some("1.4.1".into());
+    let core = agent
+        .doctor()
+        .into_iter()
+        .find(|f| f.check == "core")
+        .unwrap();
+    assert_eq!(
+        core.outcome,
+        agent::doctor::Outcome::Fail,
+        "{}",
+        core.detail
+    );
+    assert!(core.detail.contains("not 1.4.1"), "{}", core.detail);
+
+    // No core module recorded: the platform version, as before.
+    let (plain, _, _) = host(&file, Some("1.4.0"));
+    let core = plain
+        .doctor()
+        .into_iter()
+        .find(|f| f.check == "core")
+        .unwrap();
+    assert_eq!(
+        core.outcome,
+        agent::doctor::Outcome::Pass,
+        "{}",
+        core.detail
+    );
 }

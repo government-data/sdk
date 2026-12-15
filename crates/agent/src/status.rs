@@ -26,6 +26,8 @@ pub fn report(paths: &Paths) -> Result<String, String> {
     if let Some(r) = &record {
         out.push_str(&format!("version:  {}\n", r.now.version));
     }
+    out.push_str(&agent_lines(paths));
+    out.push_str(&crate::origin::status_lines(paths));
     if let Some(p) = &installing {
         out.push_str(&format!(
             "install:  {} in progress, next step {}\n",
@@ -43,6 +45,32 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                 out.push_str(&format!(" (to {})", t.version));
             }
             out.push('\n');
+            // What the index says of the installed version (decision 0029).
+            if let Some(support) = &s.support {
+                let mark = if support.warns() { "WARN " } else { "" };
+                out.push_str(&format!(
+                    "support:  {mark}{}\n",
+                    support.describe(&s.installed_version)
+                ));
+            }
+            if let Some(a) = s.available.as_ref().filter(|a| a.urgent) {
+                out.push_str(&format!(
+                    "urgent:   {} does not wait for the window (automatic mode)\n",
+                    a.version
+                ));
+            }
+            // The DRBD lake during the update under way.
+            if let Some(lake) = &s.lake {
+                out.push_str(&match (&lake.machine, &lake.why) {
+                    (Some(m), _) if lake.reverted => {
+                        format!("lake:     taken back from the copy on {m}\n")
+                    }
+                    (Some(m), _) => {
+                        format!("lake:     the copy on {m} is kept apart ({})\n", lake.id)
+                    }
+                    (None, why) => format!("lake:     dumped ({})\n", why.as_deref().unwrap_or("")),
+                });
+            }
             if let Some(last) = &s.last {
                 out.push_str(&format!(
                     "last:     {:?} {} (from {}) at {}\n",
@@ -51,7 +79,27 @@ pub fn report(paths: &Paths) -> Result<String, String> {
                     last.from,
                     last.at.to_rfc3339()
                 ));
+                // Why it did not update: the cause and the failing
+                // containers' last lines, indented under it.
+                let failed = !matches!(last.kind, updater::state::OutcomeKind::Updated);
+                if !failed {
+                    if let Some(lake) = last.detail.lines().find_map(|l| l.strip_prefix("Lake: ")) {
+                        out.push_str(&format!("lake:     {lake}\n"));
+                    }
+                }
+                if failed || matches!(s.phase, updater::state::Phase::Critical { .. }) {
+                    let mut lines = last.detail.lines();
+                    out.push_str(&format!("why:      {}\n", lines.next().unwrap_or_default()));
+                    for line in lines {
+                        if line.is_empty() {
+                            out.push('\n');
+                        } else {
+                            out.push_str(&format!("          {line}\n"));
+                        }
+                    }
+                }
             }
+            out.push_str(&crate::restore::status_lines(s));
         }
         None => out.push_str("phase:    no state file yet (the service has not run)\n"),
     }
@@ -83,3 +131,33 @@ fn read_record(paths: &Paths) -> Result<Option<Record>, String> {
 #[cfg(test)]
 #[path = "status_tests.rs"]
 mod tests;
+
+/// The agent's own line (gap 6): its version, its last replacement, and a
+/// release's agent that did not take over.
+fn agent_lines(paths: &Paths) -> String {
+    use crate::self_update::{reason, version, Record};
+    let home = paths.agent_home();
+    let mut out = format!("agent:    {}", version());
+    if let Some(r) = Record::read(&home.join("replaced")) {
+        out.push_str(&format!(
+            " (replaced itself at {}, from {})",
+            r.get("at").unwrap_or("?"),
+            r.get("from_version").unwrap_or("?")
+        ));
+    }
+    out.push('\n');
+    if home.join("pending").exists() {
+        out.push_str("          a release's agent is on trial (pending)\n");
+    }
+    for name in ["rolled-back.new", "rolled-back"] {
+        if let Some(r) = Record::read(&home.join(name)) {
+            out.push_str(&format!(
+                "          the release's agent {} did not take over: {}\n",
+                r.get("to_version").unwrap_or("?"),
+                reason(&r)
+            ));
+            break;
+        }
+    }
+    out
+}

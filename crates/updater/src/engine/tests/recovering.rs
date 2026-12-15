@@ -48,6 +48,33 @@ fn if_the_new_one_does_not_even_start_it_goes_back_too() {
     run(&f, &mut s, Who::Person);
     assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::RolledBack);
     assert_eq!(*f.up.borrow(), "1.2.0");
+    // The cause first, then the failing container's last lines.
+    let detail = &s.last.as_ref().unwrap().detail;
+    assert!(
+        detail.starts_with("could not apply: compose up failed. It went back to 1.2.0"),
+        "{detail}"
+    );
+    assert!(
+        detail.ends_with("\n\nLast lines of core-postgres-1 (restarting):\nFATAL: 1.3.0 refused"),
+        "{detail}"
+    );
+    assert!(f.logs.borrow().is_empty(), "taken");
+}
+
+#[test]
+fn an_outcome_s_detail_is_bounded_keeping_the_cause_and_the_last_lines() {
+    use crate::engine::{with_logs, DETAIL_MAX};
+    let lines: Vec<String> = (0..400).map(|i| format!("line {i}")).collect();
+    let block = format!("Last lines of a-1 (exited):\n{}", lines.join("\n"));
+    let detail = with_logs("why", &[block.clone(), block]);
+    assert!(detail.chars().count() <= DETAIL_MAX, "{}", detail.len());
+    assert!(detail.starts_with("why\n\nLast lines of a-1 (exited):\n…\n"));
+    assert!(detail.ends_with("line 399"), "the last lines kept");
+    assert_eq!(detail.matches("Last lines of a-1").count(), 2);
+    let long = "x".repeat(5000);
+    let cut = with_logs(&long, &[]);
+    assert_eq!(cut.chars().count(), 1500);
+    assert_eq!(with_logs("why", &[]), "why");
 }
 
 #[test]
@@ -210,4 +237,87 @@ fn an_update_the_older_engine_left_halfway_goes_on() {
     assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::RolledBack);
     let old = legacy("1.2.0", "r/api:1.2.0@sha256:c", "r/web:1.2.0@sha256:d");
     assert_eq!(f.put.borrow().last(), Some(&("1.2.0".to_string(), old)));
+}
+
+/// An update that went critical: neither version answered and the
+/// restore failed.
+fn critical() -> (Fake, State) {
+    let f = Fake::new()
+        .failing("healthy:1.3.0")
+        .failing("healthy:previous")
+        .failing("restore");
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+    assert!(matches!(s.phase, Phase::Critical { .. }), "{:?}", s.phase);
+    (f, s)
+}
+
+#[test]
+fn a_person_retries_the_restore_and_gets_out_of_critical() {
+    let (f, mut s) = critical();
+    // The cause fixed, a person retries.
+    f.fails.borrow_mut().remove("restore");
+    f.calls.borrow_mut().clear();
+    retry_restore(&f, &mut s, None).unwrap();
+    assert_eq!(s.phase, Phase::Idle);
+    assert_eq!(s.installed_version, "1.2.0");
+    let last = s.last.as_ref().unwrap();
+    assert_eq!(last.kind, OutcomeKind::Restored);
+    assert!(last.detail.contains("a person retried"), "{}", last.detail);
+    assert_eq!(s.failed, vec!["1.3.0".to_string()]);
+    assert!(f.did("report_to_cloud:Restored"));
+    assert!(!f.maintenance.get());
+    // The previous packages are put again before the recorded backup is
+    // restored, then it starts.
+    let calls = f.calls.borrow().clone();
+    let put = calls
+        .iter()
+        .position(|c| c.starts_with("put_package:core:/releases/core-1.2.0.tar"))
+        .unwrap();
+    let restore = calls
+        .iter()
+        .position(|c| c == "restore:/backups/quality-data-1")
+        .unwrap();
+    let start = calls.iter().position(|c| c == "start:1.2.0").unwrap();
+    assert!(put < restore && restore < start, "{calls:#?}");
+    assert_eq!(f.put.borrow().last().unwrap().0, "1.2.0");
+    // Restoring was saved before the restore ran.
+    assert!(f
+        .saved
+        .borrow()
+        .iter()
+        .any(|st| matches!(st.phase, Phase::Restoring { .. })));
+}
+
+#[test]
+fn a_retry_may_name_another_backup_and_fails_back_into_critical() {
+    let (f, mut s) = critical();
+    f.calls.borrow_mut().clear();
+    // Still failing: critical again, with why, from the backup named.
+    retry_restore(&f, &mut s, Some("/backups/older".into())).unwrap();
+    assert!(f.did("restore:/backups/older"));
+    let Phase::Critical { backup, .. } = &s.phase else {
+        panic!("{:?}", s.phase);
+    };
+    assert_eq!(backup, &PathBuf::from("/backups/older"));
+    assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::Critical);
+    assert!(
+        s.last
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("pg_restore failed"),
+        "{:?}",
+        s.last
+    );
+}
+
+#[test]
+fn a_retry_outside_critical_touches_nothing() {
+    let f = Fake::new();
+    let mut s = State::new("1.2.0");
+    let err = retry_restore(&f, &mut s, None).unwrap_err();
+    assert!(err.contains("idle, not critical"), "{err}");
+    assert!(f.calls.borrow().is_empty());
+    assert_eq!(s, State::new("1.2.0"));
 }

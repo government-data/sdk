@@ -18,7 +18,10 @@
 //! | a module's clients, purge and audit | [`modules`] (decision 0009) |
 //! | `GET /updater/v1/modules/{module}/gates` | a route `via: gate`'s machine ([`crate::gate_routes`], decision 0009) |
 //! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
+//! | `GET /updater/v1/machines/rollout` | whether each joined machine runs the installed version (`machines` of the engine's host) |
 //! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
+//! | `GET`/`POST /updater/v1/machines/renew` | every machine's certificate renewed now ([`crate::renew_all`], `qd renew`) |
+//! | `GET /updater/v1/lake/drbd` | the master's part of the lake's DRBD ([`crate::lake_tiebreaker`], core decision 0109) |
 
 use std::time::Duration;
 
@@ -53,6 +56,9 @@ pub fn no_answer(err: &str) -> bool {
 pub struct UpdaterApi {
     base: String,
     transport: Box<dyn Transport>,
+    /// The installation's paths, to send the release origin with the state
+    /// (decision 0032); none from [`UpdaterApi::new`].
+    origin: Option<crate::paths::Paths>,
 }
 
 impl std::fmt::Debug for UpdaterApi {
@@ -79,6 +85,7 @@ impl UpdaterApi {
         Self {
             base: base.trim_end_matches('/').to_string(),
             transport,
+            origin: None,
         }
     }
 
@@ -91,7 +98,9 @@ impl UpdaterApi {
         let files = internal_files::InternalFiles::new(paths);
         files.finish_pending()?;
         let transport = tls::Internal::new(files, settings.connect)?;
-        Ok(Self::new(&settings.url, Box::new(transport)))
+        let mut api = Self::new(&settings.url, Box::new(transport));
+        api.origin = Some(paths.clone());
+        Ok(api)
     }
 
     /// `POST /updater/v1/request`: "Update now" for a person on the server
@@ -105,6 +114,21 @@ impl UpdaterApi {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .ok_or_else(|| format!("POST {PREFIX}/request: no `id` in its answer"))
+    }
+
+    /// `GET {base}{path}` of the core's API as bytes (`/install/...`, the
+    /// files the core serves to anyone, which the caller checks).
+    pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let url = format!("{}{path}", self.base);
+        let r = self
+            .transport
+            .send(Request::new("GET", &url))
+            .map_err(|e| format!("GET {path}: {NO_ANSWER}: {e}"))?;
+        if (200..300).contains(&r.status) {
+            Ok(r.body)
+        } else {
+            Err(format!("GET {path}: quality-data answered {}", r.status))
+        }
     }
 
     /// One call; its JSON answer (`null` when it has none).
@@ -162,6 +186,38 @@ impl UpdaterApi {
     }
 }
 
+/// The machines' renewals (`qd renew`): a core without the route answers
+/// 404, which `look` says as `None`.
+impl crate::renew_all::Machines for UpdaterApi {
+    fn look(&self) -> Result<Option<Vec<crate::renew_all::Line>>, String> {
+        match self.call("GET", "/machines/renew", None) {
+            Ok(v) => renewal_lines(v).map(Some),
+            Err(e) if e.contains("answered 404") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn ask(&self) -> Result<Vec<crate::renew_all::Line>, String> {
+        renewal_lines(self.call("POST", "/machines/renew", Some(&json!({})))?)
+    }
+}
+
+fn renewal_lines(v: Value) -> Result<Vec<crate::renew_all::Line>, String> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        machines: Vec<crate::renew_all::Line>,
+    }
+    serde_json::from_value::<Answer>(v)
+        .map(|a| a.machines)
+        .map_err(|e| format!("{PREFIX}/machines/renew: {e}"))
+}
+
+impl crate::lake_tiebreaker::Fetch for UpdaterApi {
+    fn fetch(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.get_bytes(path)
+    }
+}
+
 impl crate::registry::TokenSink for UpdaterApi {
     fn features(&self) -> Result<Features, String> {
         Api::features(self)
@@ -188,8 +244,33 @@ impl crate::registry::TokenSink for UpdaterApi {
 }
 
 impl Api for UpdaterApi {
+    fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
+        Ok(self.lake_drbd()?.map(|a| a.disks).unwrap_or_default())
+    }
+    fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
+        Ok(self.lake_drbd()?.map(|a| a.pools).unwrap_or_default())
+    }
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        Ok(self
+            .lake_drbd()?
+            .and_then(|a| a.rollback_point)
+            .map_or(updater::engine::LakePoint::None, |p| p.point()))
+    }
+    fn lake_rollback(
+        &self,
+        id: &str,
+        action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        UpdaterApi::lake_rollback(self, id, action)
+    }
     fn put_state(&self, state: &State) -> Result<(), String> {
-        let body = serde_json::to_value(state).map_err(|e| e.to_string())?;
+        let mut body = serde_json::to_value(state).map_err(|e| e.to_string())?;
+        // The release origin and a move announced, taken or failed
+        // (decision 0032): the Updates page shows them. A core that
+        // predates it ignores the field.
+        if let Some(origin) = self.origin.as_ref().and_then(crate::origin::report) {
+            body["origin"] = origin;
+        }
         self.call("PUT", "/state", Some(&body)).map(|_| ())
     }
 
@@ -287,6 +368,39 @@ impl Api for UpdaterApi {
         let path = format!("/modules/{}/role-backups", modules::segment(module)?);
         let body = json!({ "id": id, "volumes": volumes });
         self.call("POST", &path, Some(&body)).map(|_| ())
+    }
+
+    fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
+        #[derive(serde::Deserialize)]
+        struct One {
+            name: String,
+            role: String,
+            #[serde(default)]
+            required: bool,
+            state: String,
+            #[serde(default)]
+            detail: Option<String>,
+            #[serde(default)]
+            logs: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            machines: Vec<One>,
+        }
+        let path = "/machines/rollout";
+        let v = self.call("GET", path, None)?;
+        let a: Answer =
+            serde_json::from_value(v).map_err(|e| format!("GET {PREFIX}{path}: {e}"))?;
+        Ok(a.machines
+            .into_iter()
+            .map(|m| updater::engine::Machine {
+                state: updater::engine::MachineState::parse(&m.state, m.detail),
+                name: m.name,
+                role: m.role,
+                required: m.required,
+                logs: m.logs.filter(|l| !l.trim().is_empty()),
+            })
+            .collect())
     }
 
     fn role_backup(

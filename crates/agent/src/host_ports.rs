@@ -25,6 +25,10 @@ pub trait Cloud {
     fn report_replica_refused(&self, outcome: &Outcome);
     fn download_package(&self, offer: &Offer, package: &OfferedPackage) -> Result<PathBuf, String>;
     fn pull_images(&self, offer: &Offer) -> Result<(), String>;
+    /// The release's agent binary, checked (gap 6).
+    fn download_agent(&self, agent: &updater::engine::OfferedAgent) -> Result<PathBuf, String> {
+        Err(format!("no agent {} can be downloaded here", agent.version))
+    }
 }
 
 /// The running containers.
@@ -34,6 +38,11 @@ pub trait Compose {
     fn put_version(&self, version: &str, modules: &Modules, order: &[String])
         -> Result<(), String>;
     fn start(&self) -> Result<(), String>;
+    /// `module` alone brought up as a start brings it up (the core, so the
+    /// lake is put back before the others start); nothing by default.
+    fn start_module(&self, _module: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Every module stopped: nothing connected while the database is
     /// restored.
     fn stop(&self) -> Result<(), String>;
@@ -57,6 +66,10 @@ pub trait Compose {
     fn menu_icon(&self, _module: &str, _manifest: &Manifest) -> Option<String> {
         None
     }
+    /// The failing containers' last lines kept since last taken.
+    fn take_failure_logs(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The database: back up, check the backup, restore.
@@ -65,6 +78,34 @@ pub trait Database {
     /// volumes in `dump` (those with no replica, decision 0012).
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String>;
     fn restore(&self, backup: &Path) -> Result<(), String>;
+    /// The PostgreSQL major upgrade the core's put package asks for (sdk
+    /// decision 0030), refused before anything stops when it cannot be
+    /// done; none by default.
+    fn major_plan(
+        &self,
+        _previous: &Modules,
+        _target: &Modules,
+    ) -> Result<Option<crate::pg_major::Plan>, String> {
+        Ok(None)
+    }
+    /// That upgrade, every module stopped: what it did.
+    fn upgrade_major(
+        &self,
+        _version: &str,
+        _plan: &crate::pg_major::Plan,
+    ) -> Result<String, String> {
+        Err("this database does not upgrade its major".into())
+    }
+    /// After a version is put: the volume of the major its core declares
+    /// in use (back to a kept one when an update goes back).
+    fn follow_major(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// What the upgrade during the update to `version` did, for its
+    /// outcome.
+    fn major_note(&self, _version: &str) -> Option<String> {
+        None
+    }
     /// List the role's machines' dumps in the backup `id`'s `modules.json`
     /// (decision 0020); a restore leaves them to the machine.
     fn list_role_pieces(
@@ -81,6 +122,10 @@ pub trait Packages {
     fn free_space(&self) -> Result<(), String>;
     fn save(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String>;
     fn manifest(&self, package: &Path) -> Result<Vec<String>, String>;
+    /// The `module.yaml` a downloaded package carries (none: it has none).
+    fn module_manifest(&self, _package: &Path) -> Result<Option<Manifest>, String> {
+        Ok(None)
+    }
     fn put(&self, module: &str, package: &Path, remove: &[String]) -> Result<(), String>;
     fn install_commands(&self) -> Result<(), String>;
 }
@@ -123,6 +168,35 @@ pub trait Api {
         _volumes: &[crate::role_backups::RoleVolume],
     ) -> Result<(), String> {
         Err("this API does not back up a role's volume".into())
+    }
+    /// `GET /updater/v1/machines/rollout`: where each joined machine stands
+    /// against the installed version. An API without the call refuses.
+    fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
+        Err("this API does not say what the joined machines run".into())
+    }
+    /// `GET /updater/v1/lake/drbd`'s `disks`: each lake machine's disks
+    /// ([`crate::lake_room`]); none from an API without them.
+    fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
+        Ok(Vec::new())
+    }
+    /// `GET /updater/v1/lake/drbd`'s move and pools ([`crate::lake_pools`]);
+    /// nothing from an API without them.
+    fn lake_pools(&self) -> Result<crate::lake_pools::LakePools, String> {
+        Ok(crate::lake_pools::LakePools::default())
+    }
+    /// `GET /updater/v1/lake/drbd`'s `rollback_point`: how an update would
+    /// keep the lake now; [`LakePoint::None`] from an API without it.
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        Ok(updater::engine::LakePoint::None)
+    }
+    /// `POST /updater/v1/lake/drbd/rollback`: an update's rollback point
+    /// of the lake; [`LakePoint::None`] from an API without it.
+    fn lake_rollback(
+        &self,
+        _id: &str,
+        _action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        Ok(updater::engine::LakePoint::None)
     }
     /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
     fn role_backup(

@@ -1,6 +1,9 @@
 usage: qd [--root DIR] <command>
 
 qd is the short name of quality-data-agent, the installation's agent.
+It runs as root (sudo qd …): any other user gets that said and exit
+status 2 before anything is done; only version and code show run for
+anyone.
 
 commands:
   enrol     make this server's enrolment key (kept here, 0600,
@@ -14,6 +17,8 @@ commands:
             key=value a line, for the installer; exit status 2 when it is
             not a valid code. Reads no file
   config    read and check /etc/quality-data/agent.toml
+  version   print the agent's version (and its build), as `-V`; the agent
+            asks it of a release's agent before it replaces itself with it
   config init OWNER/REPO [--replace]
             the repository whose configuration releases this installation
             takes (/etc/quality-data/configuration.yaml); another one only
@@ -27,8 +32,11 @@ commands:
             empty catalog), and its dashboards imported once approved.
             --dry-run: the compile check and the changes only. Refused
             while a platform update is in progress
-  config status
-            the repository and the last configuration release, where it is
+  config status [--json]
+            the repository and the last configuration release: where it
+            is, its tag and commit, who applied it, main's commit and how
+            many dashboards' objects were imported into which module;
+            --json prints the whole state as JSON
   admin-link EMAIL [--force]
             the administrator's one-time link to choose a password, from
             the running core (the first administrator, or a person locked
@@ -37,11 +45,21 @@ commands:
             how to put it right: the domain and the machine name resolve,
             the web's certificate (public, the installation CA's, or
             self-signed), the internal certificate, the core answering the
-            installed version, the modules' health. Changes nothing; exit
-            status 1 when a check fails
+            installed version, the modules' health, whether the installed
+            version is still supported (WARN when its publisher withdrew
+            it or its support ended, with the version to update to); and
+            warns, for the server's IT (its OS updates are IT's, decision
+            0031), when Docker is outside the supported versions, a reboot
+            is pending or OS security updates are waiting; on a DRBD lake,
+            warns when the lake is 80 % full (QD_DOCTOR_LAKE_FULL_PERCENT
+            sets another threshold) or a lake machine lacks room for the
+            lake's role backup. Changes nothing; exit status 1 when a
+            check fails
   status    what is installed (the platform version and its modules), the
-            update engine's phase and last outcome, and an install in
-            progress, read from this server's files (exit status 1 when
+            update engine's phase and last outcome, the installed
+            version's support (withdrawn, unsupported) and an urgent
+            version, and an install in progress, read from this server's
+            files (exit status 1 when
             nothing is installed)
   check     check the AWS side end to end: credentials, the signed index,
             the registry and one report of kind `check` (no image is
@@ -55,14 +73,30 @@ commands:
             once it is issued
   run       the agent as a service: run the update engine with the real
             host in rounds, until stopped (needs [api] in agent.toml)
-  renew     renew the internal certificate when due (less than 30 days
+  renew [--timeout MINUTES]
+            renew every certificate of the installation now: the agent's
+            own (here, or by the running service at its next round), the
+            master's machine certificate and every joined machine's (each
+            node agent asked through the core, within a minute); then wait,
+            one line per machine as its renewed certificate is in use, for
+            at most MINUTES (15; at most 20). A machine renewed less than
+            10 minutes ago is kept (its previous certificate still passes),
+            one offline or with an older node agent is not asked. Exit
+            status 1 when one was not renewed. Refused while an update is
+            under way
+  renew --agent-only [--force]
+            the agent's certificate only, when due (less than 30 days
             left), or now with --force; refused while the service runs
-            (stop it first)
+            (stop it first) or an update is under way
   module add|remove NAME
             add a module of the installed platform version (its required
             capabilities met; route, menu entry, health), or remove one
-            (refused while another requires what only it provides; its
-            data kept). Refused while the service runs (stop it first)
+            (refused while another requires what only it provides, or
+            while an approved machine holds one of its roles; its data
+            kept). A module added again after a purge gets the last
+            configuration release's dashboards imported again when they
+            had been imported into it (the release kept here). Refused
+            while the service runs (stop it first)
   module rotate NAME
             new values of the secrets the agent issues for a module (its
             OIDC clients' and its database role's), the previous OIDC
@@ -83,6 +117,117 @@ commands:
             the module's secrets.uid, and give its secret files to that
             uid (0400) again. The service copies a renewed certificate by
             itself before each round; it may run meanwhile
+  restore [BACKUP]
+            the way out of a critical update (every module stopped after
+            the new version, the previous one and the backup's restore all
+            failed), once its cause is fixed: the previous version's
+            packages put again and the backup recorded (or BACKUP, a
+            backup's name under /var/lib/quality-data/backups/) restored,
+            each database dropped and made again from its dump; then the
+            modules started and checked. Refused unless critical, and
+            while the service runs (stop it first, start it after). Exit
+            status 1 unless it ended restored
+  restore --from-remote NAME|latest [--from lake|remote]
+            a copy put back on this installed server (decision 0034):
+            read from the lake's target (else the one named; --from
+            chooses), read back and checked, every module stopped, the
+            roles, databases, volumes, keys and the installation's files
+            (every module's .env and secrets, the CA) restored, the machine
+            and the agent signed again by the restored CA, then the modules
+            started and checked; the service stopped first
+  restore --from-remote NAME|latest --stage | --databases | --finish
+            a new server's restore, run by install.sh --restore-from KIT
+            (decision 0034): --stage before anything is installed (the
+            copy read back, the installation's files put in place, the
+            version to install written in
+            /var/lib/quality-data/offsite/restoring.json), --databases once
+            the release is prepared and PostgreSQL started (the modules'
+            volumes made and filled, the roles and databases restored),
+            --finish once installed
+  backup [now]
+            a backup now (as before an update, without the roles'
+            machines), then its copy to every target; while the service
+            runs it is asked of the service's next round
+  backup status | list | verify NAME|latest [--from lake|remote]
+            the targets, the key's id, the kit, the backups here and where
+            they are copied; the copies at a target; a copy read back into
+            a scratch folder and checked (every seal and SHA-256); a copy
+            this server's key does not open is tried with the keys
+            `key import --replace` kept beside it, and the one that
+            opened it named (by id, never the key)
+  backup check [--from lake|remote]
+            a target listed and a probe written, read and deleted
+  backup kit --out FILE|-
+            the recovery kit (decision 0034), 0600, never written over:
+            the backup key, the lake's target (bucket, machine, address,
+            the bucket user's keys), the installation's CA and the agent's
+            certificate, the named target if any. It reads every copy:
+            keep it off the servers. qd doctor warns until one is written
+            and again when it no longer reaches the copies
+  backup kit import FILE [--replace]
+            a kit taken on a new server (install.sh --restore-from does it)
+  backup remote set --bucket B [--endpoint URL] [--region R] [--prefix P]
+            [--access-key-id ID] [--keep N] [--keep-days D]
+            [--every-hours H] [--warn-after-hours H]
+            the off-host target (/etc/quality-data/offsite/target.toml,
+            0600): an S3-compatible bucket (AWS without --endpoint), the
+            access key's secret read from standard input. Makes the backup
+            key when there is none, then checks the target. The service
+            copies every whole backup, sealed (AES-256-GCM), keeps N copies
+            and D days (0: no limit; a backup the retention would remove at
+            once is not copied), and takes a backup of its own every H
+            hours (default 24; 0: never)
+  backup remote check
+            the named target listed and a probe written, read and deleted
+  backup key show | import [--replace]
+            print the backup key, to keep off the server; or take one from
+            standard input (another server's), --replace keeping the old
+            one beside it
+  postgres [drop-old]
+            the PostgreSQL volume in use and, after a major upgrade (dump
+            and reload when a release changes the core's PostgreSQL
+            major), the old major's volume kept untouched to go back to.
+            drop-old removes the kept volumes (never the one in use),
+            refused while an update is under way; nothing removes them by
+            itself
+  origin show
+            the release origin in use (its URL, auth kind, registry and its
+            login kind, index key's fingerprint; never an ARN, password or
+            access key), the last move, a move the index announces and one
+            that failed (decisions 0032, 0033)
+  origin check [--url s3://BUCKET[/PREFIX]|https://HOST[:PORT][/PATH]]
+            [--auth roles-anywhere|access-key|mtls|none]
+            [--registry HOST[:PORT][/PATH]|ecr] [--registry-auth ecr|basic|mtls|none]
+            [--registry-username USER] [--registry-password-file FILE]
+            [--region R] [--endpoint http[s]://HOST[:PORT]|none]
+            [--access-key-file FILE] [--ca-file FILE|none]
+            [--trust-anchor-arn ARN] [--profile-arn ARN] [--role-arn ARN]
+            [--bucket B] [--index-key FILE] | --announced
+            probe an origin (by default the one in use; each option given
+            replaces its value; --auth other than roles-anywhere drops the
+            ARNs, an https:// URL the region and endpoint, --registry
+            without --registry-auth is anonymous; --announced the move the
+            index announces): its store reached as the auth says (Roles
+            Anywhere; an S3 access key, FILE as TOML access_key_id and
+            secret_access_key; the enrolment certificate presented; or
+            nothing), its index verified with the key (FILE, PEM, or the
+            pinned one), its registry's login, a report where the store
+            takes one. Changes nothing
+  origin set (the options of check) | --announced
+            the same probe, then switch to that origin: agent.toml (written
+            with [origin]), the pinned key, the index's sequence record and
+            the origin's secrets (origin/access-key, origin/registry-password,
+            0600, from the files given) copied to
+            /etc/quality-data/origin/previous/ first; the helper image
+            pulled from the new registry. Refused while the service runs
+            (stop it first, start it after) or an update is under way. The
+            service takes an
+            announced move by itself, probed the same way
+  origin revert
+            go back to the origin before the last switch (the one left is
+            kept, so revert again goes forward); an announced move gone
+            back from is not taken again by the service. Refused while
+            the service runs or an update is under way
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,

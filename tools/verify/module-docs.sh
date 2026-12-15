@@ -7,7 +7,7 @@
 # with its Docker Compose adapter, package files and route files, run by
 # the example `module_offline` (the signed index replaced by a local
 # package and image); the docs module's module.yaml and compose.yml and its
-# image (the docs repository's CI artifact `image-docs`); Traefik v3.6 with
+# image (the docs repository's CI artifact `image-docs`); Traefik v3.7 with
 # the core package's folder layout and the core's middlewares
 # (infra/traefik/dynamic of core's main). What stands in: the core's
 # /auth/verify gate, a small server answering as it does (its behaviour is
@@ -145,7 +145,7 @@ docker run -d --name "$NAME-traefik" --network "$NET" -p "127.0.0.1:$PORT:443" \
   -v "$INTERNAL:/etc/traefik/dynamic" \
   -v "$WORK/core:/etc/traefik/dynamic/package:ro" \
   -v "$WORK/certs:/etc/traefik/certs:ro" \
-  traefik:v3.6 --configFile=/etc/traefik/traefik.yml >/dev/null
+  traefik:v3.7 --configFile=/etc/traefik/traefik.yml >/dev/null
 for _ in $(seq 1 30); do
   docker exec "$NAME-traefik" traefik healthcheck --ping >/dev/null 2>&1 && break
   sleep 1

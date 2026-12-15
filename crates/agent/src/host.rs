@@ -28,7 +28,7 @@ use updater::engine::{
     CloudError, Drain, Host, Installed, Offer, OfferedPackage, Replica, RoleBackup,
 };
 use updater::policy::Orders;
-use updater::state::{Modules, Outcome, State};
+use updater::state::{ModulePackage, Modules, Outcome, State};
 
 pub use crate::installed_module::{Features, InLanguages, InstalledModule, ModuleMenu};
 
@@ -67,6 +67,33 @@ pub struct AgentHost {
     /// quality-data was told the installed modules since
     /// [`AgentHost::take_told`] last asked.
     told_anew: Cell<bool>,
+    /// The clusters' registry token and where it is handed (the service
+    /// only): kept here so that waiting for the joined machines hands it
+    /// to a core the start restarted, not only the next round.
+    registry: Option<KeptRegistry>,
+    /// The joined machines' failing containers' lines, as their reports
+    /// said them, until the engine takes them.
+    machine_logs: RefCell<Vec<String>>,
+    /// The running agent, which replaces itself with the release's (the
+    /// service only, gap 6); none: it keeps itself.
+    self_update: Option<crate::self_update::SelfUpdate>,
+    /// It put the release's agent in its place: the service stops.
+    restart: Cell<bool>,
+    /// Where the modules' names of the other machines are written from
+    /// the core's (the service and `qd restore`); none: not written.
+    names: Option<crate::paths::Paths>,
+}
+
+/// The registry's token: when it is due, where it comes from and goes.
+pub struct KeptRegistry {
+    pub supply: crate::registry::Supply,
+    pub pair: (crate::source::images::BoxedImages, crate::api::UpdaterApi),
+}
+
+impl std::fmt::Debug for KeptRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeptRegistry").finish_non_exhaustive()
+    }
 }
 
 impl AgentHost {
@@ -77,7 +104,56 @@ impl AgentHost {
             put_order: RefCell::default(),
             modules_untold: Cell::new(true),
             told_anew: Cell::new(false),
+            registry: None,
+            machine_logs: RefCell::default(),
+            self_update: None,
+            restart: Cell::new(false),
+            names: None,
         }
+    }
+
+    /// The service's host: it replaces itself with the release's agent.
+    pub fn with_self_update(mut self, me: crate::self_update::SelfUpdate) -> Self {
+        self.self_update = Some(me);
+        self
+    }
+
+    /// The service's host: it keeps the registry's token handed.
+    /// The modules' names of the other machines written again from the
+    /// core's when the lake moves to its copy (a restore).
+    #[must_use]
+    pub fn with_names(mut self, paths: &crate::paths::Paths) -> Self {
+        self.names = Some(paths.clone());
+        self
+    }
+    pub fn with_registry(
+        mut self,
+        pair: (crate::source::images::BoxedImages, crate::api::UpdaterApi),
+    ) -> Self {
+        self.registry = Some(KeptRegistry {
+            supply: crate::registry::Supply::default(),
+            pair,
+        });
+        self
+    }
+
+    /// Tell quality-data the installed modules until it has heard them, and
+    /// hand the registry's token when due: at once after it was told the
+    /// modules anew (decision 0013), and when it lost the one handed (its
+    /// API restarted: then the modules are told again too, decision 0021).
+    pub fn keep_told(&self, now: DateTime<Utc>) {
+        let Some(r) = &self.registry else {
+            self.tell_modules_if_untold();
+            return;
+        };
+        if crate::service::registry_lost(&r.supply, &r.pair, now) {
+            self.tell_again();
+        }
+        self.tell_modules_if_untold();
+        if self.take_told() {
+            r.supply.again_now();
+        }
+        crate::service::supply_registry(&r.supply, &r.pair, now);
     }
 
     /// Tell quality-data every installed module (`PUT /updater/v1/modules`,
@@ -100,10 +176,16 @@ impl AgentHost {
     /// when it fails.
     pub fn put_modules(&self) -> Result<(), String> {
         let compose = &self.adapters.compose;
-        let features = self.adapters.api.features().unwrap_or_else(|err| {
-            tracing::debug!("quality-data's features are not known ({err}): none");
-            Features::default()
-        });
+        // Its features unknown (its API just started and did not answer
+        // `/version` yet): not told, so the next round tells it again. Told
+        // with no features, the roles' secrets were never handed and the
+        // core, which keeps them in memory, gave the machines none: qd-node
+        // then removed the module's `secrets/` and could not start it.
+        let features = self
+            .adapters
+            .api
+            .features()
+            .map_err(|err| format!("quality-data's features are not known: {err}"))?;
         let i = compose.installed()?;
         let mut manifests = Vec::new();
         let modules = i
@@ -165,20 +247,28 @@ impl AgentHost {
             detail,
         };
         let mut out = Vec::new();
-        let installed = self.adapters.compose.installed().ok().map(|i| i.version);
+        // The core answers its own module's version, which a platform
+        // version that changes only other modules leaves as it was: the
+        // same expectation as the engine's after applying.
+        let installed = self.adapters.compose.installed().ok().map(|i| {
+            let core = updater::state::core_version(&i.version, &i.modules).to_string();
+            (core, i.version)
+        });
         match (self.adapters.api.version(), installed) {
-            (Ok(v), Some(i)) if v == i => {
-                out.push(one(
-                    "core",
-                    Outcome::Pass,
-                    format!("answers {v}, the installed version"),
-                ));
+            (Ok(v), Some((core, platform))) if v == core => {
+                let detail = if core == platform {
+                    format!("answers {v}, the installed version")
+                } else {
+                    format!("answers {v}, its module's version in the installed {platform}")
+                };
+                out.push(one("core", Outcome::Pass, detail));
             }
-            (Ok(v), Some(i)) => out.push(one(
+            (Ok(v), Some((core, platform))) => out.push(one(
                 "core",
                 Outcome::Fail,
                 format!(
-                    "answers {v}, not the installed {i}: qd update, or install.sh again to resume"
+                    "answers {v}, not {core} (its module's version in the installed {platform}): \
+                     qd update, or install.sh again to resume"
                 ),
             )),
             (Ok(v), None) => out.push(one(
@@ -201,6 +291,19 @@ impl AgentHost {
                     "{e} (docker compose -p <module> logs; a machine role's: Settings → Machines)"
                 ),
             )),
+        }
+        if let Ok(disks) = self.adapters.api.lake_disks() {
+            let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
+            let full = crate::lake_room::full_percent(threshold.as_deref());
+            let point = self
+                .adapters
+                .api
+                .lake_point()
+                .unwrap_or(updater::engine::LakePoint::None);
+            out.extend(crate::lake_room::doctor(&disks, full, &point));
+            if let Ok(pools) = self.adapters.api.lake_pools() {
+                out.extend(pools.doctor(&disks, full));
+            }
         }
         out
     }
@@ -251,11 +354,87 @@ impl Host for AgentHost {
     fn free_space(&self) -> Result<(), String> {
         self.adapters.packages.free_space()
     }
+    fn lake_point(&self) -> Result<updater::engine::LakePoint, String> {
+        self.adapters.api.lake_point()
+    }
+    fn lake_rollback(
+        &self,
+        id: &str,
+        action: updater::engine::LakeAction,
+    ) -> Result<updater::engine::LakePoint, String> {
+        self.adapters.api.lake_rollback(id, action)
+    }
+    fn role_backup_room(&self, lake_apart: bool) -> Result<(), String> {
+        if lake_apart {
+            // A copy is kept apart instead: the lake is not dumped.
+            return Ok(());
+        }
+        match self.adapters.api.lake_disks() {
+            Ok(disks) => crate::lake_room::before_update(&disks),
+            Err(e) => {
+                tracing::debug!("the lake machines' room was not asked: {e}");
+                Ok(())
+            }
+        }
+    }
     fn download_package(&self, offer: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {
         self.adapters.cloud.download_package(offer, p)
     }
     fn pull_images(&self, offer: &Offer) -> Result<(), String> {
         self.adapters.cloud.pull_images(offer)
+    }
+    fn check_packages(&self, packages: &[ModulePackage]) -> Result<(), String> {
+        let mut release = Vec::new();
+        for p in packages {
+            if let Some(m) = self.adapters.packages.module_manifest(&p.path)? {
+                release.push(m);
+            }
+        }
+        let skews = module_manifest::skewed(&release);
+        if !skews.is_empty() {
+            return Err(format!(
+                "a required capability's version differs from its provider's: {}",
+                skews.join("; ")
+            ));
+        }
+        // Each module's range of the core's versions (`requires.core`),
+        // against the core it would run with: refused here, before any
+        // drain, as `qd module add` refuses it (decision 0029 point 3).
+        let installed_core = if release.iter().any(|m| m.name == module_manifest::CORE) {
+            None
+        } else {
+            self.adapters
+                .compose
+                .manifest(module_manifest::CORE)
+                .ok()
+                .flatten()
+        };
+        let unmet = module_manifest::core_unmet_in_release(&release, installed_core.as_ref());
+        if unmet.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "a module requires another version of the core: {}",
+                unmet.join("; ")
+            ))
+        }
+    }
+    fn download_agent(&self, agent: &updater::engine::OfferedAgent) -> Result<PathBuf, String> {
+        self.adapters.cloud.download_agent(agent)
+    }
+    fn agent_step(&self, agent: &updater::state::TargetAgent) -> updater::engine::AgentStep {
+        use updater::engine::AgentStep;
+        let Some(me) = &self.self_update else {
+            return AgentStep::Current;
+        };
+        let step = me.step(agent);
+        if step == AgentStep::Restart {
+            self.restart.set(true);
+        }
+        step
+    }
+    fn restart_requested(&self) -> bool {
+        self.restart.get()
     }
     fn orders(&self) -> Orders {
         self.adapters.api.orders()
@@ -286,6 +465,16 @@ impl Host for AgentHost {
             crate::role_backups::ask(a.compose.as_ref(), a.api.as_ref(), id, dump)?;
         if state == RoleBackup::Checked {
             a.database.list_role_pieces(id, &pieces)?;
+            for p in &pieces {
+                tracing::info!(
+                    phase = "backing_up",
+                    module = %p.module,
+                    machine = %p.machine,
+                    volume = %p.volume,
+                    bytes = p.bytes,
+                    "a role's volume dumped and checked on its machine"
+                );
+            }
         }
         Ok(state)
     }
@@ -307,7 +496,13 @@ impl Host for AgentHost {
         let compose = &self.adapters.compose;
         let order = crate::start_order::manifests_core_first(order, |m| compose.manifest(m))?;
         self.modules_untold.set(true);
-        self.adapters.compose.put_version(version, modules, &order)
+        self.adapters
+            .compose
+            .put_version(version, modules, &order)?;
+        // Going back after a PostgreSQL major upgrade: the old volume in
+        // use again before anything starts (sdk decision 0030).
+        self.adapters.database.follow_major()?;
+        Ok(())
     }
     /// Steps 4 to 6 of decision 0009's point 7 for `module`'s package, as
     /// `add` runs them, when its manifest asks for anything: its features
@@ -355,6 +550,39 @@ impl Host for AgentHost {
         }
         self.adapters.compose.modules_healthy()
     }
+    /// The joined machines, once the core knows the installed modules and
+    /// holds the registry's token (a core restarted by the start has
+    /// neither until told again: done here, else the machines could not
+    /// take the version before the next round); `None` from a core without
+    /// `role-rollout`.
+    fn machines(&self) -> Result<Option<Vec<updater::engine::Machine>>, String> {
+        let features = self.adapters.api.features()?;
+        if !features.has(Features::ROLE_ROLLOUT) {
+            return Ok(None);
+        }
+        self.keep_told(self.now());
+        if self.modules_untold.get() {
+            return Err("the core has not been told the installed modules yet".into());
+        }
+        let machines = self.adapters.api.rollout()?;
+        let mut kept = self.machine_logs.borrow_mut();
+        for m in &machines {
+            let (updater::engine::MachineState::Failed(_), Some(logs)) = (&m.state, &m.logs) else {
+                continue;
+            };
+            let block = on_machine(logs, &m.name);
+            if !kept.contains(&block) {
+                tracing::warn!(
+                    machine = %m.name,
+                    role = %m.role,
+                    lines = %logs,
+                    "a joined machine's failing container's last lines"
+                );
+                kept.push(block);
+            }
+        }
+        Ok(Some(machines))
+    }
     /// Nothing connected while it is restored: every module is stopped
     /// first; the engine starts them after. A restore that fails leaves
     /// every module stopped (decision 0003 point 5): the database's own
@@ -374,7 +602,99 @@ impl Host for AgentHost {
             )),
         }
     }
+    /// The core's module alone, as a start brings it up, then waited for
+    /// until it answers (at most 3 minutes), told the installed modules and
+    /// handed the registry's token (the service's host, or `qd restore`'s):
+    /// the lake's copy kept apart takes the lake back through it before the
+    /// other modules start, and the lake machines only report (their DRBD
+    /// state, which the core moves the copy on from) once it can grant
+    /// their role again (a core just restarted holds no registry token
+    /// until told).
+    fn lake_moved(&self) {
+        if let Some(paths) = &self.names {
+            crate::service::sync_module_hosts(paths);
+        }
+    }
+    fn start_core(&self) -> Result<(), String> {
+        self.adapters.compose.start_module(crate::CORE)?;
+        let mut last = String::new();
+        for _ in 0..36 {
+            match self.put_modules() {
+                Ok(()) => {
+                    self.modules_untold.set(false);
+                    self.told_anew.set(true);
+                    if let Some(r) = &self.registry {
+                        r.supply.again_now();
+                        crate::service::supply_registry(&r.supply, &r.pair, Utc::now());
+                    }
+                    return Ok(());
+                }
+                Err(e) => last = e,
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        Err(format!(
+            "the core did not answer or was not told the modules in 3 minutes ({last})"
+        ))
+    }
+    /// A new PostgreSQL major (sdk decision 0030): planned (refused with
+    /// nothing stopped), every module stopped so nothing writes, then the
+    /// dump and reload; a failure leaves every module stopped for going
+    /// back, which starts them.
+    fn upgrade_database(
+        &self,
+        version: &str,
+        previous: &Modules,
+        target: &Modules,
+    ) -> Result<Option<String>, String> {
+        let Some(plan) = self.adapters.database.major_plan(previous, target)? else {
+            return Ok(None);
+        };
+        tracing::warn!(
+            version,
+            phase = "upgrading_database",
+            from = plan.from.major,
+            to = plan.to.major,
+            data_kib = plan.size_kib,
+            "PostgreSQL {} → {}: every module stops while its data is dumped and reloaded",
+            plan.from.major,
+            plan.to.major
+        );
+        let t = std::time::Instant::now();
+        self.adapters.compose.stop()?;
+        tracing::info!(
+            version,
+            phase = "upgrading_database",
+            step = "stopping the writers",
+            duration_ms = crate::log_tail::millis(t),
+            "every module stopped"
+        );
+        self.adapters
+            .database
+            .upgrade_major(version, &plan)
+            .map(Some)
+    }
+    fn database_note(&self, version: &str) -> Option<String> {
+        self.adapters.database.major_note(version)
+    }
     fn install_commands(&self) -> Result<(), String> {
         self.adapters.packages.install_commands()
+    }
+    /// The master's failing containers' lines, then the joined machines'.
+    fn failure_logs(&self) -> Vec<String> {
+        let mut all = self.adapters.compose.take_failure_logs();
+        all.append(&mut self.machine_logs.borrow_mut());
+        all
+    }
+}
+
+/// A machine's block, its heading naming the machine: `Last lines of X
+/// (state):` → `Last lines of X (state) on lake-1:`.
+fn on_machine(logs: &str, machine: &str) -> String {
+    match logs.split_once(":\n") {
+        Some((head, rest)) if head.starts_with("Last lines of ") => {
+            format!("{head} on {machine}:\n{rest}")
+        }
+        _ => format!("Last lines on {machine}:\n{logs}"),
     }
 }

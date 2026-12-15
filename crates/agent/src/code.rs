@@ -124,14 +124,16 @@ impl InstallationCode {
             installation: self.installation.clone(),
             channel,
             helper_image: None,
-            aws: Aws {
+            origin: Aws {
                 region: self.region.clone(),
                 bucket: self.bucket.clone(),
                 trust_anchor_arn: self.trust_anchor_arn.clone(),
                 profile_arn: self.profile_arn.clone(),
                 role_arn: self.role_arn.clone(),
                 signing_helper: crate::config::SIGNING_HELPER.into(),
-            },
+            }
+            .origin(),
+            legacy_aws: true,
             api: None,
         }
     }

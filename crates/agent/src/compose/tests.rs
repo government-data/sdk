@@ -442,3 +442,182 @@ fn every_module_s_env_gets_the_group_of_the_journal_after_docker_s() {
     assert_eq!(text.matches("QD_JOURNAL_GID=").count(), 1, "{text}");
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn a_start_recreates_only_the_modules_whose_inputs_changed() {
+    use crate::host::Compose;
+    let r = root("changed");
+    let healthy = concat!(
+        r#"{"Service":"api","State":"running","Health":"healthy"}"#,
+        "\n",
+        r#"{"Service":"rustfs","State":"running","Health":""}"#
+    );
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    let mut c = DockerCompose::new(&Paths::under(&r));
+    c.runner = Box::new(Shared(fake.clone()));
+    let both = order(&["core", "lake-rustfs"]);
+    c.put_version("1.3.0", &modules("1.3.0", 'a'), &both)
+        .unwrap();
+    c.start().unwrap();
+    let ups = |fake: &Fake| -> Vec<String> {
+        running(fake)
+            .into_iter()
+            .filter(|l| l.contains(" up "))
+            .collect()
+    };
+    assert_eq!(
+        ups(&fake).len(),
+        2,
+        "first start: nothing kept, both recreated"
+    );
+    // The same files again: nothing recreated.
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    assert!(ups(&fake).is_empty(), "{:?}", running(&fake));
+    // Only lake-rustfs's images change.
+    let mut next = modules("1.3.0", 'a');
+    next.insert(
+        "lake-rustfs".into(),
+        modules("1.4.0", 'b')["lake-rustfs"].clone(),
+    );
+    Compose::put_version(&c, "1.4.0", &next, &both).unwrap();
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    assert_eq!(
+        ups(&fake),
+        ["lake-rustfs up --detach --no-build --remove-orphans --force-recreate --wait --wait-timeout 300"]
+    );
+    // Its next up fails: going back to 1.3.0 recreates it, and only it.
+    let mut again = next.clone();
+    again.insert(
+        "lake-rustfs".into(),
+        modules("1.5.0", 'c')["lake-rustfs"].clone(),
+    );
+    Compose::put_version(&c, "1.5.0", &again, &both).unwrap();
+    let fake = std::rc::Rc::new(
+        Fake::default()
+            .answer("lake-rustfs/.env up", Err("unhealthy"))
+            .answer(" ps ", Ok(healthy)),
+    );
+    c.runner = Box::new(Shared(fake.clone()));
+    assert!(c.start().is_err());
+    Compose::put_version(&c, "1.4.0", &next, &both).unwrap();
+    let fake = std::rc::Rc::new(Fake::default().answer(" ps ", Ok(healthy)));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    assert_eq!(ups(&fake).len(), 1);
+    assert!(
+        ups(&fake)[0].starts_with("lake-rustfs up"),
+        "{:?}",
+        ups(&fake)
+    );
+    // Something of an unchanged module down: started again, not recreated.
+    let fake = std::rc::Rc::new(Fake::default().answer(
+        " ps ",
+        Ok(r#"{"Service":"api","State":"exited","Health":""}"#),
+    ));
+    c.runner = Box::new(Shared(fake.clone()));
+    c.start().unwrap();
+    let ups = ups(&fake);
+    assert_eq!(ups.len(), 2, "{ups:?}");
+    assert!(
+        ups.iter()
+            .all(|l| !l.contains("--force-recreate") && l.contains(" --no-recreate ")),
+        "{ups:?}"
+    );
+    std::fs::remove_dir_all(r).unwrap();
+}
+
+#[test]
+fn a_settings_sync_moves_the_kept_fingerprint_so_the_next_start_keeps_the_module() {
+    let r = root("follow");
+    let c = compose(&r, Fake::default());
+    let m = r.join("opt/quality-data/observability");
+    std::fs::create_dir_all(m.join("1.0.0")).unwrap();
+    std::os::unix::fs::symlink("1.0.0", m.join("current")).unwrap();
+    std::fs::write(m.join("1.0.0/compose.yml"), "services: {}\n").unwrap();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:1\n").unwrap();
+    let created = c.fingerprint("observability").unwrap();
+    c.set_started("observability", Some(&created)).unwrap();
+    // The mail written after the containers were created, and taken by them.
+    let before = c.fingerprint("observability").ok();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:1\nQD_MAIL_HOST=m\n").unwrap();
+    c.follow_started("observability", before).unwrap();
+    let now = c.fingerprint("observability").unwrap();
+    assert_ne!(now, created);
+    assert_eq!(c.started().get("observability"), Some(&now));
+    // A kept fingerprint that was already another one is left: its change
+    // (here a new image) is still to be applied by the next start.
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:2\nQD_MAIL_HOST=m\n").unwrap();
+    let before = c.fingerprint("observability").ok();
+    c.set_started("observability", Some(&now)).unwrap();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:2\nQD_MAIL_HOST=n\n").unwrap();
+    c.follow_started("observability", before).unwrap();
+    assert_eq!(c.started().get("observability"), Some(&now));
+    // No kept fingerprint (never started, or a start cut short): none set.
+    c.set_started("observability", None).unwrap();
+    let before = c.fingerprint("observability").ok();
+    c.follow_started("observability", before).unwrap();
+    assert_eq!(c.started().get("observability"), None);
+    std::fs::remove_dir_all(r).unwrap();
+}
+
+#[test]
+fn an_unchanged_module_started_again_is_recreated_when_its_containers_have_old_names() {
+    let r = root("old-names");
+    let m = r.join("opt/quality-data/observability");
+    std::fs::create_dir_all(m.join("1.0.0")).unwrap();
+    std::os::unix::fs::symlink("1.0.0", m.join("current")).unwrap();
+    std::fs::write(
+        m.join("1.0.0/compose.yml"),
+        "services:\n  loki: { image: l }\n",
+    )
+    .unwrap();
+    std::fs::write(m.join(".env"), "IMAGE_X=r@sha256:1\n").unwrap();
+    std::fs::write(
+        m.join("hosts.yml"),
+        "services:\n  loki:\n    extra_hosts:\n      - \"qd-lake:10.0.0.31\"\n",
+    )
+    .unwrap();
+    let ran = |made_with: &'static str| {
+        std::rc::Rc::new(
+            Fake::default()
+                .answer(
+                    " ps --all --format json",
+                    Ok(r#"{"Service":"loki","State":"exited","Health":""}"#),
+                )
+                .answer("docker ps --all", Ok("aaa111\tloki\n"))
+                .answer("{{json .HostConfig.ExtraHosts}}", Ok(made_with)),
+        )
+    };
+    let mut c = compose(&r, Fake::default());
+    let f = c.fingerprint("observability").unwrap();
+    c.set_started("observability", Some(&f)).unwrap();
+
+    // Made with the lake's old holder: recreated, not only started.
+    let fake = ran("[\"qd-lake:10.0.0.11\"]\n");
+    c.runner = Box::new(Shared(fake.clone()));
+    assert!(c.start_one("observability").unwrap());
+    let ups: Vec<String> = fake
+        .lines()
+        .into_iter()
+        .filter(|l| l.contains(" up "))
+        .collect();
+    assert_eq!(ups.len(), 1, "{ups:?}");
+    assert!(ups[0].contains("--force-recreate"), "{ups:?}");
+
+    // Made with the names it has now: started again, as before.
+    let fake = ran("[\"qd-lake:10.0.0.31\"]\n");
+    c.runner = Box::new(Shared(fake.clone()));
+    assert!(!c.start_one("observability").unwrap());
+    let ups: Vec<String> = fake
+        .lines()
+        .into_iter()
+        .filter(|l| l.contains(" up "))
+        .collect();
+    assert_eq!(ups.len(), 1, "{ups:?}");
+    assert!(ups[0].contains("--no-recreate"), "{ups:?}");
+    std::fs::remove_dir_all(r).unwrap();
+}

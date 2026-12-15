@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use super::*;
 use aws_client::fake::{bucket, FakeAws};
 
+const TODAY: &str = "2026-12-09";
+
 pub(crate) const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -74,6 +76,7 @@ pub(crate) fn reader(name: &str) -> IndexReader {
         .join("index-seen.json");
     let _ = std::fs::remove_file(&seen);
     IndexReader {
+        origin: None,
         channel: Channel::Stable,
         key: index_key(1),
         seen,
@@ -89,7 +92,7 @@ fn a_verified_index_offers_its_newest_version_with_every_module() {
     let r = reader("ok");
     let aws = serving(&index("stable", 7), 1);
     let index = r.read(&bucket(&aws)).unwrap();
-    let o = offer(&index, "1.2.0", "inst-0001").unwrap();
+    let o = offer(&index, "1.2.0", "inst-0001", TODAY).unwrap();
     assert_eq!(o.version, "1.4.0");
     assert_eq!(o.notes, "what is new");
     assert_eq!(o.modules["orchestrator"].version, "1.4.0");
@@ -187,10 +190,10 @@ fn a_denied_or_unreachable_bucket_says_so() {
 fn up_to_date_the_installed_version_is_offered() {
     let r = reader("current");
     let index = r.read(&bucket(&serving(&index("stable", 7), 1))).unwrap();
-    let o = offer(&index, "1.4.0", "inst-0001").unwrap();
+    let o = offer(&index, "1.4.0", "inst-0001", TODAY).unwrap();
     assert_eq!(o.version, "1.4.0");
     assert!(o.packages.is_empty() && o.modules.is_empty());
-    assert!(offer(&index, "dev", "inst-0001").is_err());
+    assert!(offer(&index, "dev", "inst-0001", TODAY).is_err());
     cleanup(&r);
 }
 
@@ -217,5 +220,60 @@ fn a_first_installation_takes_the_version_named_or_the_newest_that_reaches_it() 
     assert!(first(&index, Some("1.3.0"), "inst-0001").is_ok());
     assert!(
         matches!(first(&index, Some("2.0.0"), "x"), Err(CloudError::Rejected(m)) if m.contains("no version 2.0.0"))
+    );
+}
+
+#[test]
+fn a_withdrawn_installed_version_is_said_and_left_urgently() {
+    let mut index = Index::parse(&index("stable", 7)).unwrap();
+    index.versions[0].paused = true;
+    index.versions[0].withdrawn = Some(index_model::Withdrawal {
+        at: "2026-12-09T10:00:00Z".into(),
+        reason: "loses rows".into(),
+    });
+    // 1.4.0 at 0 %: the withdrawn 1.3.0 is not held back by the rollout.
+    index.versions[1].rollout.percent = 0;
+    let o = offer(&index, "1.3.0", "inst-0001", TODAY).unwrap();
+    assert_eq!(o.version, "1.4.0");
+    assert!(o.urgent, "leaving a withdrawn version does not wait");
+    let s = o.support.unwrap();
+    assert_eq!(s.status, SupportStatus::Withdrawn);
+    assert_eq!(
+        (s.reason.as_str(), s.update_to.as_deref()),
+        ("loses rows", Some("1.4.0"))
+    );
+
+    // Never installed, named or not.
+    let err = first(&index, Some("1.3.0"), "inst-0001").unwrap_err();
+    assert!(
+        matches!(err, CloudError::Rejected(m) if m.contains("withdrawn") && m.contains("loses rows"))
+    );
+    index.versions[1].rollout.percent = 100;
+    assert_eq!(first(&index, None, "inst-0001").unwrap().version, "1.4.0");
+    index.versions[1].paused = true;
+    assert!(first(&index, None, "inst-0001").is_err());
+}
+
+#[test]
+fn support_ends_and_an_urgent_version_is_offered_as_such() {
+    let mut index = Index::parse(&index("stable", 7)).unwrap();
+    index.versions[0].supported_until = Some("2026-12-08".into());
+    index.versions[1].supported_until = Some("2027-06-30".into());
+    index.versions[1].urgent = true;
+    let o = offer(&index, "1.3.0", "inst-0001", TODAY).unwrap();
+    assert!(o.urgent);
+    let s = o.support.unwrap();
+    assert_eq!(s.status, SupportStatus::Unsupported);
+    assert_eq!(s.until.as_deref(), Some("2026-12-08"));
+    // On 1.4.0: supported until its day, nothing to update to.
+    let o = offer(&index, "1.4.0", "inst-0001", TODAY).unwrap();
+    assert!(!o.urgent);
+    let s = o.support.unwrap();
+    assert_eq!(s.status, SupportStatus::Supported);
+    assert_eq!(s.update_to, None);
+    // A version the index does not list: nothing said.
+    assert_eq!(
+        offer(&index, "1.2.0", "inst-0001", TODAY).unwrap().support,
+        None
     );
 }

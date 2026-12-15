@@ -9,7 +9,7 @@
 # (`server updater-certificate`); PostgreSQL 16 as the core ships it, as the
 # Compose project `quality-data` at /opt/quality-data/quality-data/current
 # under the run's root, where the agent's PostgreSQL adapter runs its
-# programs (`docker compose exec -T postgres`); Traefik v3.6 with the core's
+# programs (`docker compose exec -T postgres`); Traefik v3.7 with the core's
 # middlewares.yml and internal.yml (core's main), on its `internal` entry
 # point with the agent's certificate required, and on `websecure` for
 # people, the agent's route files watched. What is left out: the core's web
@@ -309,7 +309,7 @@ EOF
     -v "$CORE/internal:/etc/traefik/dynamic" \
     -v "$WORK/traefik/middlewares.yml:/etc/traefik/dynamic/package/middlewares.yml:ro" \
     -v "$WORK/traefik:/etc/traefik/web:ro" \
-    traefik:v3.6 --configFile=/etc/traefik/traefik.yml >/dev/null
+    traefik:v3.7 --configFile=/etc/traefik/traefik.yml >/dev/null
   local aliases=(--alias "$DOMAIN")
   for a in ${CORE_EDGE_ALIASES[@]+"${CORE_EDGE_ALIASES[@]}"}; do aliases+=(--alias "$a"); done
   docker network connect "${aliases[@]}" "$EDGE" "$CN-traefik"

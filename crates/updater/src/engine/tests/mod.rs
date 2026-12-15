@@ -10,12 +10,17 @@ use super::*;
 use crate::policy::{Mode, Policy, Request, Window};
 use crate::state::Module;
 
+mod agent;
+mod database;
+mod lake;
+mod machines;
 mod packages;
 mod preparing;
 mod recovering;
 mod replicas;
 mod role_backups;
 mod updating;
+mod urgent;
 
 #[derive(Default)]
 struct Fake {
@@ -50,6 +55,23 @@ struct Fake {
     /// What `role_backup` answers, one each time it is asked; when none is
     /// left, no role's volume needs one.
     role_backups: RefCell<VecDeque<Result<RoleBackup, String>>>,
+    /// What `machines` answers, one each time it is asked; when one is
+    /// left it is answered again; none: the core does not say.
+    machines: RefCell<VecDeque<Result<Option<Vec<Machine>>, String>>>,
+    /// The failing containers' lines a failed start leaves.
+    logs: RefCell<Vec<String>>,
+    /// What `agent_step` answers, one each time it is asked; when none is
+    /// left, [`AgentStep::Current`].
+    agent_steps: RefCell<VecDeque<AgentStep>>,
+    /// What `upgrade_database` answers when it does not fail (none:
+    /// nothing to upgrade), and what `database_note` says.
+    upgraded: RefCell<Option<String>>,
+    database_note: RefCell<Option<String>>,
+    /// What `lake_point` answers (none: [`LakePoint::None`]).
+    lake_point: RefCell<Option<LakePoint>>,
+    /// What `lake_rollback` answers, one each time it is asked; when one
+    /// is left it is answered again; none: [`LakePoint::None`].
+    lake: RefCell<VecDeque<Result<LakePoint, String>>>,
 }
 
 impl Fake {
@@ -122,6 +144,9 @@ fn offer(version: &str) -> Offer {
         modules,
         notes: "what is new".into(),
         registry: None,
+        agent: None,
+        urgent: false,
+        support: None,
     }
 }
 
@@ -150,6 +175,29 @@ impl Host for Fake {
         }
         Ok(())
     }
+    fn lake_point(&self) -> Result<LakePoint, String> {
+        Ok(self.lake_point.borrow().clone().unwrap_or(LakePoint::None))
+    }
+    fn lake_rollback(&self, id: &str, action: LakeAction) -> Result<LakePoint, String> {
+        self.note(format!("lake:{}:{id}", action.as_str()));
+        let mut q = self.lake.borrow_mut();
+        if q.len() > 1 {
+            q.pop_front().unwrap()
+        } else {
+            q.front().cloned().unwrap_or(Ok(LakePoint::None))
+        }
+    }
+    fn role_backup_room(&self, lake_apart: bool) -> Result<(), String> {
+        self.note(if lake_apart {
+            "role_backup_room:apart"
+        } else {
+            "role_backup_room"
+        });
+        if !lake_apart && self.fails_at("room") {
+            return Err("lake-1, which holds the lake, has 12 bytes free".into());
+        }
+        Ok(())
+    }
     fn download_package(&self, o: &Offer, p: &OfferedPackage) -> Result<PathBuf, String> {
         self.note(format!("download_package:{}:{}", p.module, o.version));
         if self.fails_at("package") || self.fails_at(&format!("package:{}", p.module)) {
@@ -157,9 +205,34 @@ impl Host for Fake {
         }
         Ok(format!("/packages/{}-{}.tar.gz", p.module, o.version).into())
     }
+    fn check_packages(&self, packages: &[ModulePackage]) -> Result<(), String> {
+        self.note(format!("check_packages:{}", packages.len()));
+        if self.fails_at("check_packages") {
+            return Err(
+                "query-trino 0.2.2 requires trino-cluster 484, and engine-trino 0.1.4 \
+                        provides trino-cluster 483"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
     fn pull_images(&self, o: &Offer) -> Result<(), String> {
         self.note(format!("pull_images:{}", o.version));
         Ok(())
+    }
+    fn download_agent(&self, a: &OfferedAgent) -> Result<PathBuf, String> {
+        self.note(format!("download_agent:{}", a.version));
+        if self.fails_at("agent") {
+            return Err("the SHA-256 does not match".into());
+        }
+        Ok(format!("/agents/{}", a.sha256).into())
+    }
+    fn agent_step(&self, a: &crate::state::TargetAgent) -> AgentStep {
+        self.note(format!("agent_step:{}", a.version));
+        self.agent_steps
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(AgentStep::Current)
     }
     fn orders(&self) -> Orders {
         self.orders.borrow().clone()
@@ -220,6 +293,15 @@ impl Host for Fake {
             return Err("pg_restore --list failed".into());
         }
         Ok("/backups/quality-data-1".into())
+    }
+    fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
+        self.note(format!("machines:{}", self.up.borrow()));
+        let mut q = self.machines.borrow_mut();
+        if q.len() > 1 {
+            q.pop_front().unwrap()
+        } else {
+            q.front().cloned().unwrap_or(Ok(None))
+        }
     }
     fn role_backup(&self, id: &str, _dump: &[Replica]) -> Result<RoleBackup, String> {
         self.note(format!("role_backup:{id}"));
@@ -283,6 +365,9 @@ impl Host for Fake {
         let v = self.up.borrow().clone();
         self.note(format!("start:{v}"));
         if self.fails_at(&format!("start:{v}")) {
+            self.logs.borrow_mut().push(format!(
+                "Last lines of core-postgres-1 (restarting):\nFATAL: {v} refused"
+            ));
             return Err("compose up failed".into());
         }
         Ok(())
@@ -306,6 +391,13 @@ impl Host for Fake {
         }
         Ok(())
     }
+    fn start_core(&self) -> Result<(), String> {
+        self.note("start_core");
+        Ok(())
+    }
+    fn lake_moved(&self) {
+        self.note("lake_moved");
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String> {
         self.note(format!("restore:{}", backup.display()));
         if self.fails_at("restore") {
@@ -315,9 +407,29 @@ impl Host for Fake {
         self.fails.borrow_mut().remove("healthy:previous");
         Ok(())
     }
+    fn upgrade_database(
+        &self,
+        version: &str,
+        previous: &Modules,
+        target: &Modules,
+    ) -> Result<Option<String>, String> {
+        let from = previous.get("core").map_or("", |m| m.version.as_str());
+        let to = target.get("core").map_or("", |m| m.version.as_str());
+        self.note(format!("upgrade_database:{version}:{from}->{to}"));
+        if self.fails_at("upgrade_database") {
+            return Err("restoring the dump: ERROR: out of shared memory".into());
+        }
+        Ok(self.upgraded.borrow().clone())
+    }
+    fn database_note(&self, _version: &str) -> Option<String> {
+        self.database_note.borrow().clone()
+    }
     fn install_commands(&self) -> Result<(), String> {
         self.note("install_commands");
         Ok(())
+    }
+    fn failure_logs(&self) -> Vec<String> {
+        std::mem::take(&mut *self.logs.borrow_mut())
     }
 }
 

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 /// The agent's three roots and every path under them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
+    root: PathBuf,
     config: PathBuf,
     install: PathBuf,
     data: PathBuf,
@@ -33,12 +34,18 @@ impl Paths {
     /// The same layout under another root: for tests and development.
     pub fn under(root: &Path) -> Self {
         Self {
+            root: root.to_path_buf(),
             config: root.join("etc/quality-data"),
             install: root.join("opt/quality-data"),
             data: root.join("var/lib/quality-data"),
             docker_socket: root.join("var/run/docker.sock"),
             journal: root.join("var/log/journal"),
         }
+    }
+
+    /// Where the host's own files are: `/`, or the root of [`Paths::under`].
+    pub fn host_root(&self) -> &Path {
+        &self.root
     }
 
     /// `/etc/quality-data`.
@@ -143,6 +150,18 @@ impl Paths {
     /// Downloaded packages, checked against their SHA-256.
     pub fn packages_dir(&self) -> PathBuf {
         self.data.join("updater/packages")
+    }
+
+    /// The release agents downloaded, each named by its SHA-256 (gap 6).
+    pub fn agents_dir(&self) -> PathBuf {
+        self.data.join("updater/agents")
+    }
+
+    /// Where the agent's service runs it from, so that it can replace
+    /// itself (gap 6): `/var/lib/quality-data/agent`, with the binary, the
+    /// previous one and the records of a replacement (`self_update`).
+    pub fn agent_home(&self) -> PathBuf {
+        self.data.join("agent")
     }
 
     /// The copy of the previous package, to go back to it.

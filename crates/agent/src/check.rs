@@ -1,8 +1,10 @@
-//! `quality-data-agent check`: the AWS side end to end, as the installation
-//! sees it, changing nothing an update uses. It trades the enrolment
-//! certificate for credentials, reads and verifies the signed index, says
-//! what it offers, asks the registry for its credential and writes one
-//! report of kind `check` under `reports/<installation>/`. It pulls no
+//! `quality-data-agent check`: the release origin end to end, as the
+//! installation sees it, changing nothing an update uses. It reaches the
+//! origin's store (the enrolment certificate traded or presented, an
+//! access key, or nothing), reads and verifies the signed index, says what
+//! it offers, asks the registry for its credential and writes one report of
+//! kind `check` under `reports/<installation>/` when the store takes
+//! reports (an S3 origin with credentials). It pulls no
 //! image and publishes nothing; with `download`, it also downloads each
 //! package of the offer and keeps it only when its SHA-256 is the index's,
 //! as an update's preparation does.
@@ -25,7 +27,11 @@ pub fn run(paths: &Paths, installed: Option<&str>, download: bool) -> Result<(),
     let cloud = AwsCloud::from_config(&config, paths)?;
     let channel = channel_name(config.channel);
 
-    let index = cloud.index.read(&cloud.bucket).map_err(|e| {
+    println!(
+        "origin          {}",
+        crate::origin::describe_settings(&config, paths)
+    );
+    let index = cloud.index.read(cloud.store.as_ref()).map_err(|e| {
         let m = cloud_error(e);
         // Without s3:ListBucket a missing index is a 403 too.
         let hint = if m.contains(": 403") {
@@ -43,12 +49,24 @@ pub fn run(paths: &Paths, installed: Option<&str>, download: bool) -> Result<(),
         index.versions.len()
     );
 
+    if let Some(o) = &index.announced_move() {
+        println!(
+            "moved           the index announces a move of the release origin to {}: the service \
+             probes it and follows it (qd origin show, qd origin check --announced)",
+            crate::origin::describe(o)
+        );
+    }
+
     let installed = match installed {
         Some(v) => v.to_string(),
         None => State::load(&paths.state_file())?
             .map_or_else(|| "0.0.0".to_string(), |s| s.installed_version),
     };
-    let o = offer(&index, &installed, &config.installation).map_err(cloud_error)?;
+    let today = Utc::now().date_naive().to_string();
+    let o = offer(&index, &installed, &config.installation, &today).map_err(cloud_error)?;
+    if let Some(s) = &o.support {
+        println!("support         {}", s.describe(&installed));
+    }
     if o.version == installed {
         println!("offer           none newer than {installed}");
     } else {
@@ -74,10 +92,19 @@ pub fn run(paths: &Paths, installed: Option<&str>, download: bool) -> Result<(),
         }
     }
 
-    let auth = cloud.ecr.authorization().map_err(|e| format!("ECR: {e}"))?;
+    let auth = cloud
+        .images
+        .credential()
+        .map_err(|e| format!("registry: {e}"))?;
     println!(
-        "registry        {} (temporary credential received)",
-        auth.host
+        "registry        {} ({})",
+        auth.registry,
+        match (cloud.images.kind(), &auth.login) {
+            ("ecr", _) => "temporary credential received",
+            (_, Some(_)) => "user and password",
+            ("mtls", _) => "the enrolment certificate is presented",
+            _ => "anonymous",
+        }
     );
 
     let report = Report {
@@ -92,10 +119,13 @@ pub fn run(paths: &Paths, installed: Option<&str>, download: bool) -> Result<(),
         detail: "",
         module: None,
     };
-    let key = report
-        .write(&cloud.bucket)
-        .map_err(|e| format!("report: {e}"))?;
-    println!("report          {key}");
+    match report
+        .write(cloud.store.as_ref())
+        .map_err(|e| format!("report: {e}"))?
+    {
+        Some(key) => println!("report          {key}"),
+        None => println!("report          none: the origin is read-only"),
+    }
     Ok(())
 }
 

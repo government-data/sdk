@@ -14,8 +14,40 @@
 #     [--certificate signed.pem] [--channel stable] [--region us-east-1] \
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
-#     [--install-docker] [--admin-email ADDRESS] [--timezone ZONE] [--root DIR] \
-#     [--address IP]
+#     [--install-docker] [--admin-email ADDRESS [--admin-link]] [--timezone ZONE] [--root DIR] \
+#     [--address IP] [--helper-image REPO@sha256:DIGEST]
+#
+#   sudo packaging/install.sh --installation ID \
+#     --origin-url https://releases.example.org/qd --origin-auth none|mtls \
+#     --registry registry.example.org:5000/qd [--registry-auth basic|mtls|none \
+#     --registry-username NAME --registry-password-file FILE] \
+#     --index-key index-key.pem --domain APP_DOMAIN --machine-name NAME \
+#     --agent ./quality-data-agent [--certificate signed.pem] [...]
+#
+# The release origin (decision 0033): --bucket and the three ARNs name an S3
+# bucket at AWS read with Roles Anywhere, and its account's ECR (agent.toml
+# [aws], as before). --origin-url names any origin, written as [origin]:
+# s3://bucket[/prefix] (--origin-auth roles-anywhere with the three ARNs
+# and --region, access-key with --access-key-file, none; --origin-endpoint
+# for an S3-compatible service) or https://host[:port]/path (--origin-auth
+# mtls, the enrolment certificate presented, or none); --registry
+# host[:port][/path] any OCI registry (optional with roles-anywhere: the
+# account's ECR), --registry-auth basic|mtls|none (default none, ecr for
+# the account's ECR); --origin-ca-file a private CA both are checked with.
+# Secrets go only to 0600 files under /etc/quality-data/origin/ (an access
+# key file holds TOML access_key_id and secret_access_key; a registry
+# password file its one line), never in agent.toml. aws_signing_helper is
+# installed only for roles-anywhere. The trust is the same whatever the
+# transport: the signed index, the packages' SHA-256, digest-pinned images.
+#
+# --helper-image REPO@sha256:DIGEST names, in agent.toml, the image the agent
+# runs to empty a module's volume before a restore and to write the other
+# machines' names into running containers (and that prepare pulls), when the
+# installation's registry does not hold it at the default
+# <account>.dkr.ecr.<region>.amazonaws.com/<project>/tools/busybox, <project>
+# the installation role's name without -installation (quality-data when it
+# is named otherwise: a release path of another project prefix follows it).
+# Without it, a helper_image already in agent.toml is kept.
 #
 # --code CODE, the installation code `qsdk new-installation` printed
 # (decision 0018), gives --installation, --region, --bucket, the three ARNs,
@@ -35,7 +67,17 @@
 #    (decision 0027): the agent and the qd-* units log to journald, which is
 #    only a buffer until the observability module's Alloy ships the lines to
 #    the lake's Loki. Written, and journald restarted, only when it differs.
-# 3. The binaries in /usr/local/bin; aws_signing_helper checked by SHA-256;
+#    The server's own operating-system updates are not the platform's
+#    (decision 0031, amended 2026-12-10): its IT keeps them with its own
+#    process; install.sh changes nothing in apt beyond installing Docker with
+#    --install-docker. `qd doctor` reports, as warnings for IT, a reboot or
+#    security updates pending and a Docker engine below the supported one.
+#    --security-updates (from before) is accepted and ignored.
+# 3. The binaries: the agent in /var/lib/quality-data/agent (where it
+#    replaces itself with the agent a platform version ships, its unit's
+#    guard in /usr/local/lib/quality-data putting the previous one back when
+#    a new one does not start), linked from /usr/local/bin; aws_signing_helper
+#    in /usr/local/bin checked by SHA-256;
 #    qd, the short name a person types, a link to quality-data-agent. Any
 #    other qd already there is refused (exit 2) before anything changes.
 # 4. The enrolment: the agent (`qd enrol`) makes the key and the request;
@@ -59,7 +101,9 @@
 #    (self-signed before), which the joining machines and the modules'
 #    OIDC clients trust through that CA; `acme` is Let's Encrypt by
 #    HTTP-01 (public DNS for --domain, port 80 open), and needs
-#    --acme-email, its contact. A run with other values changes only those
+#    --acme-email, its contact. Its default certificate (certs/local.crt) then
+#    names no domain of the installation (default.invalid): Traefik asks
+#    Let's Encrypt only for a domain none of its certificates names. A run with other values changes only those
 #    lines of an existing .env. QD_CORE_ADDRESS is this server's address
 #    on the network the joined machines reach it by (--address, IPv4 or
 #    IPv6); without --address an existing .env's is kept, and with none
@@ -80,17 +124,26 @@
 #    the agent's install.json says the version is prepared, every one-shot
 #    whose output is missing (ca/ca.crt, machine/machine.pem, internal/'s
 #    two files once the updater's certificate is there) runs, in order.
-# 8. The agent's systemd unit, enabled.
+# 8. The agent's systemd unit, enabled; restarted when it or the agent
+#    given with --agent changed.
 # 9. With --admin-email, once installed (this run or an earlier one): the
 #    core's `server admin-access` (core decision 0086) creates that first
 #    administrator, pending, and its one-time link to choose the password
-#    is printed here, to this terminal only: no password exists, nothing
-#    is written to a file. Run again while the account is still pending, it
-#    prints a new link (decision 0007 point 2).
+#    is printed here, to this terminal only: no password exists, the link
+#    is written to no file. Only once: a run after the link was printed
+#    (`$VAR/updater/admin-link-printed`, which holds no link) prints none,
+#    so running this again (another option changed) does not replace the
+#    link already handed out (load test 2026-12-09, finding 12); `qd
+#    admin-link ADDRESS` asks for a new one, as --admin-link here does.
 # 10. With --timezone, once installed: the platform's time zone (an IANA
 #    name, America/Bogota or UTC) set with the core's `server timezone set`
 #    (core decision 0079); the core checks the name. Without it the platform
 #    stays on UTC, or on what was set before (decision 0007 point 5).
+#
+# --restore-from KIT [--restore-name NAME] (decision 0034): a new server
+# made the installation of the recovery kit KIT (`qd backup kit` of the lost
+# master) from its newest copy in the lake (or NAME), at the copy's version,
+# with the lost master's machine name, domain and address (step 5b).
 #
 # A server whose agent.toml names another installation is refused (exit 2)
 # before anything changes: it is reinstalled, not taken over.
@@ -124,6 +177,7 @@ while (($#)); do
   case "$1" in
   -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
   --install-docker) A[install-docker]=yes; shift ;;
+  --admin-link) A[admin-link]=yes; shift ;;
   --*) [[ $# -ge 2 ]] || die "$1 needs a value"; A[${1#--}]="$2"; GIVEN[${1#--}]=yes; shift 2 ;;
   *) die "unexpected argument $1" ;;
   esac
@@ -134,11 +188,20 @@ for k in "${!A[@]}"; do
   case "$k" in
   code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
-    version | updater-name | address | \
-    install-docker | admin-email | timezone | root) ;;
+    version | updater-name | address | helper-image | security-updates | \
+    install-docker | admin-email | admin-link | timezone | root | \
+    origin-url | origin-auth | origin-endpoint | origin-ca-file | access-key-file | \
+    registry | registry-auth | registry-username | registry-password-file | \
+    restore-from | restore-name) ;;
   *) die "unknown option --$k" ;;
   esac
 done
+[[ -z "${A[security-updates]+x}" ]] ||
+  say "--security-updates is no longer used and is ignored: the server's OS updates are its IT's (qd doctor warns when some are pending)"
+[[ -z "${A[restore-from]:-}" || -f "${A[restore-from]}" ]] || die "--restore-from ${A[restore-from]} does not exist"
+[[ -z "${A[restore-name]:-}" || -n "${A[restore-from]:-}" ]] || die "--restore-name goes with --restore-from"
+[[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
+  die "--helper-image must be REPO@sha256:<64 hex>"
 # The installation code: the agent decodes it (one parser, in Rust), and
 # its key=value lines fill the options it carries.
 declare -A CODE=()
@@ -160,7 +223,46 @@ if [[ -n "${A[code]:-}" ]]; then
   done <<<"$lines"
   [[ -n "${CODE[index_key_sha256]:-}" ]] || die "the agent read no index key from --code"
 fi
-for k in installation bucket trust-anchor-arn profile-arn role-arn domain machine-name; do
+# The origin: [aws] (--bucket and the ARNs) or [origin] (--origin-url).
+if [[ -n "${A[origin-url]:-}" ]]; then
+  [[ -z "${A[bucket]:-}" ]] || die "--bucket and --origin-url name the origin twice: give one (s3://BUCKET[/prefix])"
+  [[ -n "${A[origin-auth]:-}" ]] || die "--origin-url needs --origin-auth (--help)"
+  case "${A[origin-url]}" in
+  s3://*) [[ "${A[origin-auth]}" =~ ^(roles-anywhere|access-key|none)$ ]] ||
+    die "--origin-auth of an s3:// origin is roles-anywhere, access-key or none" ;;
+  https://*) [[ "${A[origin-auth]}" =~ ^(mtls|none)$ ]] ||
+    die "--origin-auth of an https:// origin is mtls or none" ;;
+  *) die "--origin-url is s3://BUCKET[/prefix] or https://HOST[:PORT]/PATH" ;;
+  esac
+  if [[ "${A[origin-auth]}" == roles-anywhere ]]; then
+    ORIGIN_REQUIRED=(trust-anchor-arn profile-arn role-arn)
+  else
+    for k in trust-anchor-arn profile-arn role-arn; do
+      [[ -z "${A[$k]:-}" ]] || die "--$k is for --origin-auth roles-anywhere only"
+    done
+    ORIGIN_REQUIRED=(registry)
+  fi
+  [[ "${A[origin-auth]}" == roles-anywhere || -z "${A[signing-helper]:-}" ]] ||
+    die "--signing-helper is for --origin-auth roles-anywhere only"
+  [[ "${A[origin-auth]}" != access-key || -n "${A[access-key-file]:-}" ]] ||
+    die "--origin-auth access-key needs --access-key-file"
+  if [[ "${A[registry-auth]:-}" == basic ]]; then
+    [[ -n "${A[registry-username]:-}" && -n "${A[registry-password-file]:-}" ]] ||
+      die "--registry-auth basic needs --registry-username and --registry-password-file"
+  fi
+  for k in access-key-file registry-password-file origin-ca-file; do
+    [[ -z "${A[$k]:-}" || -f "${A[$k]}" ]] || die "--$k ${A[$k]} does not exist"
+  done
+  for k in origin-url origin-endpoint registry registry-auth registry-username region; do
+    [[ "${A[$k]:-}" != *[\"\\]* ]] || die "--$k holds a quote or a backslash"
+  done
+else
+  for k in origin-auth origin-endpoint origin-ca-file access-key-file registry registry-auth registry-username registry-password-file; do
+    [[ -z "${A[$k]:-}" ]] || die "--$k goes with --origin-url (--help)"
+  done
+  ORIGIN_REQUIRED=(bucket trust-anchor-arn profile-arn role-arn)
+fi
+for k in installation "${ORIGIN_REQUIRED[@]}" domain machine-name; do
   [[ -n "${A[$k]:-}" ]] || die "--$k is required (--help)"
 done
 [[ "${A[channel]}" =~ ^(stable|patch)$ ]] || die "--channel is stable or patch"
@@ -239,8 +341,10 @@ fi
 # of the default route, said so; never left empty (the core would hand the
 # joined machines no QD_CORE_ADDR).
 kept_address=""
+given_address="${A[address]:-}"
 [[ ! -f "$MOD/.env" ]] || kept_address="$(sed -n 's/^QD_CORE_ADDRESS=//p' "$MOD/.env" | tail -1)"
-if [[ -z "${A[address]:-}" && -z "$kept_address" ]]; then
+# With --restore-from the copy's .env names it (step 5b).
+if [[ -z "${A[address]:-}" && -z "$kept_address" && -z "${A[restore-from]:-}" ]]; then
   A[address]="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" || true
   is_address "${A[address]}" ||
     die "no --address and no default route to take this server's address from: give --address IP, its address on the network the joined machines reach it by"
@@ -340,13 +444,47 @@ put_bin() { # put_bin SOURCE NAME
   fi
   [[ -x "$BIN/$2" ]] || die "$2 is not installed: give --${3:-$2}"
 }
-put_bin "${A[agent]:-}" quality-data-agent agent
+# The agent runs from /var/lib/quality-data/agent, where it can replace
+# itself with the agent a platform version ships (gap 6);
+# /usr/local/bin/quality-data-agent is a link to it. An agent installed
+# before (a file in /usr/local/bin) is moved there. Its unit's guard puts
+# the previous agent back when a new one does not start.
+put_agent() {
+  local home="$VAR/agent" link="$BIN/quality-data-agent" src="${A[agent]:-}"
+  mkdir -p "$home" && chmod 0755 "$home"
+  if [[ -z "$src" && -f "$link" && ! -L "$link" ]]; then src="$link"; fi
+  if [[ -n "$src" ]]; then
+    [[ -f "$src" ]] || die "$src does not exist"
+    if ! cmp -s "$src" "$home/quality-data-agent"; then
+      # Another agent where one ran (here or, before, in /usr/local/bin):
+      # the running service is restarted into it.
+      if [[ -n "${A[agent]:-}" ]] && [[ -e "$home/quality-data-agent" || -f "$link" && ! -L "$link" ]]; then
+        AGENT_CHANGED=yes
+      fi
+      install -m 0755 "$src" "$home/quality-data-agent.new" && mv -f "$home/quality-data-agent.new" "$home/quality-data-agent"
+    fi
+    # Put by hand: a release agent's trial in course is over.
+    rm -f "$home/pending"
+  fi
+  [[ -x "$home/quality-data-agent" ]] || die "quality-data-agent is not installed: give --agent"
+  if [[ "$(readlink "$link" 2>/dev/null)" != ../../../var/lib/quality-data/agent/quality-data-agent ]]; then
+    ln -sfn ../../../var/lib/quality-data/agent/quality-data-agent "$link.new" && mv -Tf "$link.new" "$link"
+  fi
+  install -D -m 0755 "$HERE/systemd/quality-data-agent-guard" "$ROOT/usr/local/lib/quality-data/quality-data-agent-guard"
+}
+put_agent
 for old in qsdk quality-sdk; do
   [[ ! -e "$BIN/$old" ]] || say "$BIN/$old is no longer used on a server (the agent enrols it): it may be deleted"
 done
 [[ -L "$BIN/qd" ]] || ln -s quality-data-agent "$BIN/qd"
 helper="${A[signing-helper]:-}"
-if [[ -z "$helper" && ! -x "$BIN/aws_signing_helper" ]]; then
+# Roles Anywhere's helper: for an origin read with it only (an [aws] one, or
+# --origin-auth roles-anywhere; one already installed is kept).
+ROLES_ANYWHERE=yes
+[[ -z "${A[origin-url]:-}" || "${A[origin-auth]}" == roles-anywhere ]] || ROLES_ANYWHERE=
+if [[ -z "$ROLES_ANYWHERE" ]]; then
+  [[ -z "$helper" ]] || die "--signing-helper is for --origin-auth roles-anywhere only"
+elif [[ -z "$helper" && ! -x "$BIN/aws_signing_helper" ]]; then
   helper="$(mktemp)"
   curl -fsSL --proto '=https' "$HELPER_URL" -o "$helper" || fail "could not download aws_signing_helper"
 fi
@@ -358,7 +496,16 @@ fi
 
 # --- 4. The enrolment ---------------------------------------------------------------
 
-if [[ -n "${A[index-key]:-}" ]]; then
+# The release origin moved since the install (decision 0032: the agent
+# followed a signed move, or `qd origin set`): agent.toml's origin ([aws],
+# or [origin] and its subtables), its secrets' files and the pinned key are
+# the agent's now, kept over what this run was given.
+ORIGIN_MOVED=
+if [[ -f "$ETC/origin/state.json" && -f "$ETC/agent.toml" ]] && grep -q '"moved": {' "$ETC/origin/state.json"; then
+  ORIGIN_MOVED=yes
+  echo "note: the release origin moved since the install (qd origin show): agent.toml's origin and the pinned index key are kept" >&2
+fi
+if [[ -n "${A[index-key]:-}" && -z "$ORIGIN_MOVED" ]]; then
   [[ -f "${A[index-key]}" ]] || die "${A[index-key]} does not exist"
   install -m 0644 "${A[index-key]}" "$ETC/index-key.pem"
 fi
@@ -379,22 +526,121 @@ fi
 
 # --- 5. agent.toml ---------------------------------------------------------------
 
+# The origin's tables: [aws] as decision 0003 wrote it, or [origin].
+origin_tables() {
+  if [[ -z "${A[origin-url]:-}" ]]; then
+    printf '[aws]\nregion = "%s"\nbucket = "%s"\ntrust_anchor_arn = "%s"\nprofile_arn = "%s"\nrole_arn = "%s"\n' \
+      "${A[region]}" "${A[bucket]}" "${A[trust-anchor-arn]}" "${A[profile-arn]}" "${A[role-arn]}"
+    return
+  fi
+  printf '[origin]\nurl = "%s"\nauth = "%s"\n' "${A[origin-url]}" "${A[origin-auth]}"
+  [[ -z "${A[registry]:-}" ]] || printf 'registry = "%s"\n' "${A[registry]}"
+  [[ -z "${A[registry-auth]:-}" ]] || printf 'registry_auth = "%s"\n' "${A[registry-auth]}"
+  [[ -z "${A[registry-username]:-}" ]] || printf 'registry_username = "%s"\n' "${A[registry-username]}"
+  if [[ "${A[origin-url]}" == s3://* ]]; then
+    printf 'region = "%s"\n' "${A[region]}"
+    [[ -z "${A[origin-endpoint]:-}" ]] || printf 'endpoint = "%s"\n' "${A[origin-endpoint]}"
+  fi
+  [[ -z "${A[origin-ca-file]:-}" ]] || printf 'ca_file = "%s"\n' "$ETC/origin/ca.pem"
+  if [[ "${A[origin-auth]}" == roles-anywhere ]]; then
+    printf '\n[origin.roles_anywhere]\ntrust_anchor_arn = "%s"\nprofile_arn = "%s"\nrole_arn = "%s"\n' \
+      "${A[trust-anchor-arn]}" "${A[profile-arn]}" "${A[role-arn]}"
+  fi
+}
+if [[ -n "$ORIGIN_MOVED" ]]; then
+  # The origin the agent wrote: every line of [aws], [origin], [origin.*].
+  origin_text="$(awk '/^\[/ { keep = ($0 ~ /^\[(aws|origin)\]/ || $0 ~ /^\[origin\./) } keep' "$ETC/agent.toml")"
+  grep -Eq '^\[(aws|origin)\]' <<<"$origin_text" || die "agent.toml names no origin: check it (qd origin show)"
+else
+  origin_text="$(origin_tables)"
+  # The secrets, 0600 root's, beside agent.toml; the CA the origin is
+  # checked with.
+  mkdir -p "$ETC/origin" && chmod 0700 "$ETC/origin"
+  [[ -z "${A[access-key-file]:-}" ]] || install -m 0600 "${A[access-key-file]}" "$ETC/origin/access-key"
+  [[ -z "${A[registry-password-file]:-}" ]] || install -m 0600 "${A[registry-password-file]}" "$ETC/origin/registry-password"
+  [[ -z "${A[origin-ca-file]:-}" ]] || install -m 0644 "${A[origin-ca-file]}" "$ETC/origin/ca.pem"
+fi
 cat >"$ETC/agent.toml.new" <<EOF
 installation = "${A[installation]}"
 channel = "${A[channel]}"
 
-[aws]
-region = "${A[region]}"
-bucket = "${A[bucket]}"
-trust_anchor_arn = "${A[trust-anchor-arn]}"
-profile_arn = "${A[profile-arn]}"
-role_arn = "${A[role-arn]}"
+$origin_text
 
 [api]
 url = "https://${A[machine-name]}/api"
 connect = "127.0.0.1:443"
 EOF
-chmod 0644 "$ETC/agent.toml.new" && mv -f "$ETC/agent.toml.new" "$ETC/agent.toml"
+# The helper image: --helper-image, else the one an earlier run wrote. A TOML
+# root key, so it goes before the first table.
+helper_image="${A[helper-image]:-}"
+if [[ -z "$helper_image" && -f "$ETC/agent.toml" ]]; then
+  helper_image="$(sed -n 's/^helper_image = "\(.*\)"$/\1/p' "$ETC/agent.toml" | head -1)"
+fi
+if [[ -n "$helper_image" ]]; then
+  sed -i "/^channel = /a helper_image = \"$helper_image\"" "$ETC/agent.toml.new"
+fi
+chmod 0644 "$ETC/agent.toml.new"
+# The agent reads it before it stays (one parser, in Rust).
+[[ ! -f "$ETC/agent.toml" ]] || cp -p "$ETC/agent.toml" "$ETC/agent.toml.before"
+mv -f "$ETC/agent.toml.new" "$ETC/agent.toml"
+if ! "${AGENT[@]}" config >/dev/null; then
+  if [[ -f "$ETC/agent.toml.before" ]]; then mv -f "$ETC/agent.toml.before" "$ETC/agent.toml"; fi
+  die "the agent refuses the agent.toml these options make (see above)"
+fi
+rm -f "$ETC/agent.toml.before"
+
+# --- 5b. A new server restored from a recovery kit (decision 0034) ----------------
+
+# With --restore-from KIT (`qd backup kit` of the lost master), this server
+# becomes that installation again instead of a new one: the kit's key, lake
+# target and certificate are taken (`qd backup kit import`), the newest
+# copy in the lake (or --restore-name NAME) is read back and checked, and
+# the installation's files are put in place before anything else is made
+# (`qd restore --from-remote … --stage`): every module's .env and secrets,
+# the core's CA and the web's certificate. The version installed is the
+# copy's. After prepare, once PostgreSQL is started, the modules' volumes,
+# the roles and the databases are restored (`--databases`) before the core
+# first starts; once installed, `--finish`. The joined machines (the lake,
+# the workers) then reach a core with the CA and the records they know: this
+# server must have the lost one's machine name and domain. Its address is
+# the copy's unless --address gives another: once the core runs and before
+# the modules are provisioned, `--moved` prints, for each joined machine,
+# the `qd-node repoint ADDRESS` to run there, and the install stops (exit
+# 12) until it is run again. The
+# agent's certificate is signed again by the restored CA; the kit's (the
+# lost master's) is revoked (`updater-certificate --revoke`), and the
+# backups' lake secret made anew: the kit must be exported again.
+RESTORING="$VAR/offsite/restoring.json"
+RESTORED=""
+kit_value() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$VAR/offsite/kit.json" 2>/dev/null | head -1; }
+if [[ -n "${A[restore-from]:-}" && ! -f "$RESTORING" ]]; then
+  [[ ! -f "$VAR/updater/installed.json" ]] ||
+    die "--restore-from is for a new server: this one is installed (qd restore --from-remote NAME restores it)"
+  say "the recovery kit: the backup key, the lake's target and the certificate it is reached with"
+  "${AGENT[@]}" backup kit import "${A[restore-from]}" || die "the recovery kit was refused (see above)"
+  [[ "$(kit_value machine_name)" == "${A[machine-name]}" ]] ||
+    die "the kit is of the machine $(kit_value machine_name), not --machine-name ${A[machine-name]}: the joined machines know the master by that name"
+  [[ "$(kit_value domain)" == "${A[domain]}" ]] ||
+    die "the kit is of the domain $(kit_value domain), not --domain ${A[domain]}"
+  say "the copy read back from the lake and checked; the installation's files put in place"
+  "${AGENT[@]}" restore --from-remote "${A[restore-name]:-latest}" --stage ||
+    fail "the copy could not be read back (see above); run this again to try again"
+fi
+if [[ -f "$RESTORING" ]]; then
+  RESTORED=yes
+  # The copy's .env names the lost master's address, the one its joined
+  # machines reach: kept unless --address was given.
+  if [[ -z "$given_address" && -f "$MOD/.env" ]]; then
+    restored_address="$(sed -n 's/^QD_CORE_ADDRESS=//p' "$MOD/.env" | tail -1)"
+    [[ -z "$restored_address" ]] || A[address]="$restored_address"
+  fi
+  rv="$(sed -n 's/.*"platform" *: *"\([^"]*\)".*/\1/p' "$RESTORING" | head -1)"
+  [[ -n "$rv" ]] || fail "$RESTORING names no version"
+  [[ -z "${A[version]:-}" || "${A[version]}" == "$rv" ]] ||
+    die "--version ${A[version]}: the copy is of $rv (drop --version)"
+  A[version]=$rv
+  say "restoring a copy of platform $rv"
+fi
 
 # --- 6. The core's files beside its versions --------------------------------------
 
@@ -505,6 +751,24 @@ if [[ -n "${A[tls-cert]:-}" ]]; then
     mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
     CERT_CHANGED=yes
   fi
+elif [[ "$TLS_MODE" == acme ]]; then
+  # Let's Encrypt: Traefik's resolver asks for a domain's certificate only
+  # when no certificate Traefik holds names it, its default certificate
+  # included ("No ACME certificate generation required"). So in this mode the
+  # default certificate (what a request without SNI gets) names no domain of
+  # the installation: one naming the app domain, from an earlier file mode or
+  # the first run, is replaced.
+  if [[ ! -f "$MOD/certs/local.crt" ]] ||
+    openssl x509 -in "$MOD/certs/local.crt" -noout -ext subjectAltName 2>/dev/null | grep -qF "DNS:${A[domain]}"; then
+    [[ ! -f "$MOD/certs/local.crt" ]] || CERT_CHANGED=yes
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+      -subj "/CN=default.invalid" -addext "subjectAltName=DNS:default.invalid" \
+      -keyout "$MOD/certs/.local.key.new" -out "$MOD/certs/.local.crt.new" 2>/dev/null
+    chmod 0644 "$MOD/certs/.local.crt.new"
+    chmod 0600 "$MOD/certs/.local.key.new"
+    mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
+    mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
+  fi
 elif [[ ! -f "$MOD/certs/local.crt" ]]; then
   # Traefik's default certificate, self-signed, until the customer's.
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
@@ -541,6 +805,11 @@ first_start() {
   [[ ! -s "$MOD/machine/machine.pem" ]] || return 0
   say "up -d postgres, without waiting"
   pkg up --detach --no-build postgres
+  if [[ -f "$RESTORING" ]]; then
+    say "the copy's volumes, roles and databases (before the core first starts)"
+    "${AGENT[@]}" restore --from-remote --databases ||
+      fail "the copy's databases were not restored (see above); run this again to resume"
+  fi
   say "app-machine"
   local try
   for try in $(seq 30); do
@@ -579,8 +848,30 @@ web_certificate() {
 }
 certificates() {
   say "updater-certificate"
-  oneshot updater-certificate --name "${A[updater-name]}" --dir /run/qd-updater
+  local revoke=()
+  # A restore: the lost master's agent certificate (the kit's) revoked.
+  if [[ -n "$RESTORED" ]]; then
+    local old
+    old="$(kit_value certificate_serial)"
+    [[ -z "$old" ]] || revoke=(--revoke "$old")
+  fi
+  oneshot updater-certificate --name "${A[updater-name]}" --dir /run/qd-updater "${revoke[@]}"
   internal_files
+  ask_repoint
+}
+# A restore on another address: the joined machines pointed at it before
+# the modules are provisioned (the lake's services reach the core by the
+# master's names). Asked once, when the agent's certificate is there (right
+# after it is issued, or on a run that resumes); the next run goes on.
+ask_repoint() {
+  [[ -n "$RESTORED" && -s "$ETC/internal/certificate.pem" ]] || return 0
+  local moved
+  moved="$("${AGENT[@]}" restore --from-remote --moved)" ||
+    fail "the joined machines could not be listed (see above); run this again to resume"
+  [[ -n "$moved" ]] || return 0
+  printf '%s\n' "$moved"
+  say "run that on each joined machine, then run this install again: it resumes where it stopped"
+  exit 12
 }
 internal_files() {
   local f
@@ -622,6 +913,7 @@ if [[ -f "$VAR/updater/installed.json" && ! -f "$VAR/updater/install.json" ]]; t
   fi
 else
   catch_up
+  ask_repoint
   args=(install)
   [[ -z "${A[version]:-}" ]] || args+=(--version "${A[version]}")
   for _ in 1 2 3 4; do
@@ -636,10 +928,18 @@ else
   done
   ((rc == 0)) || fail "quality-data-agent install did not finish"
 fi
+if [[ -f "$RESTORING" ]]; then
+  "${AGENT[@]}" restore --from-remote --finish || fail "the restore's last step failed (see above)"
+fi
 
 # --- 8. The agent's unit -------------------------------------------------------------
 
-install -m 0644 "$HERE/systemd/quality-data-agent.service" "$ROOT/etc/systemd/system/quality-data-agent.service"
+UNIT="$ROOT/etc/systemd/system/quality-data-agent.service"
+# A new unit or a new agent binary given here: the running agent is
+# restarted into them.
+if [[ -f "$UNIT" ]] && ! cmp -s "$HERE/systemd/quality-data-agent.service" "$UNIT"; then AGENT_CHANGED=yes; fi
+install -m 0644 "$HERE/systemd/quality-data-agent.service" "$UNIT"
+[[ -z "${AGENT_CHANGED:-}" ]] || RESTART_AGENT="${RESTART_AGENT:-yes}"
 if [[ -n "$ROOT" ]]; then
   say "under --root: systemctl enable --now quality-data-agent not run"
   [[ -z "${RESTART_AGENT:-}" ]] || say "under --root: systemctl restart quality-data-agent not run"
@@ -652,12 +952,28 @@ else
   fi
 fi
 
+# The master's part of the lake's DRBD (core decision 0109): the agent leaves
+# what to do in /var/lib/quality-data/lake-drbd, these run it as root.
+for u in qd-lake-tiebreaker.service qd-lake-tiebreaker.path qd-lake-tiebreaker.timer; do
+  install -m 0644 "$HERE/systemd/$u" "$ROOT/etc/systemd/system/$u"
+done
+if [[ -z "$ROOT" ]]; then
+  systemctl daemon-reload
+  systemctl enable --now qd-lake-tiebreaker.path qd-lake-tiebreaker.timer
+fi
+
 # --- 9. The first administrator ------------------------------------------------------
 
-if [[ -n "${A[admin-email]:-}" ]]; then
+ADMIN_PRINTED="$VAR/updater/admin-link-printed"
+if [[ -n "$RESTORED" ]]; then
+  say "restored: the administrators are the copy's; no link made (qd admin-link ADDRESS makes one)"
+elif [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
+  say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"
+elif [[ -n "${A[admin-email]:-}" ]]; then
   say "the administrator's link to choose the password (core's server admin-access):"
   pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}" ||
     fail "server admin-access failed: this core version may not have it"
+  : >"$ADMIN_PRINTED"
 else
   say "no --admin-email: run this again with --admin-email ADDRESS for the first administrator's link"
 fi

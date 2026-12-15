@@ -9,6 +9,14 @@
 #   tools/dev/platform.sh up --floci [--no-install]   # the release path against Floci (README)
 #   tools/dev/platform.sh floci-release [VERSION]     # a version made from the checkouts, for Floci
 #   tools/dev/platform.sh floci-publish [VERSION]     # that version's images to Floci's ECR, published
+#   tools/dev/platform.sh floci-withdraw VERSION [REASON] [--purge]   # withdrawn from Floci's index
+#   tools/dev/platform.sh floci-support VERSION YYYY-MM-DD|none       # its last supported day
+#   tools/dev/platform.sh floci-publish-second [--same-key] [VERSION] # a published version at a second origin
+#   tools/dev/platform.sh floci-move [--same-key] [--cancel]          # the move to it announced (or taken back)
+#   tools/dev/platform.sh https-origin-up | https-origin-down [--purge]  # an origin over HTTPS (nginx) and
+#                                                     # a TLS registry (registry:2), beside Floci
+#   tools/dev/platform.sh https-origin-publish [VERSION]  # a version Floci has, published there too
+#   tools/dev/platform.sh https-origin-move [--mtls] [--cancel]  # the move from Floci to it announced
 #   tools/dev/platform.sh reload MODULE [--no-build] [--full]
 #   tools/dev/platform.sh core-update --core-checkout DIR   # the running core on that checkout's images
 #   tools/dev/platform.sh config init OWNER/REPO | apply ARCHIVE --sums SHA256SUMS [--dry-run] | status | round
@@ -51,6 +59,8 @@ WORK="$DEV"
 . "$HERE/lib/floci.sh"
 # shellcheck source=tools/dev/lib/floci_release.sh
 . "$HERE/lib/floci_release.sh"
+# shellcheck source=tools/dev/lib/https_origin.sh
+. "$HERE/lib/https_origin.sh"
 WORKER=qd-dev-trino-1
 R="$DEV/root"
 CORE="$R/opt/quality-data/core"
@@ -635,6 +645,7 @@ cmd_down() {
   [ -f "$CORE/current/compose.yml" ] && core_down
   docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" "$CN-dolt" >/dev/null 2>&1
   floci_down purge
+  cmd_https_origin_down --purge >/dev/null
   docker network rm "$DBNET" "$CATNET" "$EDGE" "$CN-net" >/dev/null 2>&1
   # The build caches (qd-dev-cargo, qd-dev-target-*) stay: docker volume rm them to free the disk.
   docker volume ls -q | grep -E '^qd-dev-' | grep -v -E '^qd-dev-(cargo|target-)' |
@@ -651,11 +662,19 @@ case "${1:-}" in
   config) shift; cmd_config "$@" ;;
   floci-release) shift; cmd_floci_release "$@" ;;
   floci-publish) shift; cmd_floci_publish "$@" ;;
+  floci-withdraw) shift; cmd_floci_withdraw "$@" ;;
+  floci-support) shift; cmd_floci_support "$@" ;;
+  floci-publish-second) shift; cmd_floci_publish_second "$@" ;;
+  floci-move) shift; cmd_floci_move "$@" ;;
+  https-origin-up) cmd_https_origin_up ;;
+  https-origin-publish) shift; cmd_https_origin_publish "$@" ;;
+  https-origin-move) shift; cmd_https_origin_move "$@" ;;
+  https-origin-down) shift; cmd_https_origin_down "$@" ;;
   status) cmd_status ;;
   renew) shift; [ -f "$STATE" ] || die "no platform: up first"; renew_stand_ins "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
   refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand
   down) shift; cmd_down "$@" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

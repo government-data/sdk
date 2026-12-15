@@ -217,6 +217,42 @@ fn requirements(m: &Manifest, installed: &[Manifest]) -> Result<Warnings, String
     }
 }
 
+/// Refused while an approved joined machine holds one of `m`'s roles: its
+/// services run there, and the machine would keep a role whose module the
+/// core no longer knows. The machine is retired first (Settings →
+/// Machines). A core without `role-rollout` cannot say (not asked); one
+/// that does not answer refuses it ("when in doubt, keep it").
+fn held_by_machines(p: &dyn Provision, m: &Manifest) -> Result<(), String> {
+    let roles: Vec<&str> = m
+        .topology
+        .as_ref()
+        .map(|t| t.roles.iter().map(|r| r.name.as_str()).collect())
+        .unwrap_or_default();
+    if roles.is_empty() {
+        return Ok(());
+    }
+    let machines = p.approved_machines().map_err(|e| {
+        format!(
+            "not removed: which machines hold {}'s roles could not be asked ({e}); try again",
+            m.name
+        )
+    })?;
+    let held: Vec<String> = machines
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, role)| roles.contains(&role.as_str()))
+        .map(|(name, role)| format!("{name} ({role})"))
+        .collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "not removed: {} runs on the approved machines {}: retire them first",
+        m.name,
+        held.join(", ")
+    ))
+}
+
 /// Remove `module`, keeping its data, its secrets, its role and its
 /// databases; its clients disabled and its role without `LOGIN`. An `add`
 /// that stopped is undone as far as it went.
@@ -251,6 +287,9 @@ pub fn remove(host: &dyn ModuleHost, module: &str) -> Result<Warnings, String> {
         return Err(format!("not removed: {}", refused.join("; ")));
     }
     let manifest = host.manifest(module)?;
+    if let Some(m) = &manifest {
+        held_by_machines(p, m)?;
+    }
     if is_installed {
         removal::check(host, module, manifest.as_ref(), &manifests)?;
     }
