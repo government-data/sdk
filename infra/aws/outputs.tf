@@ -47,3 +47,13 @@ output "module_publish_role_arns" {
   description = "Per module, the role its repository's CI assumes on a v* tag to push its images (repository variable AWS_PUBLISH_ROLE)."
   value       = { for m, r in aws_iam_role.module_publish : m => r.arn }
 }
+
+output "audit_trail" {
+  description = "The account's CloudTrail trail (management events, every region) and its log bucket."
+  value       = { trail = aws_cloudtrail.management.arn, bucket = aws_s3_bucket.audit.bucket }
+}
+
+output "budget" {
+  description = "The monthly cost budget's name."
+  value       = aws_budgets_budget.monthly.name
+}

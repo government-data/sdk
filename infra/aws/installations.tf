@@ -63,7 +63,7 @@ data "aws_iam_policy_document" "installation" {
   statement {
     sid       = "ReadIndexAndPackages"
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.releases.arn}/index/*", "${aws_s3_bucket.releases.arn}/packages/*"]
+    resources = ["${aws_s3_bucket.releases.arn}/index/*", "${aws_s3_bucket.releases.arn}/packages/*", "${aws_s3_bucket.releases.arn}/agents/*"]
   }
   # Each installation writes only under its own id: one cannot report for
   # another, nor read anyone's reports.

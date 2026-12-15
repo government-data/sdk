@@ -7,31 +7,56 @@ guide (decision 0010, `site.tf`; the hosted zone itself is only read). It lives 
 in the same account with the `quality-data` prefix and reads, never creates, the
 GitHub OIDC provider they share.
 
-## Apply (a person, once)
+## The state
+
+Remote, in S3 (`versions.tf`): bucket `quality-data-terraform-state-<account>`,
+versioned, encrypted, public access blocked, HTTPS only, locked by S3's own
+lock file (`use_lockfile`, Terraform >= 1.10; no DynamoDB table). A person
+makes the bucket once, before the first `init`:
+
+```bash
+B=quality-data-terraform-state-$(aws sts get-caller-identity --query Account --output text)
+aws s3api create-bucket --bucket $B --region us-east-1
+aws s3api put-bucket-versioning --bucket $B --versioning-configuration Status=Enabled
+aws s3api put-public-access-block --bucket $B --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-ownership-controls --bucket $B --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]'
+aws s3api put-bucket-encryption --bucket $B --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+aws s3api put-bucket-policy --bucket $B --policy '{"Version":"2012-10-17","Statement":[{"Sid":"HttpsOnly","Effect":"Deny","Principal":"*","Action":"s3:*","Resource":["arn:aws:s3:::'$B'","arn:aws:s3:::'$B'/*"],"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}'
+```
+
+## Apply (a person)
 
 ```bash
 cd infra/aws
 cat > terraform.tfvars <<'EOF'
-github_repo             = "owner/sdk"
+github_repo             = "government-data/sdk"
+github_ids              = { owner = 359174349, repo = 1465501850 }
 site_pages_verification = "..."   # see "The user guide's DNS" below
+index_signers           = []      # principal ARNs of people who sign the index (signing.tf)
+budget_emails           = ["..."] # who the monthly budget alarm writes to (budget.tf)
 installations_ca_pem = <<PEM
 -----BEGIN CERTIFICATE-----
 ...the installations' CA certificate (its key stays offline)...
 -----END CERTIFICATE-----
 PEM
 EOF
-AWS_PROFILE=orquestador terraform init
-AWS_PROFILE=orquestador terraform plan -out core.plan
-AWS_PROFILE=orquestador terraform apply core.plan
+terraform init
+terraform plan -out core.plan
+terraform apply core.plan
 ```
 
-The state is local until the remote one exists (decision 0001, Open); it holds
-no secret, but keep a copy.
+Besides the release side it makes the account's CloudTrail trail of
+management events (`audit.tf`) and a monthly cost budget (`budget.tf`).
+The index key's policy (`signing.tf`) lets the account administer the key
+but lets only the publish role and the ARNs in `index_signers` sign.
 
 ## A module repository's CI pushes its images
 
-Each entry of `module_publishers` (by default `quality-data` →
-`government-data/core`, images `api` and `web`; `docs` → `government-data/docs`,
+Each entry of `module_publishers` (by default `core` →
+`government-data/core`, images `api` and `web`; `quality` →
+`government-data/quality-data`, image `quality`; `docs` → `government-data/docs`,
 image `web`; `lake-rustfs` → `government-data/rustfs`, image `admin`, not
 the mirrored `rustfs` and `gate`; `bi-superset` → `government-data/superset`,
 image `superset`) gets a role
@@ -48,7 +73,7 @@ Actions → Variables; an ARN is not a secret) in each module repository:
 
 ```bash
 gh variable set AWS_PUBLISH_ROLE --repo government-data/core \
-  --body "$(terraform -chdir=infra/aws output -json module_publish_role_arns | jq -r '."quality-data"')"
+  --body "$(terraform -chdir=infra/aws output -json module_publish_role_arns | jq -r .core)"
 gh variable set AWS_REGION --repo government-data/core --body us-east-1
 ```
 
