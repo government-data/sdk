@@ -20,10 +20,14 @@
 #
 # It writes quality-data-installer-VERSION.tar.gz (packaging/install.sh,
 # docker-apt.sh and the systemd units, the agent as quality-data-agent and
-# index-key.pem), the same files on their own (install.sh,
-# quality-data-agent-x86_64, index-key.pem), release-signing-key.asc,
-# SHA256SUMS of the four files and SHA256SUMS.asc, its detached armored
-# signature. The signature is then verified in an empty GnuPG home holding
+# index-key.pem), the only way to install: install.sh needs docker-apt.sh
+# and systemd/ beside it. Beside the tarball, for checking only (not a way
+# to install): quality-data-agent-x86_64 and index-key.pem, the tarball's
+# own agent and index key, so their sums can be compared without
+# extracting it. Then release-signing-key.asc, SHA256SUMS of the tarball and
+# those two files, and SHA256SUMS.asc, its detached armored signature.
+# Releases up to 1.4.0 also carried a loose install.sh, which cannot run
+# alone; it is no longer written. The signature is then verified in an empty GnuPG home holding
 # only the public key, so a release is never signed by another key. Then:
 #
 #   git tag -s vVERSION -m "Quality Data VERSION installer" && git push origin vVERSION
@@ -78,11 +82,10 @@ install -m 0644 "$index_key" "$tree/index-key.pem"
 
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$out/$name.tar.gz" "$name"
-install -m 0755 "$here/packaging/install.sh" "$out/install.sh"
 install -m 0755 "$agent" "$out/quality-data-agent-x86_64"
 install -m 0644 "$index_key" "$out/index-key.pem"
 install -m 0644 "$pubkey" "$out/release-signing-key.asc"
-(cd "$out" && sha256sum "$name.tar.gz" install.sh quality-data-agent-x86_64 index-key.pem >SHA256SUMS)
+(cd "$out" && sha256sum "$name.tar.gz" quality-data-agent-x86_64 index-key.pem >SHA256SUMS)
 
 GNUPGHOME=$QD_RELEASE_GNUPGHOME gpg --batch --yes --local-user "$key" \
   --detach-sign --armor --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
