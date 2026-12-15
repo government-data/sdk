@@ -204,10 +204,16 @@ terraform output -json > ~/.config/qsdk/aws.json
 qsdk ca init --out enrolment-ca.pem      # signed in KMS: the key never leaves it
 ```
 
-Put the `enrolment_ses_dkim` records in the domain's DNS. SES starts in
-its sandbox (200 mails a day, only to verified addresses): ask AWS for
-production access (SES console → Account dashboard → Request production
-access; a day or so) before entities register.
+When `enrolment_mail_domain` is `site_domain` or under it, phase 1 also
+writes its records in that Route 53 zone (`enrolment_mail.tf`: three DKIM
+CNAMEs, MAIL FROM `mail.<domain>` MX and SPF, DMARC `enrolment_dmarc`; new
+names only, the site's records untouched); otherwise put the outputs
+`enrolment_ses_dkim` and `enrolment_mail_records` in the domain's DNS. SES
+starts in its sandbox per account and region (200 mails a day, only to
+verified addresses): unless `aws sesv2 get-account` says
+`ProductionAccessEnabled`, ask AWS for production access (SES console →
+Account dashboard → Request production access, or `aws sesv2
+put-account-details`; a day or so) before entities register.
 
 Phase 2, the service. Build the Lambda, give Terraform the certificate:
 
