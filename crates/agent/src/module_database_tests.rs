@@ -105,7 +105,7 @@ fn the_role_and_databases_are_created_from_standard_input_only() {
     assert_eq!(sql.matches("WHERE NOT EXISTS").count(), 3);
     // The script's file is gone.
     assert!(!root
-        .join("var/lib/quality-data/updater/.module.sql")
+        .join("var/lib/government-data/updater/.module.sql")
         .exists());
     drop(ran);
     // Each run: a new salt, the same password.
@@ -173,7 +173,7 @@ fn a_failure_names_the_step_and_never_the_verifier() {
     );
     assert!(!err.contains("SCRAM") && !err.contains(PASSWORD), "{err}");
     assert!(!root
-        .join("var/lib/quality-data/updater/.module.sql")
+        .join("var/lib/government-data/updater/.module.sql")
         .exists());
     let _ = std::fs::remove_dir_all(root);
 }

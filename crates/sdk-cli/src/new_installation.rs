@@ -51,7 +51,12 @@ pub fn make(outputs_json: &str, request: &Request<'_>) -> Result<InstallationCod
             ))
     };
     let [bucket, trust_anchor_arn, profile_arn, role_arn, key_pem] = OUTPUTS.map(value);
-    let trust_anchor_arn = trust_anchor_arn?;
+    // The enrolment service's CA (decision 0035) has its own trust anchor:
+    // a code names it once Terraform made it.
+    let trust_anchor_arn = value("enrolment_trust_anchor_arn")
+        .ok()
+        .filter(|a| !a.is_empty())
+        .map_or(trust_anchor_arn, Ok)?;
     let region = trust_anchor_arn
         .split(':')
         .nth(3)

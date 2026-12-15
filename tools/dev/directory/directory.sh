@@ -90,10 +90,10 @@ status() {
   cat <<EOF
 LDAP_URL=ldaps://$IP:636        (or ldap://$IP:389 with LDAP_STARTTLS=true)
 LDAP_CA_CERT=$STATE/ca.crt
-LDAP_BIND_DN=CN=svc-qd,OU=Servicios,OU=QualityData,$BASE
+LDAP_BIND_DN=CN=svc-qd,OU=Servicios,OU=GovernmentData,$BASE
 LDAP_BIND_PASSWORD=<$SECRETS/service-password>
-LDAP_BASE_DN=OU=QualityData,$BASE
-LDAP_ADMIN_GROUPS=CN=QD-Admins,OU=Grupos,OU=QualityData,$BASE
+LDAP_BASE_DN=OU=GovernmentData,$BASE
+LDAP_ADMIN_GROUPS=CN=QD-Admins,OU=Grupos,OU=GovernmentData,$BASE
 people's password: <$SECRETS/user-password>
 EOF
 }

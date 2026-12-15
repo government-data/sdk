@@ -1,6 +1,6 @@
 //! A module's secret files (decision 0009, point 2, as V1 verified):
 //!
-//! - **The folder** `/opt/quality-data/<module>/secrets/`, owner root, mode
+//! - **The folder** `/opt/government-data/<module>/secrets/`, owner root, mode
 //!   `0700`, beside the module's `.env`, never in a version folder.
 //! - **Each file** written aside (`.<name>.tmp`, `0400`), synced, renamed,
 //!   then given to the manifest's `secrets.uid` with mode `0400`. A file
@@ -106,7 +106,7 @@ impl Secret {
     }
 }
 
-/// The modules' secret files under `/opt/quality-data`.
+/// The modules' secret files under `/opt/government-data`.
 #[derive(Debug, Clone)]
 pub struct ModuleSecrets {
     install: PathBuf,
@@ -154,7 +154,7 @@ impl ModuleSecrets {
         }
     }
 
-    /// `/opt/quality-data/<module>/secrets`.
+    /// `/opt/government-data/<module>/secrets`.
     pub fn dir(&self, module: &str) -> PathBuf {
         self.install.join(module).join("secrets")
     }

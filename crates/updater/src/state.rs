@@ -3,7 +3,7 @@
 //! halfway. It is written **before** each step that changes something, to a
 //! temporary file that is then renamed: it is never left half written.
 //!
-//! quality-data's API reads the same document (`POST /internal/report`), so
+//! government-data's API reads the same document (`POST /internal/report`), so
 //! its field and phase names are part of the protocol with the API.
 
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 mod file;
 
-/// The core's module: the one whose version quality-data answers
+/// The core's module: the one whose version government-data answers
 /// (decision 0014) and the one the state file's compatibility fields
 /// name (decision 0003).
 pub const CORE_MODULE: &str = "core";
@@ -33,7 +33,7 @@ pub struct Module {
 /// it passes them to the host.
 pub type Modules = BTreeMap<String, Module>;
 
-/// The version quality-data answers at platform `version` with `modules`:
+/// The version government-data answers at platform `version` with `modules`:
 /// its own module's, which a platform version that changes only other
 /// modules leaves as it was (decision 0014); the platform version when
 /// `modules` carries no such module. What the engine waits for after
@@ -437,7 +437,7 @@ mod tests {
             modules: modules("1.3.0"),
             packages: vec![ModulePackage {
                 module: "core".into(),
-                path: "/var/lib/quality-data/updater/packages/1.3.0.tar.gz".into(),
+                path: "/var/lib/government-data/updater/packages/1.3.0.tar.gz".into(),
             }],
             notes: String::new(),
             agent: None,
@@ -461,7 +461,7 @@ mod tests {
                     manifest: vec!["compose.yml".into()],
                 }],
             },
-            backup: "/var/lib/quality-data/backups/quality-data-1".into(),
+            backup: "/var/lib/government-data/backups/government-data-1".into(),
         };
         s.failed.push("1.2.5".into());
         s.save(&path).unwrap();

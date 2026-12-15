@@ -8,7 +8,7 @@ set -euo pipefail
 . "$(dirname "$0")/session.sh"
 echo "login: $(login)"
 mail() {
-  jq -n --arg from "qd@$DOMAIN" --arg host "$MASTER_IP" '{enabled:true, transport:"smtp", from_address:$from, from_name:"Quality Data", smtp_host:$host,
+  jq -n --arg from "qd@$DOMAIN" --arg host "$MASTER_IP" '{enabled:true, transport:"smtp", from_address:$from, from_name:"Government Data", smtp_host:$host,
     smtp_port:1025, smtp_security:"none", smtp_username:"", smtp_password:"", graph_tenant_id:"", graph_client_id:"",
     graph_client_secret:"", reset_link_minutes:0, notice_language:"es", alert_emails:["ops@pilot.test"]}' |
     qsend PUT /api/settings/mail @- -o /dev/null -w 'mail: %{http_code}\n'

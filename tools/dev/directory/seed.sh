@@ -20,15 +20,15 @@ st() { samba-tool "$@" --configfile="$CONF" >/dev/null; }
 echo "directory: seeding $BASE"
 st domain passwordsettings set --max-pwd-age=0 --history-length=0 --min-pwd-age=0
 
-st ou add "OU=QualityData,$BASE"
+st ou add "OU=GovernmentData,$BASE"
 for ou in Personas Grupos Servicios Masivo; do
-  st ou add "OU=$ou,OU=QualityData,$BASE"
+  st ou add "OU=$ou,OU=GovernmentData,$BASE"
 done
 
 person() { # sam given surname mail [more samba-tool options]
   local sam=$1 given=$2 surname=$3 mail=$4
   shift 4
-  local opts=(--userou="OU=Personas,OU=QualityData" --given-name="$given" --surname="$surname")
+  local opts=(--userou="OU=Personas,OU=GovernmentData" --given-name="$given" --surname="$surname")
   [[ -n $mail ]] && opts+=(--mail-address="$mail")
   st user create "$sam" "$PW" "${opts[@]}" "$@"
 }
@@ -57,19 +57,19 @@ person julia Julia Vencida julia@confiar.test
 # Leaves QD-Admins during the tests (the role must go at next sign-in).
 person karen Karen Exadmin karen@confiar.test
 
-st user create svc-qd "$SVC_PW" --userou="OU=Servicios,OU=QualityData" \
-  --description="Quality Data bind account"
+st user create svc-qd "$SVC_PW" --userou="OU=Servicios,OU=GovernmentData" \
+  --description="Government Data bind account"
 
 st user disable dario
 ldbmodify -H /var/lib/samba/private/sam.ldb >/dev/null <<EOF
-dn: CN=Julia Vencida,OU=Personas,OU=QualityData,$BASE
+dn: CN=Julia Vencida,OU=Personas,OU=GovernmentData,$BASE
 changetype: modify
 replace: accountExpires
 accountExpires: 129000000000000000
 EOF
 
 for g in QD-Admins QD-Stewards QD-Anidado QD-Masivo; do
-  st group add "$g" --groupou="OU=Grupos,OU=QualityData"
+  st group add "$g" --groupou="OU=Grupos,OU=GovernmentData"
 done
 st group addmembers QD-Admins ana,karen
 st group addmembers QD-Stewards carla,QD-Anidado
@@ -86,7 +86,7 @@ conf, base, dns, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 lp = LoadParm()
 lp.load(conf)
 db = SamDB(url=lp.samdb_url(), session_info=system_session(), lp=lp)
-ou = f"OU=Masivo,OU=QualityData,{base}"
+ou = f"OU=Masivo,OU=GovernmentData,{base}"
 names = []
 db.transaction_start()
 try:

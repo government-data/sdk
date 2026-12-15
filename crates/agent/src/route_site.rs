@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn unset_values_are_the_core_s_compose_defaults() {
-        let site = Site::parse("QD_MODULE_DIR=/opt/quality-data/core\n").unwrap();
+        let site = Site::parse("QD_MODULE_DIR=/opt/government-data/core\n").unwrap();
         assert_eq!(site.domain, "localhost");
         assert_eq!(site.internal, "internal.localhost");
         assert_eq!(site.resolver, "", "QD_TLS_MODE unset is file");

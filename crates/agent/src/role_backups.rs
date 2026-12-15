@@ -123,7 +123,7 @@ fn collect(
     read: impl Fn(&str) -> Result<RoleBackupAnswer, String>,
 ) -> Result<(RoleBackup, Vec<RolePiece>), String> {
     if !supported {
-        let why = "quality-data does not back up a role's volume on its machines yet";
+        let why = "government-data does not back up a role's volume on its machines yet";
         return Ok((RoleBackup::Failed(why.into()), Vec::new()));
     }
     let mut pieces = Vec::new();

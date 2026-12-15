@@ -1,5 +1,5 @@
 //! The [`Provision`] of an installation (decision 0009): the secrets
-//! adapter, the PostgreSQL adapter, quality-data's `updater/v1` and the
+//! adapter, the PostgreSQL adapter, government-data's `updater/v1` and the
 //! module's progress file.
 
 /// How often, and how many times, `module add` asks for the lake's values
@@ -27,7 +27,7 @@ pub struct Provisioner {
     secrets: ModuleSecrets,
     postgres: Postgres,
     data: crate::module_data::ModuleData,
-    /// quality-data's `updater/v1` (none: the settings name no API).
+    /// government-data's `updater/v1` (none: the settings name no API).
     api: Option<UpdaterApi>,
     outbox: Outbox,
 }
@@ -57,7 +57,7 @@ impl Provisioner {
     fn api(&self) -> Result<&UpdaterApi, String> {
         self.api.as_ref().ok_or_else(|| {
             format!(
-                "{}: no [api] url, quality-data's updater/v1",
+                "{}: no [api] url, government-data's updater/v1",
                 self.paths.config_file().display()
             )
         })
@@ -340,7 +340,7 @@ mod tests {
         };
         p.save_progress("bi", &progress).unwrap();
         assert_eq!(p.progress("bi").unwrap(), Some(progress));
-        let file = root.join("var/lib/quality-data/updater/modules/bi.json");
+        let file = root.join("var/lib/government-data/updater/modules/bi.json");
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
@@ -358,7 +358,7 @@ mod tests {
             BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
         };
         let (p, root) = provisioner("webca");
-        let core = root.join("opt/quality-data/core");
+        let core = root.join("opt/government-data/core");
         std::fs::create_dir_all(core.join("certs")).unwrap();
         std::fs::create_dir_all(core.join("ca")).unwrap();
         std::fs::write(core.join(".env"), "QD_TLS_MODE=file\n").unwrap();
@@ -396,18 +396,18 @@ mod tests {
     #[test]
     fn the_database_host_is_the_cores_server_name_and_without_an_api_the_core_fails() {
         let (p, root) = provisioner("host");
-        let env = root.join("opt/quality-data/core/.env");
+        let env = root.join("opt/government-data/core/.env");
         std::fs::create_dir_all(env.parent().unwrap()).unwrap();
         std::fs::write(
             &env,
-            "POSTGRES_DB=quality_data\nPOSTGRES_SERVER_NAME=app.qs-test.internal\n",
+            "POSTGRES_DB=government_data\nPOSTGRES_SERVER_NAME=app.qs-test.internal\n",
         )
         .unwrap();
         assert_eq!(p.database_host().unwrap(), "app.qs-test.internal");
         assert!(p.core_values().unwrap_err().contains("no INTERNAL_DOMAIN"));
         std::fs::write(
             &env,
-            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/quality-data/core/machine\n",
+            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/government-data/core/machine\n",
         )
         .unwrap();
         assert_eq!(
@@ -419,7 +419,7 @@ mod tests {
         );
         assert_eq!(
             p.machine_source().unwrap(),
-            PathBuf::from("/opt/quality-data/core/machine")
+            PathBuf::from("/opt/government-data/core/machine")
         );
         std::fs::write(&env, "POSTGRES_SERVER_NAME=\n").unwrap();
         assert!(p
@@ -435,7 +435,7 @@ mod tests {
             None,
         ));
         assert!(root
-            .join("var/lib/quality-data/updater/audit-outbox.jsonl")
+            .join("var/lib/government-data/updater/audit-outbox.jsonl")
             .exists());
         let _ = std::fs::remove_dir_all(root);
     }

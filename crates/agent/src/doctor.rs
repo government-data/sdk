@@ -152,6 +152,45 @@ pub fn internal_certificate(paths: &Paths) -> Finding {
     }
 }
 
+/// The enrolment certificate (Roles Anywhere's, decision 0035): how long it
+/// has left and whether this server renews it itself. None on an origin
+/// read without one.
+pub fn enrolment_certificate(paths: &Paths, now: i64) -> Option<Finding> {
+    let check = "enrolment certificate";
+    let pem = std::fs::read_to_string(paths.certificate()).ok()?;
+    let held = match crate::enrol_renew::held(&pem) {
+        Ok(h) => h,
+        Err(e) => return Some(finding(check, Outcome::Fail, e)),
+    };
+    let days = (held.not_after - now).div_euclid(86_400);
+    let renews = crate::enrol_renew::service_url_file(paths).exists();
+    Some(if now >= held.not_after {
+        finding(
+            check,
+            Outcome::Fail,
+            "expired: no update can be downloaded; ask the publisher for a token (qsdk token renew) and run the installer again",
+        )
+    } else if !renews {
+        finding(
+            check,
+            if days < 30 { Outcome::Warn } else { Outcome::Pass },
+            format!("{days} days left; enrolled offline, so the publisher signs the next one (qsdk sign-enrolment)"),
+        )
+    } else if now >= held.due_at() + 7 * 86_400 {
+        finding(
+            check,
+            Outcome::Warn,
+            format!("{days} days left and not renewed yet: see the agent's log (\"enrolment certificate\"), or run qd renew --enrolment"),
+        )
+    } else {
+        finding(
+            check,
+            Outcome::Pass,
+            format!("{days} days left; renewed by the agent at two thirds of its life"),
+        )
+    })
+}
+
 /// The core answering, with the installed version, and the modules healthy.
 pub fn core_and_modules(paths: &Paths) -> Vec<Finding> {
     let host = match crate::service::assemble(paths) {
@@ -190,7 +229,7 @@ fn pending_security_upgrades() -> Option<usize> {
 /// Who keeps the server's operating system patched: never the platform
 /// (decision 0031 as amended on 2026-12-10, the user's ruling: "las
 /// actualizaciones de seguridad las administra TI").
-const IT_OWNS_IT: &str = "managed by your IT's process, not by Quality Data";
+const IT_OWNS_IT: &str = "managed by your IT's process, not by Government Data";
 
 /// The server's own patches under `root`, reported for its IT (decision
 /// 0031 as amended): a reboot an update asked for
@@ -385,6 +424,7 @@ pub fn run(paths: &Paths) -> Vec<Finding> {
     let mut out = names(paths.install_dir());
     out.push(web_certificate(paths.install_dir()));
     out.push(internal_certificate(paths));
+    out.extend(enrolment_certificate(paths, chrono::Utc::now().timestamp()));
     out.extend(core_and_modules(paths));
     let (engine, compose) = host_docker_versions();
     out.push(docker_versions(engine.as_deref(), compose.as_deref()));

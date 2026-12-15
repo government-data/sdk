@@ -12,7 +12,7 @@
 # (infra/traefik/dynamic of core's main). What stands in: the core's
 # /auth/verify gate, a small server answering as it does (its behaviour is
 # tested against PostgreSQL in core's crates/api/tests/verify_it.rs), and
-# quality-data's PUT /updater/v1/modules, printed instead of sent (core's
+# government-data's PUT /updater/v1/modules, printed instead of sent (core's
 # crates/api/tests/updater_v1_it.rs takes the same body).
 #
 # It shows:
@@ -25,7 +25,7 @@
 #      is the guide (200, the guide's own CSP), a page without one goes to
 #      sign in and back, and the modules told carry docs' route and menu
 #      entry in English and Spanish;
-#   3. `remove quality-data` is refused (the core);
+#   3. `remove government-data` is refused (the core);
 #   4. `remove docs`: its container is gone (its project's volumes kept),
 #      its route file is gone, /docs/ is 404 again, and the modules told no
 #      longer have docs.
@@ -94,14 +94,14 @@ mkdir -p "$WORK/core"
 gh api "repos/government-data/core/contents/infra/traefik/dynamic/middlewares.yml" --jq .content |
   base64 -d >"$WORK/core/middlewares.yml"
 
-# The installation: quality-data installed at 1.4.0, Traefik's watched
+# The installation: government-data installed at 1.4.0, Traefik's watched
 # folder (its `internal/`) and the package's dynamic files inside it.
 R="$WORK/root"
-INTERNAL="$R/opt/quality-data/quality-data/internal"
-mkdir -p "$INTERNAL" "$R/var/lib/quality-data/updater" "$WORK/certs"
-cat >"$R/var/lib/quality-data/updater/installed.json" <<'EOF'
-{"version": "1.4.0", "modules": {"quality-data": {"version": "1.4.0", "images": {}}},
- "order": ["quality-data"]}
+INTERNAL="$R/opt/government-data/government-data/internal"
+mkdir -p "$INTERNAL" "$R/var/lib/government-data/updater" "$WORK/certs"
+cat >"$R/var/lib/government-data/updater/installed.json" <<'EOF'
+{"version": "1.4.0", "modules": {"government-data": {"version": "1.4.0", "images": {}}},
+ "order": ["government-data"]}
 EOF
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=localhost" \
   -keyout "$WORK/certs/local.key" -out "$WORK/certs/local.crt" >/dev/null 2>&1
@@ -190,10 +190,10 @@ else
   fail "told: $TOLD"
 fi
 
-if "$BIN" --root "$R" remove quality-data 2>"$WORK/err"; then
-  fail "remove quality-data should be refused"
+if "$BIN" --root "$R" remove government-data 2>"$WORK/err"; then
+  fail "remove government-data should be refused"
 else
-  grep -q "the core" "$WORK/err" && pass "remove quality-data refused" || fail "refusal: $(cat "$WORK/err")"
+  grep -q "the core" "$WORK/err" && pass "remove government-data refused" || fail "refusal: $(cat "$WORK/err")"
 fi
 
 if TOLD="$("$BIN" --root "$R" remove docs)"; then pass "remove docs"; else fail "remove docs"; fi
@@ -202,6 +202,6 @@ if TOLD="$("$BIN" --root "$R" remove docs)"; then pass "remove docs"; else fail 
 [ ! -f "$INTERNAL/module-docs.yml" ] && pass "route file removed" || fail "route file remains"
 if until_code /docs/ 404 "${HTML[@]}" "${SESSION[@]}"; then pass "after: /docs/ is 404"; else fail "after: /docs/"; fi
 grep -q '"docs"' <<<"$TOLD" && fail "told after remove: $TOLD" || pass "told: docs no longer"
-[ -f "$R/opt/quality-data/docs/.env" ] && pass "docs' .env and package kept" || fail "docs' files gone"
+[ -f "$R/opt/government-data/docs/.env" ] && pass "docs' .env and package kept" || fail "docs' files gone"
 
 if [ "$FAILED" = 0 ]; then echo "Result: PASS"; else echo "Result: FAIL"; exit 1; fi

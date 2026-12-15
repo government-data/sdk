@@ -1,6 +1,6 @@
 //! Each installed module's manifest (decision 0002): `module.yaml` at the
 //! root of its package, read where the package was put,
-//! `/opt/quality-data/<module>/current/module.yaml`. The package is pinned
+//! `/opt/government-data/<module>/current/module.yaml`. The package is pinned
 //! by its SHA-256 in the signed index, so its manifest is as trusted as the
 //! index. A package without one (published before manifests) has none: its
 //! health is the Compose floor and its data the databases alone.

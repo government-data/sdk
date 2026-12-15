@@ -49,7 +49,10 @@ fn root(name: &str) -> PathBuf {
 }
 
 fn put(root: &Path, module: &str, manifest: &str, compose: &str) {
-    let current = root.join("opt/quality-data").join(module).join("current");
+    let current = root
+        .join("opt/government-data")
+        .join(module)
+        .join("current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(current.join("module.yaml"), manifest).unwrap();
     std::fs::write(current.join("compose.yml"), compose).unwrap();
@@ -110,11 +113,11 @@ fn a_changed_file_writes_the_names_into_the_running_containers_and_recreates_not
     // The first file: the container already resolves lake-1 as it should
     // (it was created with it): nothing written, nothing brought up.
     assert!(c.sync_hosts(&hosts).unwrap().is_empty());
-    let file = r2.join("opt/quality-data/engine/hosts.yml");
+    let file = r2.join("opt/government-data/engine/hosts.yml");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("- \"lake-1:10.0.0.11\""), "{text}");
     assert!(
-        !r2.join("opt/quality-data/lake/hosts.yml").exists(),
+        !r2.join("opt/government-data/lake/hosts.yml").exists(),
         "none of it runs here"
     );
     let lines = fake.lines();
@@ -168,7 +171,7 @@ fn without_the_helper_a_changed_file_brings_the_running_services_up_with_those_s
     let hosts = [host(&["lake-1"], "10.0.0.11")];
 
     assert!(c.sync_hosts(&hosts).unwrap().is_empty());
-    let file = r.join("opt/quality-data/engine/hosts.yml");
+    let file = r.join("opt/government-data/engine/hosts.yml");
     let lines = fake.lines();
     let up = lines.iter().find(|l| l.contains(" up ")).unwrap();
     assert!(up.contains(&format!("--file {}", file.display())), "{up}");
@@ -178,13 +181,13 @@ fn without_the_helper_a_changed_file_brings_the_running_services_up_with_those_s
     );
 
     // A version without the service: the file is not read until written again.
-    let current = r.join("opt/quality-data/engine/current/compose.yml");
+    let current = r.join("opt/government-data/engine/current/compose.yml");
     std::fs::write(&current, "services:\n  runner: { image: r }\n").unwrap();
-    assert!(!fits(&r.join("opt/quality-data"), "engine"));
+    assert!(!fits(&r.join("opt/government-data"), "engine"));
     let line = c.compose("engine", &["ps"]).unwrap().line();
     assert!(!line.contains("hosts.yml"), "{line}");
     std::fs::write(&current, COMPOSE).unwrap();
-    assert!(fits(&r.join("opt/quality-data"), "engine"));
+    assert!(fits(&r.join("opt/government-data"), "engine"));
 
     // Unchanged: nothing brought up (an error to write in place is not a
     // reason to recreate).

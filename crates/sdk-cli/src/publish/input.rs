@@ -16,18 +16,18 @@
 //! percent = 10
 //! pilots = ["inst-0001"]     # installation ids; the index carries their SHA-256
 //!
-//! [modules.quality-data]
+//! [modules.government-data]
 //! version = "1.4.0"
-//! package = "quality-data-1.4.0.tar.gz"   # relative to this file
+//! package = "government-data-1.4.0.tar.gz"   # relative to this file
 //! requires = ["lake"]
 //!
-//! [modules.quality-data.images]
-//! api = "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:…"
+//! [modules.government-data.images]
+//! api = "123456789012.dkr.ecr.us-east-1.amazonaws.com/government-data/core/api@sha256:…"
 //!
 //! [agent]                    # optional: the update agent it ships (gap 6)
 //! version = "0.26.0"
 //! [agent.binaries]
-//! x86_64 = "quality-data-agent-x86_64"     # relative to this file
+//! x86_64 = "government-data-agent-x86_64"     # relative to this file
 //! ```
 //!
 //! Each agent binary goes to `agents/<arch>/<sha256>`: its key names its

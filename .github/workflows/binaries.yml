@@ -1,4 +1,4 @@
-# Release binaries (decision 0004 step 7): `quality-data-agent`, the only
+# Release binaries (decision 0004 step 7): `government-data-agent`, the only
 # one a server needs (decision 0008), and `qsdk`, the operator's tool for
 # the operator's machine, built in release on Ubuntu 24.04 (glibc), so they
 # name the system's loader. Uploaded as workflow artifacts, which expire by
@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for bin in quality-data-agent qsdk; do
+          for bin in government-data-agent qsdk; do
             cp "target/release/$bin" "dist/$bin"
             file "dist/$bin" | tee "dist/$bin.file"
             ldd "dist/$bin" | tee "dist/$bin.ldd"
@@ -53,12 +53,12 @@ jobs:
             fi
             "dist/$bin" --help >/dev/null
           done
-          (cd dist && sha256sum quality-data-agent qsdk | tee SHA256SUMS)
+          (cd dist && sha256sum government-data-agent qsdk | tee SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries-${{ github.sha }}
           path: |
-            dist/quality-data-agent
+            dist/government-data-agent
             dist/qsdk
             dist/SHA256SUMS
           if-no-files-found: error

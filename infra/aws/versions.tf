@@ -12,7 +12,7 @@ terraform {
   # account id (S3 names are global). S3's own lock file (Terraform >= 1.10),
   # no DynamoDB table. No secret here.
   backend "s3" {
-    bucket       = "quality-data-terraform-state-917975306199"
+    bucket       = "government-data-terraform-state-917975306199"
     key          = "updates/terraform.tfstate"
     region       = "us-east-1"
     encrypt      = true

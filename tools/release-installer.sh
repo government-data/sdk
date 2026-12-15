@@ -17,21 +17,30 @@
 #                         secret half (required; never in a repository)
 #   QD_RELEASE_KEY        the key's fingerprint (default the one below)
 #   QD_RELEASE_PUBKEY     its public key (default packaging/release-signing-key.asc)
+#   QD_RELEASE_ENROL_URL  the enrolment service (sdk docs/enrolment-api.md),
+#                         https://…, stamped into install.sh's ENROL_URL so
+#                         the installer registers there (Terraform output
+#                         enrolment_url); unset: the installer has none and
+#                         installs by installation code (the offline path)
 #
-# It writes quality-data-installer-VERSION.tar.gz (packaging/install.sh,
-# docker-apt.sh and the systemd units, the agent as quality-data-agent and
+# It writes government-data-installer-VERSION.tar.gz (packaging/install.sh,
+# docker-apt.sh and the systemd units, the agent as government-data-agent and
 # index-key.pem), the only way to install: install.sh needs docker-apt.sh
 # and systemd/ beside it. Beside the tarball, for checking only (not a way
-# to install): quality-data-agent-x86_64 and index-key.pem, the tarball's
+# to install): government-data-agent-x86_64 and index-key.pem, the tarball's
 # own agent and index key, so their sums can be compared without
-# extracting it. Then release-signing-key.asc, SHA256SUMS of the tarball and
-# those two files, and SHA256SUMS.asc, its detached armored signature.
+# extracting it. And install-government-data.sh, the short bootstrap a
+# person downloads from releases/latest/download/ (packaging/
+# install-government-data.sh with INSTALLER_RELEASE set to VERSION): it
+# downloads this release, checks it and runs its install.sh. Then
+# release-signing-key.asc, SHA256SUMS of the tarball and those three
+# files, and SHA256SUMS.asc, its detached armored signature.
 # Releases up to 1.4.0 also carried a loose install.sh, which cannot run
 # alone; it is no longer written. The signature is then verified in an empty GnuPG home holding
 # only the public key, so a release is never signed by another key. Then:
 #
-#   git tag -s vVERSION -m "Quality Data VERSION installer" && git push origin vVERSION
-#   gh release create vVERSION OUT/* --title "Quality Data VERSION installer" --notes-file NOTES
+#   git tag -s vVERSION -m "Government Data VERSION installer" && git push origin vVERSION
+#   gh release create vVERSION OUT/* --title "Government Data VERSION installer" --notes-file NOTES
 set -euo pipefail
 
 DEFAULT_KEY=1F0A443D76164E2930C726423B90295CCA40E3FF
@@ -44,6 +53,10 @@ version=$1 agent=$2 index_key=$3
 out=${4:-$here/target/installer-$version}
 key=${QD_RELEASE_KEY:-$DEFAULT_KEY}
 pubkey=${QD_RELEASE_PUBKEY:-$here/packaging/release-signing-key.asc}
+enrol_url=${QD_RELEASE_ENROL_URL:-}
+[[ -z $enrol_url || $enrol_url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
+  die "QD_RELEASE_ENROL_URL must be https://host[/path], not $enrol_url"
+enrol_url=${enrol_url%/}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION must be X.Y.Z, not $version"
 [[ -n ${QD_RELEASE_GNUPGHOME:-} ]] || die "QD_RELEASE_GNUPGHOME must name the GnuPG home of the release signing key ($usage)"
 [[ -d $QD_RELEASE_GNUPGHOME ]] || die "QD_RELEASE_GNUPGHOME $QD_RELEASE_GNUPGHOME is not a folder"
@@ -65,27 +78,37 @@ if GNUPGHOME=$check_home gpg --batch --list-secret-keys 2>/dev/null | grep -q .;
   die "$pubkey holds a secret key: only the public half goes in a release"
 fi
 
-name=quality-data-installer-$version
+name=government-data-installer-$version
 stage=$(mktemp -d)
 trap 'rm -rf "$check_home" "$stage"' EXIT
 tree=$stage/$name
 install -d -m 0750 "$tree" "$tree/packaging" "$tree/packaging/systemd"
 install -m 0750 "$here/packaging/install.sh" "$tree/packaging/install.sh"
+if [[ -n $enrol_url ]]; then
+  sed -i "s|^ENROL_URL=\"\${GD_ENROL_URL:-}\"|ENROL_URL=\"\${GD_ENROL_URL:-$enrol_url}\"|" "$tree/packaging/install.sh"
+  grep -qF "ENROL_URL=\"\${GD_ENROL_URL:-$enrol_url}\"" "$tree/packaging/install.sh" ||
+    die "install.sh does not name the enrolment service $enrol_url"
+fi
 install -m 0640 "$here/packaging/docker-apt.sh" "$tree/packaging/docker-apt.sh"
 for unit in "$here"/packaging/systemd/*; do
   if [[ -x $unit ]]; then mode=0750; else mode=0640; fi
   install -m "$mode" "$unit" "$tree/packaging/systemd/"
 done
-install -m 0750 "$agent" "$tree/quality-data-agent"
+install -m 0750 "$agent" "$tree/government-data-agent"
 install -m 0644 "$index_key" "$tree/index-key.pem"
-"$tree/quality-data-agent" version >/dev/null || die "$agent does not run here"
+"$tree/government-data-agent" version >/dev/null || die "$agent does not run here"
 
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$out/$name.tar.gz" "$name"
-install -m 0755 "$agent" "$out/quality-data-agent-x86_64"
+install -m 0755 "$agent" "$out/government-data-agent-x86_64"
 install -m 0644 "$index_key" "$out/index-key.pem"
 install -m 0644 "$pubkey" "$out/release-signing-key.asc"
-(cd "$out" && sha256sum "$name.tar.gz" quality-data-agent-x86_64 index-key.pem >SHA256SUMS)
+sed "s/^INSTALLER_RELEASE=\"\"/INSTALLER_RELEASE=\"$version\"/" \
+  "$here/packaging/install-government-data.sh" >"$out/install-government-data.sh"
+chmod 0755 "$out/install-government-data.sh"
+grep -q "^INSTALLER_RELEASE=\"$version\"" "$out/install-government-data.sh" ||
+  die "install-government-data.sh does not name the release $version"
+(cd "$out" && sha256sum "$name.tar.gz" government-data-agent-x86_64 index-key.pem install-government-data.sh >SHA256SUMS)
 
 GNUPGHOME=$QD_RELEASE_GNUPGHOME gpg --batch --yes --local-user "$key" \
   --detach-sign --armor --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"

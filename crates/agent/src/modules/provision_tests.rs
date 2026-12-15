@@ -55,15 +55,15 @@ fn add_provides_secrets_database_and_clients_before_the_module_starts() {
     assert_eq!(
         env,
         [
-            "QD_SECRETS_DIR=/opt/quality-data/bi/secrets",
+            "QD_SECRETS_DIR=/opt/government-data/bi/secrets",
             "QD_CORE_NAME=qd-master",
             "QD_CORE_URL=https://qd-master/api",
-            "QD_MACHINE_DIR=/opt/quality-data/bi/machine",
+            "QD_MACHINE_DIR=/opt/government-data/bi/machine",
             "QD_DB_HOST=app.qs-test.internal",
             "QD_DB_PORT=5432",
             "QD_DB_USER=bi",
             "QD_DB_NAME=bi",
-            "QD_DB_CA_FILE=/opt/quality-data/bi/ca.crt",
+            "QD_DB_CA_FILE=/opt/government-data/bi/ca.crt",
             "QD_OIDC_ISSUER=https://qd.example/auth",
             "QD_OIDC_HOST=qd.example",
             "QD_OIDC_PEOPLE_CLIENT_ID=bi",
@@ -272,10 +272,10 @@ fn a_module_with_secrets_only_needs_no_core_feature() {
     assert_eq!(
         env,
         [
-            "QD_SECRETS_DIR=/opt/quality-data/cache/secrets",
+            "QD_SECRETS_DIR=/opt/government-data/cache/secrets",
             "QD_CORE_NAME=qd-master",
             "QD_CORE_URL=https://qd-master/api",
-            "QD_MACHINE_DIR=/opt/quality-data/cache/machine",
+            "QD_MACHINE_DIR=/opt/government-data/cache/machine",
         ]
     );
     // Its copy of the machine's certificate, owned by its uid (0: none set).

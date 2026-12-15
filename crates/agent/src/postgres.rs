@@ -5,7 +5,7 @@
 //! Every program runs inside the database's own container (`docker compose
 //! exec -T`), so `pg_dump` is the server's version and the credentials are
 //! the container's (`$POSTGRES_USER`); the agent holds none. A backup is a
-//! directory `/var/lib/quality-data/backups/<time>/` (`0700`):
+//! directory `/var/lib/government-data/backups/<time>/` (`0700`):
 //!
 //! - `globals.sql`: roles, from `pg_dumpall --globals-only` (kept for a
 //!   person; a restore into the same server needs none);
@@ -35,16 +35,16 @@ const DATABASES: &str = "select datname from pg_database \
 
 /// The PostgreSQL adapter.
 pub struct Postgres {
-    /// `/opt/quality-data`.
+    /// `/opt/government-data`.
     pub install: PathBuf,
     /// The module and the Compose service that run the database.
     pub module: String,
     pub service: String,
-    /// `/var/lib/quality-data/backups`.
+    /// `/var/lib/government-data/backups`.
     pub backups: PathBuf,
-    /// `/etc/quality-data`: its `configuration.yaml` is backed up.
+    /// `/etc/government-data`: its `configuration.yaml` is backed up.
     pub config: PathBuf,
-    /// `/var/lib/quality-data`: its `configuration/` is backed up.
+    /// `/var/lib/government-data`: its `configuration/` is backed up.
     pub data_dir: PathBuf,
     pub runner: Box<dyn Runner>,
     /// How long the database's service may take to be healthy.
@@ -52,10 +52,10 @@ pub struct Postgres {
     /// The modules' volumes and keys.
     pub data: ModuleData,
     /// Which volume holds which PostgreSQL major
-    /// (`/var/lib/quality-data/updater/postgres.json`, [`crate::pg_major`]).
+    /// (`/var/lib/government-data/updater/postgres.json`, [`crate::pg_major`]).
     pub record: PathBuf,
     /// Where a major upgrade keeps its dump while it runs and its checks
-    /// after (`/var/lib/quality-data/postgres-upgrade`).
+    /// after (`/var/lib/government-data/postgres-upgrade`).
     pub work: PathBuf,
     /// For the verify test only: a step of a major upgrade made to fail.
     pub fail_at: Option<String>,
@@ -91,7 +91,7 @@ pub(crate) fn check_database(name: &str) -> Result<(), String> {
 }
 
 impl Postgres {
-    /// quality-data's `postgres` service, at `paths`; the modules' volumes
+    /// government-data's `postgres` service, at `paths`; the modules' volumes
     /// emptied with `helper` before a restore.
     pub fn new(paths: &crate::paths::Paths, helper: &str) -> Self {
         Self {

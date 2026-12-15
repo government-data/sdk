@@ -7,7 +7,7 @@
 # of core's main, never built here) with its migrations, its OIDC provider,
 # its CA (`server ca-init`) and the update agent's machine certificate
 # (`server updater-certificate`); PostgreSQL 16 as the core ships it, as the
-# Compose project `quality-data` at /opt/quality-data/quality-data/current
+# Compose project `government-data` at /opt/government-data/government-data/current
 # under the run's root, where the agent's PostgreSQL adapter runs its
 # programs (`docker compose exec -T postgres`); Traefik v3.7 with the core's
 # middlewares.yml and internal.yml (core's main), on its `internal` entry
@@ -17,7 +17,7 @@
 #
 # Ports, on 127.0.0.1 only: QS_VERIFY_PORT (websecure, default 18443) and
 # QS_VERIFY_INTERNAL_PORT (internal, default 19443). The names: containers
-# qs-verify-core-*, the Compose project `quality-data`, and the network the
+# qs-verify-core-*, the Compose project `government-data`, and the network the
 # modules join, data-quality-edge or QS_VERIFY_EDGE (when a development
 # stack holds that name); it refuses to start if any exists.
 #
@@ -42,9 +42,9 @@
 # Traefik on the edge network), CORE_CERT_DAYS (the web and internal
 # certificates' days, default 1). While the dev platform's qd-dev-…
 # containers exist, sourcing this file stops a verification: its cleanup
-# would remove the platform's Compose projects (quality-data, the modules').
+# would remove the platform's Compose projects (government-data, the modules').
 #
-# Sets: R (the installation's root), CORE (quality-data's folder), WEB (the
+# Sets: R (the installation's root), CORE (government-data's folder), WEB (the
 # web origin), API_URL (the agent's `updater/v1` base), ADMIN_EMAIL and
 # ADMIN_PASSWORD (an invented account), and core_* functions. The caller
 # sets WORK, traps core_down, and calls core_up.
@@ -83,7 +83,7 @@ core_file() { # PATH DEST
 }
 
 core_compose() { # ARGS: the core stand-in's project, as the agent runs it
-  docker compose --project-name quality-data --project-directory "$CORE/current" \
+  docker compose --project-name government-data --project-directory "$CORE/current" \
     --file "$CORE/current/compose.yml" --env-file "$CORE/.env" "$@"
 }
 
@@ -106,8 +106,8 @@ core_preflight() {
   for n in "$EDGE" "$CN-net"; do
     if docker network inspect "$n" >/dev/null 2>&1; then echo "the network $n exists"; return 1; fi
   done
-  if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=quality-data)" ]; then
-    echo "a Compose project quality-data exists"; return 1
+  if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=government-data)" ]; then
+    echo "a Compose project government-data exists"; return 1
   fi
   for p in "$PORT" "$IPORT"; do
     if ss -Hltn "sport = :$p" | grep -q .; then echo "port $p is in use"; return 1; fi
@@ -118,13 +118,13 @@ core_preflight() {
 # Traefik. Fails (returns non-zero) when the stand-in does not answer.
 core_up() {
   R="$WORK/root"
-  CORE="$R/opt/quality-data/quality-data"
+  CORE="$R/opt/government-data/government-data"
   mkdir -p "$CORE/current" "$CORE/internal" "$WORK/ca" "$WORK/updater" "$WORK/traefik" \
-    "$R/var/lib/quality-data/updater" "$R/etc/quality-data/internal"
+    "$R/var/lib/government-data/updater" "$R/etc/government-data/internal"
   chmod 755 "$WORK"
-  cat >"$R/var/lib/quality-data/updater/installed.json" <<'EOF'
-{"version": "1.4.0", "modules": {"quality-data": {"version": "1.4.0", "images": {}}},
- "order": ["quality-data"]}
+  cat >"$R/var/lib/government-data/updater/installed.json" <<'EOF'
+{"version": "1.4.0", "modules": {"government-data": {"version": "1.4.0", "images": {}}},
+ "order": ["government-data"]}
 EOF
   local app_pw super_pw settings
   app_pw="$(openssl rand -hex 16)"
@@ -151,8 +151,8 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: \${SUPER_PW}
-      POSTGRES_DB: quality_data
-      APP_DB_USER: quality_data_app
+      POSTGRES_DB: government_data
+      APP_DB_USER: government_data_app
       APP_DB_PASSWORD: \${APP_PW}
       QD_QUEUE_AUTH: certificate
     volumes:
@@ -160,7 +160,7 @@ services:
 $pg_volume
     networks: [core]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "quality_data"]
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "government_data"]
       interval: 2s
       retries: 30
 networks:
@@ -171,7 +171,7 @@ EOF
   printf 'SUPER_PW=%s\nAPP_PW=%s\nPOSTGRES_SERVER_NAME=%s-postgres\n' "$super_pw" "$app_pw" "$CN" >"$CORE/.env"
   core_compose up --detach --wait --wait-timeout 90 postgres >"$WORK/core-up.log" 2>&1 ||
     { echo "PostgreSQL: $(tail -2 "$WORK/core-up.log")"; return 1; }
-  local db="postgres://quality_data_app:$app_pw@$CN-postgres:5432/quality_data?sslmode=disable"
+  local db="postgres://government_data_app:$app_pw@$CN-postgres:5432/government_data?sslmode=disable"
 
   # The CA, as the installer makes it (the image's user owns its folder).
   as_root "chown 65532:65532 '$WORK/ca' '$WORK/updater'"
@@ -236,10 +236,10 @@ EOF
     --dir /run/qd-updater >"$WORK/updater.log" 2>&1 ||
     { echo "updater-certificate: $(tail -2 "$WORK/updater.log")"; return 1; }
   as_root "cp '$WORK/updater/ca.pem' '$WORK/updater/certificate.pem' '$WORK/updater/private-key.pem' \
-    '$R/etc/quality-data/internal/' && cp '$WORK/ca/ca.crt' '$WORK/traefik/machines-ca.crt' &&
-    chown -R $(id -u) '$R/etc/quality-data/internal' '$WORK/traefik/machines-ca.crt'"
+    '$R/etc/government-data/internal/' && cp '$WORK/ca/ca.crt' '$WORK/traefik/machines-ca.crt' &&
+    chown -R $(id -u) '$R/etc/government-data/internal' '$WORK/traefik/machines-ca.crt'"
   # The installation's CA, which the agent copies for a module's database.
-  cp "$R/etc/quality-data/internal/ca.pem" "$R/etc/quality-data/internal/ca.pem.bak" 2>/dev/null || true
+  cp "$R/etc/government-data/internal/ca.pem" "$R/etc/government-data/internal/ca.pem.bak" 2>/dev/null || true
 
   # Traefik: the internal entry point's certificate from the CA's key.
   as_root "cat '$WORK/ca/ca.key'" >"$WORK/traefik/ca.key"
@@ -325,7 +325,7 @@ EOF
 core_agent_call() { # METHOD PATH [curl args]: as the agent, with its certificate
   local method=$1 path=$2
   shift 2
-  local d="$R/etc/quality-data/internal"
+  local d="$R/etc/government-data/internal"
   curl -s -X "$method" --max-time 10 --cacert "$d/ca.pem" --cert "$d/certificate.pem" \
     --key "$d/private-key.pem" --resolve "$INTERNAL_DOMAIN:$IPORT:127.0.0.1" "$@" "$API_URL$path"
 }
@@ -337,7 +337,7 @@ core_web() { # PATH [curl args]: a person's request on the web entry point
 }
 
 core_sql() { # SQL: as PostgreSQL's superuser, on the core's database
-  docker exec "$CN-postgres" psql -U postgres -d quality_data -XAtc "$1"
+  docker exec "$CN-postgres" psql -U postgres -d government_data -XAtc "$1"
 }
 
 # The agent's settings for module_offline: the internal entry point by name,

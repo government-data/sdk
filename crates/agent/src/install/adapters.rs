@@ -150,7 +150,7 @@ impl Installer for Adapters {
         let host = match crate::service::assemble(&self.paths) {
             Ok(host) => host,
             Err(err) => {
-                tracing::warn!("quality-data was not told the installed modules: {err}");
+                tracing::warn!("government-data was not told the installed modules: {err}");
                 return;
             }
         };
@@ -159,7 +159,7 @@ impl Installer for Adapters {
             match host.put_modules() {
                 Ok(()) => return host.tell_modules(),
                 Err(err) if waited >= super::ANSWER_WITHIN => {
-                    tracing::warn!("quality-data was not told the installed modules: {err}");
+                    tracing::warn!("government-data was not told the installed modules: {err}");
                     return;
                 }
                 Err(_) => {
@@ -191,7 +191,7 @@ impl Installer for Adapters {
     }
 }
 
-/// A `updater/v1` call's error: [`CallError::NoAnswer`] when quality-data
+/// A `updater/v1` call's error: [`CallError::NoAnswer`] when government-data
 /// did not answer it.
 fn call_error(err: String) -> CallError {
     if crate::api::no_answer(&err) {

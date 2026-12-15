@@ -44,11 +44,11 @@ pub fn check(
             return Err(format!("not removed: {module}: {}", each.join("; ")));
         }
         Ok(_) => format!(
-            "this quality-data cannot be asked: it needs a quality-data whose updater/v1 has \
+            "this government-data cannot be asked: it needs a government-data whose updater/v1 has \
              the feature {:?}",
             Features::MODULE_REMOVAL
         ),
-        Err(e) => format!("quality-data cannot be asked ({e})"),
+        Err(e) => format!("government-data cannot be asked ({e})"),
     };
     let Some(m) = m else { return Ok(()) };
     let mut refused = Vec::new();

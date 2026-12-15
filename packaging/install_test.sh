@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests packaging/install.sh under --root directories, with fakes of docker,
-# quality-data-agent on PATH: no Docker, no AWS, no root.
+# government-data-agent on PATH: no Docker, no AWS, no root.
 # Its arguments and refusals, Docker checked and installed with
 # --install-docker (fakes of apt-get, curl, gpg and dpkg), a whole install (the agent's three runs and
 # the core's commands between them, in core decision 0082's order), the
@@ -51,7 +51,7 @@ case "$*" in
 "compose version --short") echo "${QD_TEST_COMPOSE:-5.8.0}" ;;
 *" ca-init "*) echo ca >"$QD_TEST_MOD/ca/ca.crt" ;;
 *"--no-deps app-machine "*) echo pem >"$QD_TEST_MOD/machine/machine.pem" ;;
-*"--no-deps updater-certificate "*) echo pem >"$QD_TEST_ROOT/etc/quality-data/internal/certificate.pem" ;;
+*"--no-deps updater-certificate "*) echo pem >"$QD_TEST_ROOT/etc/government-data/internal/certificate.pem" ;;
 *" exec -T api /usr/local/bin/server timezone set Not/AZone") echo "timezone: not a time zone" >&2; exit 1 ;;
 *" exec -T api /usr/local/bin/server timezone set "*) echo "${*##* }" ;;
 *" ps --status running --quiet api") [[ -n "${QD_TEST_API_DOWN:-}" ]] || echo 0123abcd ;;
@@ -66,9 +66,19 @@ EOF
 # certificate) and exits 3 without the internal certificate; it provisions
 # (QD_TEST_PROVISION_FAIL: no lake machine approved in time, exit 1, the
 # step kept) and verifies.
-cat >"$FAKES/quality-data-agent" <<'EOF'
+cat >"$FAKES/government-data-agent" <<'EOF'
 #!/usr/bin/env bash
 echo "agent $*" >>"$QD_TEST_LOG"
+if [[ "$1" == token ]]; then # token check TEXT: QDT-GOOD… only
+  [[ "$2 $3" == "check QDT-GOOD"* ]] && { echo "$3"; exit 0; }
+  echo "error: the enrolment token does not check" >&2; exit 2
+fi
+if [[ "$1 $2" == "code redeem" ]]; then # the service gives qdc1-good for QDT-GOOD…
+  [[ "$*" == *" --enrol-url https://"* ]] || { echo "error: no enrolment service" >&2; exit 2; }
+  all="$*"; f="${all#*--token-file }"; f="${f%% *}"
+  grep -q '^QDT-GOOD' "$f" && { echo qdc1-good; exit 0; }
+  echo "error: the enrolment service refused the token" >&2; exit 1
+fi
 if [[ "$1" == code ]]; then # code show CODE: QD_TEST_CODE's lines for qdc1-good
   [[ "$2 $3" == "show qdc1-good" ]] && exec cat "$QD_TEST_CODE"
   echo "error: not an installation code" >&2; exit 2
@@ -77,14 +87,20 @@ if [[ "$*" == *config ]]; then # config: the real agent reads agent.toml when th
   if [[ -n "${QD_TEST_REAL_AGENT:-}" ]]; then exec "$QD_TEST_REAL_AGENT" --root "$QD_TEST_ROOT" config; fi
   exit "${QD_TEST_CONFIG_RC:-0}"
 fi
+if [[ "$*" == *" enrol --installation "*" --token-file "* ]]; then
+  d="$QD_TEST_ROOT/etc/government-data/enrolment"
+  [[ -z "${QD_TEST_ENROL_FAIL:-}" ]] || { echo "error: the enrolment service refused" >&2; exit 1; }
+  echo key >"$d/private-key.pem"; echo CERT >"$d/certificate.pem"
+  exit 0
+fi
 if [[ "$*" == *" enrol --installation "* ]]; then
-  d="$QD_TEST_ROOT/etc/quality-data/enrolment"
+  d="$QD_TEST_ROOT/etc/government-data/enrolment"
   echo key >"$d/private-key.pem"; echo "REQUEST" >"$d/request.csr"
   exit 0
 fi
 # A recovery kit (decision 0034): import writes who it is of; the restore's
 # steps lay out the copy's core .env (its passwords) and its version.
-off="$QD_TEST_ROOT/var/lib/quality-data/offsite"
+off="$QD_TEST_ROOT/var/lib/government-data/offsite"
 if [[ "$*" == *" backup kit import "* ]]; then
   mkdir -p "$off"
   printf '{"installation":"inst-0001","machine_name":"%s","domain":"quality.example","platform":"1.0.0"}\n' \
@@ -95,14 +111,14 @@ if [[ "$*" == *" restore --from-remote "* ]]; then
   case "$*" in
   *--stage*)
     mkdir -p "$QD_TEST_MOD"
-    printf 'POSTGRES_DB=quality_data\nAPP_DB_USER=quality_data_app\nQD_TLS_MODE=internal\nAPP_DB_PASSWORD=restored\nQD_CORE_ADDRESS=10.0.0.7\n' >"$QD_TEST_MOD/.env"
+    printf 'POSTGRES_DB=government_data\nAPP_DB_USER=government_data_app\nQD_TLS_MODE=internal\nAPP_DB_PASSWORD=restored\nQD_CORE_ADDRESS=10.0.0.7\n' >"$QD_TEST_MOD/.env"
     printf '{"name":"20261210T010000000Z","platform":"1.0.0","step":"staged"}\n' >"$off/restoring.json" ;;
   *--databases*) sed -i 's/staged/databases/' "$off/restoring.json" ;;
   *--finish*) rm -f "$off/restoring.json" ;;
   esac
   exit 0
 fi
-upd="$QD_TEST_ROOT/var/lib/quality-data/updater"
+upd="$QD_TEST_ROOT/var/lib/government-data/updater"
 mkdir -p "$upd"
 at() { printf '{\n  "version": "1.0.0",\n  "step": "%s"\n}\n' "$1" >"$upd/install.json"; }
 case "$(sed -n 's/.*"step": "\(.*\)".*/\1/p' "$upd/install.json" 2>/dev/null)" in
@@ -117,7 +133,7 @@ prepared | start)
   [[ -s "$QD_TEST_MOD/machine/machine.pem" ]] || { echo "postgres is unhealthy" >&2; exit 1; }
   at provision ;;
 esac
-[[ -s "$QD_TEST_ROOT/etc/quality-data/internal/certificate.pem" ]] || exit 3
+[[ -s "$QD_TEST_ROOT/etc/government-data/internal/certificate.pem" ]] || exit 3
 [[ -z "${QD_TEST_PROVISION_FAIL:-}" ]] || { echo "error: no lake machine was approved in 10 minutes" >&2; exit 1; }
 rm -f "$upd/install.json"
 EOF
@@ -169,7 +185,7 @@ export PATH="$FAKES:$PATH" QD_TEST_LOG="$WORK/log" QD_SIGNING_HELPER_SHA256
 
 new_root() { # new_root NAME: a server of its own, and the arguments for it
   ROOT="$WORK/$1"
-  MOD="$ROOT/opt/quality-data/core"
+  MOD="$ROOT/opt/government-data/core"
   export QD_TEST_ROOT="$ROOT" QD_TEST_MOD="$MOD"
   mkdir -p "$ROOT/usr/libexec/docker/cli-plugins"
   install -m 0755 /dev/null "$ROOT/usr/libexec/docker/cli-plugins/docker-compose"
@@ -177,7 +193,7 @@ new_root() { # new_root NAME: a server of its own, and the arguments for it
     --trust-anchor-arn arn:aws:rolesanywhere:us-east-1:1:trust-anchor/a
     --profile-arn arn:aws:rolesanywhere:us-east-1:1:profile/p --role-arn arn:aws:iam::1:role/r
     --index-key "$WORK/index-key.pem" --domain quality.example --machine-name app.internal
-    --agent "$FAKES/quality-data-agent"
+    --agent "$FAKES/government-data-agent"
     --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT")
 }
 new_root root
@@ -200,14 +216,14 @@ run "${ARGS[@]}" --address 10.80.0.300
 check "an --address with an octet above 255 is refused" bash -c "test $rc = 2 && grep -q 'not an IP address' '$WORK/out'"
 QD_TEST_ROUTE=none run "${ARGS[@]}"
 check "no --address and no default route: refused (2), naming --address, nothing laid out" bash -c \
-  "test $rc = 2 && grep -q -- '--address IP' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
+  "test $rc = 2 && grep -q -- '--address IP' '$WORK/out' && ! test -e '$ROOT/etc/government-data'"
 refused() { # refused NAME TEXT ARGS...: exit 2, saying TEXT
   run "${ARGS[@]}" "${@:3}"
   check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out'"
 }
 refused "a --machine-name equal to --domain (any case) is refused" "is the app domain" \
   --machine-name QUALITY.example
-check "  ... before anything is laid out" bash -c "! test -e '$ROOT/etc/quality-data'"
+check "  ... before anything is laid out" bash -c "! test -e '$ROOT/etc/government-data'"
 refused "a --tls-mode other than file or acme is refused" "file or acme" --tls-mode both
 refused "--tls-mode acme without --acme-email: refused" "needs --acme-email" --tls-mode acme
 refused "an --acme-email that is not an address is refused" "not an e-mail" --tls-mode acme --acme-email admin
@@ -231,7 +247,7 @@ new_root other-qd
 mkdir -p "$ROOT/usr/local/bin" && echo mine >"$ROOT/usr/local/bin/qd"
 run "${ARGS[@]}"
 check "a qd that is not the agent's link is refused (2), kept, nothing laid out" bash -c \
-  "test $rc = 2 && grep -q 'not the link to quality-data-agent' '$WORK/out' && grep -qx mine '$ROOT/usr/local/bin/qd' && ! test -e '$ROOT/etc/quality-data'"
+  "test $rc = 2 && grep -q 'not the link to government-data-agent' '$WORK/out' && grep -qx mine '$ROOT/usr/local/bin/qd' && ! test -e '$ROOT/etc/government-data'"
 rm "$ROOT/usr/local/bin/qd" && ln -s /usr/bin/true "$ROOT/usr/local/bin/qd"
 run "${ARGS[@]}"
 check "a qd linked elsewhere is refused (2) and kept" bash -c \
@@ -239,7 +255,7 @@ check "a qd linked elsewhere is refused (2) and kept" bash -c \
 new_root with-sdk
 run "${ARGS[@]}" --sdk "$WORK/qsdk"
 check "--sdk is refused (2), saying the agent enrols, nothing laid out" bash -c \
-  "test $rc = 2 && grep -q 'qd enrol' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
+  "test $rc = 2 && grep -q 'qd enrol' '$WORK/out' && ! test -e '$ROOT/etc/government-data'"
 new_root old-sdk
 mkdir -p "$ROOT/usr/local/bin" && echo old >"$ROOT/usr/local/bin/qsdk"
 run "${ARGS[@]}"
@@ -301,12 +317,12 @@ check "the .env's certificate source is file, with no ACME contact" bash -c \
   "grep -qx 'QD_TLS_MODE=file' '$MOD/.env' && grep -qx 'ACME_EMAIL=' '$MOD/.env'"
 check "the .env carries the server's --address" grep -qx 'QD_CORE_ADDRESS=10.0.0.5' "$MOD/.env"
 check "agent.toml names the installation and the internal entry point" \
-  grep -qx 'url = "https://app.internal/api"' "$ROOT/etc/quality-data/agent.toml"
+  grep -qx 'url = "https://app.internal/api"' "$ROOT/etc/government-data/agent.toml"
 check "the .env is 0600 and names the module's folder" \
   bash -c "test $(mode "$MOD/.env") = 600 && grep -qx 'QD_MODULE_DIR=$MOD' '$MOD/.env'"
 pw="$(sed -n 's/^APP_DB_PASSWORD=//p' "$MOD/.env")"
 check "the database URL carries the .env's password, verify-full by the machine's name" \
-  grep -q "quality_data_app:$pw@app.internal:5432/quality_data?sslmode=verify-full" "$MOD/secrets/database_url"
+  grep -q "government_data_app:$pw@app.internal:5432/government_data?sslmode=verify-full" "$MOD/secrets/database_url"
 check "PostgreSQL's password file is its user's (uid 70)" \
   grep -q "owner 70: $MOD/secrets/postgres_superuser_password" "$WORK/out"
 check "the database URL is the API's user's (uid 65532)" \
@@ -331,29 +347,29 @@ check "the OIDC signing keys: PKCS#8 in base64, Ed25519 and P-256, no newline, 0
    grep -q 'owner 65532: .*/oidc-signing-key-es256$' '$WORK/out'"
 check "the secrets are 0400 in a folder the containers can read (0755)" bash -c \
   "test $(mode "$MOD/secrets/database_url") = 400 && test $(mode "$MOD/secrets") = 755 && test $(mode "$MOD") = 755"
-check "/opt/quality-data is only crossed (0711); /etc/quality-data is 0700" bash -c \
-  "test $(mode "$ROOT/opt/quality-data") = 711 && test $(mode "$ROOT/etc/quality-data") = 700"
+check "/opt/government-data is only crossed (0711); /etc/government-data is 0700" bash -c \
+  "test $(mode "$ROOT/opt/government-data") = 711 && test $(mode "$ROOT/etc/government-data") = 700"
 check "internal.yml and machines-ca.crt are in Traefik's watched folder" \
   test -f "$MOD/internal/internal.yml" -a -f "$MOD/internal/machines-ca.crt"
 check "a self-signed default certificate for Traefik" test -s "$MOD/certs/local.crt"
 check "the unit is installed, not enabled under --root" bash -c \
-  "test -f '$ROOT/etc/systemd/system/quality-data-agent.service' && grep -q 'not run' '$WORK/out'"
-check "qd is a link to quality-data-agent beside it" \
-  test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
-check "the agent runs from /var/lib/quality-data/agent, linked from /usr/local/bin, its guard beside the unit" bash -c \
-  "cmp -s '$FAKES/quality-data-agent' '$ROOT/var/lib/quality-data/agent/quality-data-agent' &&
-   test \$(readlink '$ROOT/usr/local/bin/quality-data-agent') = ../../../var/lib/quality-data/agent/quality-data-agent &&
-   test -x '$ROOT/usr/local/lib/quality-data/quality-data-agent-guard' &&
-   grep -q '^ExecStart=/var/lib/quality-data/agent/quality-data-agent run' '$ROOT/etc/systemd/system/quality-data-agent.service' &&
-   grep -q '^ExecStartPre=-/usr/local/lib/quality-data/quality-data-agent-guard start' '$ROOT/etc/systemd/system/quality-data-agent.service'"
+  "test -f '$ROOT/etc/systemd/system/government-data-agent.service' && grep -q 'not run' '$WORK/out'"
+check "qd is a link to government-data-agent beside it" \
+  test "$(readlink "$ROOT/usr/local/bin/qd")" = government-data-agent
+check "the agent runs from /var/lib/government-data/agent, linked from /usr/local/bin, its guard beside the unit" bash -c \
+  "cmp -s '$FAKES/government-data-agent' '$ROOT/var/lib/government-data/agent/government-data-agent' &&
+   test \$(readlink '$ROOT/usr/local/bin/government-data-agent') = ../../../var/lib/government-data/agent/government-data-agent &&
+   test -x '$ROOT/usr/local/lib/government-data/government-data-agent-guard' &&
+   grep -q '^ExecStart=/var/lib/government-data/agent/government-data-agent run' '$ROOT/etc/systemd/system/government-data-agent.service' &&
+   grep -q '^ExecStartPre=-/usr/local/lib/government-data/government-data-agent-guard start' '$ROOT/etc/systemd/system/government-data-agent.service'"
 JOURNALD="$ROOT/etc/systemd/journald.conf.d/qd.conf"
 check "the journal is capped at 200 MB (0644, its folder 0755)" bash -c \
   "grep -qx '\[Journal\]' '$JOURNALD' && grep -qx 'SystemMaxUse=200M' '$JOURNALD' &&
    test \$(stat -c %a '$JOURNALD') = 644 && test \$(stat -c %a '${JOURNALD%/*}') = 755"
 
 check "the host's OS updates are left to its IT: no unattended-upgrades, no apt or needrestart file" bash -c \
-  "! grep -q 'unattended-upgrades' '$WORK/log' && ! test -e '$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates' &&
-   ! test -e '$ROOT/etc/needrestart/conf.d/90-quality-data.conf'"
+  "! grep -q 'unattended-upgrades' '$WORK/log' && ! test -e '$ROOT/etc/apt/apt.conf.d/52government-data-security-updates' &&
+   ! test -e '$ROOT/etc/needrestart/conf.d/90-government-data.conf'"
 
 # --- a new server restored from a recovery kit (decision 0034) -------------------------
 
@@ -383,7 +399,7 @@ new_root old-flag
 run "${ARGS[@]}" --security-updates on
 check "--security-updates (from before) is accepted, ignored and said so" bash -c \
   "test $rc = 10 && grep -q 'security-updates is no longer used' '$WORK/out' &&
-   ! test -e '$ROOT/etc/apt/apt.conf.d/52quality-data-security-updates'"
+   ! test -e '$ROOT/etc/apt/apt.conf.d/52government-data-security-updates'"
 new_root root
 
 # --- run again: nothing more ---------------------------------------------------------
@@ -397,8 +413,8 @@ check "run again it neither installs nor runs a command (the agent reads agent.t
   bash -c "! grep -v ' config\$' '$WORK/log' | grep -Eq '^agent|ca-init|up --detach|run --rm'"
 check "run again the .env and its passwords are kept" cmp -s "$WORK/env.before" "$MOD/.env"
 check "run again the OIDC signing key is kept" cmp -s "$WORK/oidc.before" "$MOD/secrets/oidc-signing-key"
-check "run again qd is still the link to quality-data-agent" \
-  test "$(readlink "$ROOT/usr/local/bin/qd")" = quality-data-agent
+check "run again qd is still the link to government-data-agent" \
+  test "$(readlink "$ROOT/usr/local/bin/qd")" = government-data-agent
 check "run again the journal's cap is kept and journald not restarted" bash -c \
   "grep -qx 'SystemMaxUse=200M' '$JOURNALD' && ! grep -q 'journald' '$WORK/out'"
 check "without --admin-email it says how to get the administrator's link" grep -q -- '--admin-email' "$WORK/out"
@@ -425,8 +441,8 @@ check "run again with --admin-email it prints no new link and says how to ask on
   "test $rc = 0 && ! grep -q 'admin-access' '$WORK/log' && ! grep -q 'activate#TOKEN' '$WORK/out' &&
    grep -q 'qd admin-link admin@example.com' '$WORK/out'"
 check "what says it was printed holds no link" bash -c \
-  "test -f '$ROOT/var/lib/quality-data/updater/admin-link-printed' &&
-   ! test -s '$ROOT/var/lib/quality-data/updater/admin-link-printed'"
+  "test -f '$ROOT/var/lib/government-data/updater/admin-link-printed' &&
+   ! test -s '$ROOT/var/lib/government-data/updater/admin-link-printed'"
 run "${ARGS[@]}" --admin-email admin@example.com --admin-link
 check "--admin-link asks for a new link" bash -c "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out'"
 QD_TEST_FAIL="admin-access" run "${ARGS[@]}" --admin-email admin@example.com --admin-link
@@ -453,8 +469,8 @@ check "after the link it says what to do next: the password, Settings → Machin
 check "at the end it says the link was printed above and how to make a new one" \
   grep -q 'printed above, before the lake wait.*sudo qd admin-link admin@example.com --force' "$WORK/out"
 check "what says it was printed holds no link" bash -c \
-  "test -f '$ROOT/var/lib/quality-data/updater/admin-link-printed' &&
-   ! test -s '$ROOT/var/lib/quality-data/updater/admin-link-printed'"
+  "test -f '$ROOT/var/lib/government-data/updater/admin-link-printed' &&
+   ! test -s '$ROOT/var/lib/government-data/updater/admin-link-printed'"
 
 new_root admin-resume
 : >"$WORK/log"
@@ -483,7 +499,7 @@ check "  and the end says the password was chosen, not that a link was printed" 
 for at in start prepared; do
   new_root "admin-cut-$at"
   QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
-  sed -i "s/\"provision\"/\"$at\"/" "$ROOT/var/lib/quality-data/updater/install.json"
+  sed -i "s/\"provision\"/\"$at\"/" "$ROOT/var/lib/government-data/updater/install.json"
   : >"$WORK/log"
   run "${ARGS[@]}" --admin-email admin@example.com
   check "resumed at $at with the certificate and the core's API up: the link before the agent's run, once" bash -c \
@@ -492,7 +508,7 @@ for at in start prepared; do
 done
 new_root admin-cut-down
 QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
-sed -i 's/"provision"/"start"/' "$ROOT/var/lib/quality-data/updater/install.json"
+sed -i 's/"provision"/"start"/' "$ROOT/var/lib/government-data/updater/install.json"
 : >"$WORK/log"
 QD_TEST_API_DOWN=1 run "${ARGS[@]}" --admin-email admin@example.com
 check "resumed at start with the core's API down: no link asked, the end names the earlier run's" bash -c \
@@ -562,7 +578,7 @@ check "a new --address on the installed server: the .env's line, the rest kept" 
 check "  ... the core's services that read it are recreated by Compose, not forced" bash -c \
   "grep -q 'env-file $MOD/.env up --detach --no-build --no-deps traefik api web\$' '$WORK/log' && ! grep -q 'force-recreate' '$WORK/log'"
 check "  ... and the agent is restarted, to hand the new API the registry token" \
-  grep -q 'systemctl restart quality-data-agent' "$WORK/out"
+  grep -q 'systemctl restart government-data-agent' "$WORK/out"
 : >"$WORK/log"
 run "${ARGS[@]}" --address 10.80.0.10
 check "the same --address again: nothing recreated, the agent not restarted" bash -c \
@@ -613,9 +629,9 @@ check "a failing app-machine stops the install (1)" \
 # install.json is past the stop after prepare; and an .env of the
 # installer before core decision 0087 (Let's Encrypt's contact, no
 # certificate source), refused by core decision 0088.
-"$FAKES/quality-data-agent" install 2>/dev/null || true
+"$FAKES/government-data-agent" install 2>/dev/null || true
 check "the agent's start failed without PostgreSQL's certificate (step start)" \
-  grep -q '"step": "start"' "$ROOT/var/lib/quality-data/updater/install.json"
+  grep -q '"step": "start"' "$ROOT/var/lib/government-data/updater/install.json"
 sed -i -e 's/^ACME_EMAIL=.*/ACME_EMAIL=admin@example.com/' -e '/^QD_TLS_MODE=/d' "$MOD/.env"
 cp "$MOD/.env" "$WORK/env.old"
 : >"$WORK/log"
@@ -646,7 +662,7 @@ for legacy in 's/^POSTGRES_DB=.*/POSTGRES_DB=knime/' 's/^APP_DB_USER=.*/APP_DB_U
   : >"$WORK/log"
   run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
   check "an .env with a legacy name ($legacy) is refused (2), nothing changed or run" bash -c \
-    "test $rc = 2 && grep -q 'quality_data_app' '$WORK/out' && cmp -s '$WORK/env.old' '$MOD/.env' &&
+    "test $rc = 2 && grep -q 'government_data_app' '$WORK/out' && cmp -s '$WORK/env.old' '$MOD/.env' &&
      ! test -s '$WORK/log'"
 done
 
@@ -669,7 +685,7 @@ index_key_sha256=$REAL_SHA
 LINES
 code_args() { # the code's arguments for this ROOT
   CARGS=(--code qdc1-good --index-key "$WORK/real-key.pem" --machine-name app.internal
-    --agent "$FAKES/quality-data-agent" --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT")
+    --agent "$FAKES/government-data-agent" --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT")
 }
 new_root code && code_args
 run "${CARGS[@]}"
@@ -678,7 +694,7 @@ check "--code alone: it enrols as the code's installation and waits (10)" bash -
 run "${CARGS[@]}" --certificate "$WORK/certificate.pem" --address 10.0.0.7
 check "--code: installed (0)" test "$rc" = 0
 check "--code with --address: the server's address in the .env" grep -qx 'QD_CORE_ADDRESS=10.0.0.7' "$MOD/.env"
-toml="$ROOT/etc/quality-data/agent.toml"
+toml="$ROOT/etc/government-data/agent.toml"
 check "--code: agent.toml has the code's installation, channel and AWS side" bash -c \
   "grep -qx 'installation = \"qd-01jdxk5v2r8m3f9q7w4t6y0bnc\"' '$toml' && grep -qx 'channel = \"patch\"' '$toml' &&
    grep -qx 'region = \"eu-west-1\"' '$toml' && grep -qx 'bucket = \"code-releases\"' '$toml' &&
@@ -700,7 +716,7 @@ run "${CARGS[@]}" --bucket code-releases --channel patch
 check "--code with an equal option: accepted" test "$rc" = 10
 code_refused() { # code_refused NAME TEXT ARGS...: exit 2 saying TEXT, nothing laid out
   run "${CARGS[@]}" "${@:3}"
-  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
+  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/government-data'"
 }
 new_root code-refused && code_args
 code_refused "--code with another --bucket: refused" "differs from the code" --bucket releases
@@ -710,7 +726,7 @@ code_refused "--code and an index key that is not the code's: refused" "not the 
 code_refused "--code with a --machine-name equal to the code's domain: refused" "is the app domain" \
   --machine-name code.example
 # An agent downloaded loose loses its mode: install.sh says so, not "give --agent".
-cp "$FAKES/quality-data-agent" "$WORK/agent-not-x" && chmod 0644 "$WORK/agent-not-x"
+cp "$FAKES/government-data-agent" "$WORK/agent-not-x" && chmod 0644 "$WORK/agent-not-x"
 code_refused "--code with an --agent that is not executable: refused, saying chmod +x" \
   "is not executable: run chmod +x $WORK/agent-not-x" --agent "$WORK/agent-not-x"
 code_refused "--code with an --agent that does not exist: refused, naming it" \
@@ -720,16 +736,68 @@ code_refused "a code the agent refuses: refused" "not an installation code"
 new_root code-other
 run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
 code_args
-cp "$ROOT/etc/quality-data/agent.toml" "$WORK/toml.old"
+cp "$ROOT/etc/government-data/agent.toml" "$WORK/toml.old"
 run "${CARGS[@]}"
 check "--code on another installation's server: refused (2), agent.toml kept" bash -c \
-  "test $rc = 2 && grep -q 'reinstall this server' '$WORK/out' && cmp -s '$WORK/toml.old' '$ROOT/etc/quality-data/agent.toml'"
+  "test $rc = 2 && grep -q 'reinstall this server' '$WORK/out' && cmp -s '$WORK/toml.old' '$ROOT/etc/government-data/agent.toml'"
+
+# --- the enrolment token (decision 0035) ----------------------------------------------
+
+printf 'QDT-GOOD-0000-0000-0000-0000\n' >"$WORK/the.token"
+printf 'QDT-BAD0-0000-0000-0000-0000\n' >"$WORK/bad.token"
+token_args() { # the token's arguments for this ROOT
+  TARGS=(--token-file "$WORK/the.token" --enrol-url https://enrol.example --index-key "$WORK/real-key.pem"
+    --machine-name app.internal --agent "$FAKES/government-data-agent"
+    --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT")
+}
+new_root token && token_args
+run "${TARGS[@]}"
+check "--token-file: the service's code and certificate, installed with no exit 10 (0)" bash -c \
+  "test $rc = 0 && grep -q 'code redeem --token-file $WORK/the.token --enrol-url https://enrol.example' '$WORK/log' &&
+   grep -q 'enrol --installation qd-01jdxk5v2r8m3f9q7w4t6y0bnc --token-file $WORK/the.token --enrol-url https://enrol.example' '$WORK/log'"
+check "--token-file: the code kept, 0644, not the token" bash -c \
+  "test \"\$(cat '$ROOT/etc/government-data/enrolment/code')\" = qdc1-good &&
+   test \$(stat -c %a '$ROOT/etc/government-data/enrolment/code') = 644 &&
+   ! grep -rq QDT-GOOD '$ROOT/etc/government-data'"
+check "--token-file: agent.toml has the code's installation" \
+  grep -qx 'installation = "qd-01jdxk5v2r8m3f9q7w4t6y0bnc"' "$ROOT/etc/government-data/agent.toml"
+: >"$WORK/log"
+run --index-key "$WORK/real-key.pem" --machine-name app.internal --agent "$FAKES/government-data-agent" \
+  --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT"
+check "run again with neither code nor token: the kept code, no service asked (0)" bash -c \
+  "test $rc = 0 && grep -q 'code show qdc1-good' '$WORK/log' && ! grep -q 'redeem\\|--token-file' '$WORK/log'"
+: >"$WORK/log"
+run "${TARGS[@]}"
+check "run again with the token: the kept code and certificate, the token not used again (0)" bash -c \
+  "test $rc = 0 && ! grep -q 'redeem\\|enrol --installation' '$WORK/log'"
+new_root token-inline && token_args
+TARGS[0]=--token TARGS[1]=QDT-GOOD-0000-0000-0000-0000
+run "${TARGS[@]}"
+check "--token inline: installed (0), the token's temporary file gone" bash -c \
+  "test $rc = 0 && f=\$(sed -n 's/.*code redeem --token-file \\([^ ]*\\).*/\\1/p' '$WORK/log' | head -n1) &&
+   test -n \"\$f\" && ! test -e \"\$f\""
+token_refused() { # token_refused NAME TEXT ARGS...: exit 2 saying TEXT, nothing laid out
+  new_root token-refused && token_args
+  run "${@:3}"
+  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/government-data'"
+}
+token_refused "--token-file with --code: refused" "two ways to enrol" "${TARGS[@]}" --code qdc1-good
+token_refused "--token and --token-file: refused" "give one" "${TARGS[@]}" --token QDT-GOOD-0000-0000-0000-0000
+token_refused "--token-file with no enrolment service: refused" "give --enrol-url" "${TARGS[@]:0:2}" "${TARGS[@]:4}"
+token_refused "a token that does not check: refused before asking the service" "copy it again" \
+  --token-file "$WORK/bad.token" "${TARGS[@]:2}"
+token_refused "--token-file that does not exist: refused" "does not exist" --token-file "$WORK/nope" "${TARGS[@]:2}"
+new_root token-enrol-fails && token_args
+QD_TEST_ENROL_FAIL=1 run "${TARGS[@]}"
+check "the service gives no certificate: stops (1) naming it, the code kept for a run again" bash -c \
+  "test $rc != 0 && test $rc != 10 && grep -q 'gave no certificate' '$WORK/out' &&
+   test -s '$ROOT/etc/government-data/enrolment/code'"
 
 # --- the generic release origin (decision 0033) ---------------------------------------
 
 # The agent built from this tree reads agent.toml when it is there
-# (cargo build --bin quality-data-agent); else the fake accepts it.
-REAL_AGENT="$HERE/../target/debug/quality-data-agent"
+# (cargo build --bin government-data-agent); else the fake accepts it.
+REAL_AGENT="$HERE/../target/debug/government-data-agent"
 [[ -x "$REAL_AGENT" ]] || REAL_AGENT=
 echo "s3cret-registry-password" >"$WORK/registry-password"
 printf 'access_key_id = "AKTEST"\nsecret_access_key = "s3cret-key"\n' >"$WORK/access-key"
@@ -738,11 +806,11 @@ generic_args() { # GARGS: an https origin, anonymous, a registry with a login
     --registry registry.example.org:5000/qd --registry-auth basic --registry-username puller
     --registry-password-file "$WORK/registry-password" --origin-ca-file "$WORK/web.crt"
     --index-key "$WORK/index-key.pem" --domain quality.example --machine-name app.internal
-    --agent "$FAKES/quality-data-agent" --root "$ROOT")
+    --agent "$FAKES/government-data-agent" --root "$ROOT")
 }
 generic_refused() { # generic_refused NAME TEXT ARGS...: exit 2 saying TEXT, nothing laid out
   run "${GARGS[@]}" "${@:3}"
-  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
+  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/government-data'"
 }
 new_root generic-refused && generic_args
 generic_refused "--origin-url with --bucket: refused" "name the origin twice" --bucket releases
@@ -763,18 +831,18 @@ run "${ARGS[@]}" --registry registry.example.org
 check "--registry without --origin-url: refused (2)" bash -c "test $rc = 2 && grep -q 'goes with --origin-url' '$WORK/out'"
 
 new_root generic && generic_args
-toml="$ROOT/etc/quality-data/agent.toml"
+toml="$ROOT/etc/government-data/agent.toml"
 QD_TEST_REAL_AGENT="$REAL_AGENT" run "${GARGS[@]}" --certificate "$WORK/certificate.pem"
 check "an https origin and a generic registry: installed (0)" test "$rc" = 0
 check "  agent.toml's [origin] names them, no [aws], no secret" bash -c \
   "grep -qx 'url = \"https://releases.example.org/qd\"' '$toml' && grep -qx 'auth = \"none\"' '$toml' &&
    grep -qx 'registry = \"registry.example.org:5000/qd\"' '$toml' && grep -qx 'registry_auth = \"basic\"' '$toml' &&
-   grep -qx 'registry_username = \"puller\"' '$toml' && grep -qx \"ca_file = \\\"$ROOT/etc/quality-data/origin/ca.pem\\\"\" '$toml' &&
+   grep -qx 'registry_username = \"puller\"' '$toml' && grep -qx \"ca_file = \\\"$ROOT/etc/government-data/origin/ca.pem\\\"\" '$toml' &&
    ! grep -q '^\[aws\]' '$toml' && ! grep -q '^region' '$toml' && ! grep -q s3cret '$toml'"
 check "  the registry's password 0600 in origin/, the CA beside it" bash -c \
-  "test \$(stat -c %a '$ROOT/etc/quality-data/origin/registry-password') = 600 &&
-   grep -qx s3cret-registry-password '$ROOT/etc/quality-data/origin/registry-password' &&
-   test \$(stat -c %a '$ROOT/etc/quality-data/origin') = 700 && cmp -s '$WORK/web.crt' '$ROOT/etc/quality-data/origin/ca.pem'"
+  "test \$(stat -c %a '$ROOT/etc/government-data/origin/registry-password') = 600 &&
+   grep -qx s3cret-registry-password '$ROOT/etc/government-data/origin/registry-password' &&
+   test \$(stat -c %a '$ROOT/etc/government-data/origin') = 700 && cmp -s '$WORK/web.crt' '$ROOT/etc/government-data/origin/ca.pem'"
 check "  no aws_signing_helper installed" bash -c "! test -e '$ROOT/usr/local/bin/aws_signing_helper'"
 check "  the agent read agent.toml" grep -q "agent --root $ROOT config" "$WORK/log"
 check "  no secret in install.sh's output" bash -c "! grep -q s3cret '$WORK/out'"
@@ -787,8 +855,8 @@ check "agent.toml the agent refuses: refused (2), the one there kept" bash -c \
   "test $rc = 2 && grep -q 'refuses the agent.toml' '$WORK/out' && cmp -s '$WORK/toml.generic' '$toml'"
 
 new_root generic-s3 && generic_args
-toml="$ROOT/etc/quality-data/agent.toml"
-run "${GARGS[@]}" --origin-url s3://releases/quality-data/stable --origin-auth roles-anywhere --region eu-west-1 \
+toml="$ROOT/etc/government-data/agent.toml"
+run "${GARGS[@]}" --origin-url s3://releases/government-data/stable --origin-auth roles-anywhere --region eu-west-1 \
   --registry "" --registry-auth "" --registry-username "" --registry-password-file "" --origin-ca-file "" \
   --trust-anchor-arn arn:aws:rolesanywhere:eu-west-1:210987654321:trust-anchor/a \
   --profile-arn arn:aws:rolesanywhere:eu-west-1:210987654321:profile/p \
@@ -796,7 +864,7 @@ run "${GARGS[@]}" --origin-url s3://releases/quality-data/stable --origin-auth r
   --signing-helper "$FAKES/aws_signing_helper" --certificate "$WORK/certificate.pem"
 check "an s3 origin under a prefix, Roles Anywhere, the account's ECR: installed (0)" test "$rc" = 0
 check "  [origin] with its [origin.roles_anywhere], aws_signing_helper installed" bash -c \
-  "grep -qx 'url = \"s3://releases/quality-data/stable\"' '$toml' && grep -qx 'region = \"eu-west-1\"' '$toml' &&
+  "grep -qx 'url = \"s3://releases/government-data/stable\"' '$toml' && grep -qx 'region = \"eu-west-1\"' '$toml' &&
    grep -qx '\[origin.roles_anywhere\]' '$toml' && grep -qx 'role_arn = \"arn:aws:iam::210987654321:role/qd-installation\"' '$toml' &&
    ! grep -q '^registry' '$toml' && test -x '$ROOT/usr/local/bin/aws_signing_helper'"
 if [[ -n "$REAL_AGENT" ]]; then
@@ -806,7 +874,7 @@ fi
 # A server whose origin moved (decision 0032) keeps the agent's origin,
 # whichever form, over the options of a run again.
 new_root moved
-toml="$ROOT/etc/quality-data/agent.toml"
+toml="$ROOT/etc/government-data/agent.toml"
 run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
 generic_args
 moved_origin='[origin]
@@ -816,8 +884,8 @@ registry = "registry.moved.example:5000/qd"
 registry_auth = "mtls"'
 awk -v o="$moved_origin" '/^\[aws\]/ { print o; skip = 1; next } /^\[/ { skip = 0 } !skip' "$toml" >"$WORK/toml.moved"
 cp "$WORK/toml.moved" "$toml"
-echo '{ "moved": { "to": "x" } }' >"$ROOT/etc/quality-data/origin/state.json" 2>/dev/null ||
-  { mkdir -p "$ROOT/etc/quality-data/origin" && echo '{ "moved": { "to": "x" } }' >"$ROOT/etc/quality-data/origin/state.json"; }
+echo '{ "moved": { "to": "x" } }' >"$ROOT/etc/government-data/origin/state.json" 2>/dev/null ||
+  { mkdir -p "$ROOT/etc/government-data/origin" && echo '{ "moved": { "to": "x" } }' >"$ROOT/etc/government-data/origin/state.json"; }
 run "${ARGS[@]}"
 check "a moved origin: run again with the [aws] options, the agent's [origin] kept (0)" bash -c \
   "test $rc = 0 && grep -q 'origin moved since the install' '$WORK/out' &&
@@ -826,6 +894,6 @@ check "a moved origin: run again with the [aws] options, the agent's [origin] ke
 run "${GARGS[@]}" --registry other.example.org/qd
 check "  and with other --origin-url options too: kept, its secret files untouched" bash -c \
   "test $rc = 0 && grep -qx 'url = \"https://moved.example.org/qd\"' '$toml' &&
-   ! grep -q other.example.org '$toml' && ! test -e '$ROOT/etc/quality-data/origin/registry-password'"
+   ! grep -q other.example.org '$toml' && ! test -e '$ROOT/etc/government-data/origin/registry-password'"
 
 exit "$FAILED"

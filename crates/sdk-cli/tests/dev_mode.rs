@@ -21,7 +21,13 @@ fn qsdk(endpoint: &str, args: &[&str]) -> (bool, String) {
 fn new_installation_in_the_development_mode_needs_its_outputs_file() {
     let (ok, err) = qsdk(
         "http://127.0.0.1:4566",
-        &["new-installation", "--domain", "q.test"],
+        &[
+            "new-installation",
+            "--domain",
+            "q.test",
+            "--entity",
+            "Entity",
+        ],
     );
     assert!(!ok);
     assert!(err.contains("DEVELOPMENT MODE"), "{err}");
@@ -32,7 +38,13 @@ fn new_installation_in_the_development_mode_needs_its_outputs_file() {
 fn a_switch_that_is_not_an_endpoint_is_refused() {
     let (ok, err) = qsdk(
         "127.0.0.1:4566",
-        &["new-installation", "--domain", "q.test"],
+        &[
+            "new-installation",
+            "--domain",
+            "q.test",
+            "--entity",
+            "Entity",
+        ],
     );
     assert!(!ok);
     assert!(err.contains("QD_DEV_AWS_ENDPOINT"), "{err}");

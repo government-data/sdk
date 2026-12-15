@@ -1,9 +1,9 @@
 //! Where the agent keeps what it reads and writes (decision 0003):
 //!
-//! - `/etc/quality-data`: the installation's configuration (the agent's
+//! - `/etc/government-data`: the installation's configuration (the agent's
 //!   settings, the enrolment certificate and key, the pinned index key).
-//! - `/opt/quality-data`: the installed package's files.
-//! - `/var/lib/quality-data`: what changes at runtime (the state file,
+//! - `/opt/government-data`: the installed package's files.
+//! - `/var/lib/government-data`: what changes at runtime (the state file,
 //!   downloaded packages, the previous package's copy, the backups).
 
 use std::path::{Path, PathBuf};
@@ -35,9 +35,9 @@ impl Paths {
     pub fn under(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
-            config: root.join("etc/quality-data"),
-            install: root.join("opt/quality-data"),
-            data: root.join("var/lib/quality-data"),
+            config: root.join("etc/government-data"),
+            install: root.join("opt/government-data"),
+            data: root.join("var/lib/government-data"),
             docker_socket: root.join("var/run/docker.sock"),
             journal: root.join("var/log/journal"),
         }
@@ -48,12 +48,12 @@ impl Paths {
         &self.root
     }
 
-    /// `/etc/quality-data`.
+    /// `/etc/government-data`.
     pub fn config_dir(&self) -> &Path {
         &self.config
     }
 
-    /// The agent's settings: `/etc/quality-data/agent.toml`.
+    /// The agent's settings: `/etc/government-data/agent.toml`.
     pub fn config_file(&self) -> PathBuf {
         self.config.join("agent.toml")
     }
@@ -74,7 +74,7 @@ impl Paths {
         self.config.join("enrolment/request.csr")
     }
 
-    /// The installation's CA certificate, which quality-data's `internal`
+    /// The installation's CA certificate, which government-data's `internal`
     /// entry point is checked against (`updater/v1`).
     pub fn internal_ca(&self) -> PathBuf {
         self.config.join("internal/ca.pem")
@@ -108,20 +108,20 @@ impl Paths {
         &self.journal
     }
 
-    /// `/opt/quality-data`: the installed package's files.
+    /// `/opt/government-data`: the installed package's files.
     pub fn install_dir(&self) -> &Path {
         &self.install
     }
 
     /// The folder the core's Traefik watches (core decision 0081,
-    /// `/opt/quality-data/core/internal`), where the agent writes
+    /// `/opt/government-data/core/internal`), where the agent writes
     /// each module's route, `module-<module>.yml` (decision 0002): a file
     /// put in a subfolder after Traefik started is not read.
     pub fn routes_dir(&self) -> PathBuf {
         self.install.join("core/internal")
     }
 
-    /// `/var/lib/quality-data`.
+    /// `/var/lib/government-data`.
     pub fn data_dir(&self) -> &Path {
         &self.data
     }
@@ -158,7 +158,7 @@ impl Paths {
     }
 
     /// Where the agent's service runs it from, so that it can replace
-    /// itself (gap 6): `/var/lib/quality-data/agent`, with the binary, the
+    /// itself (gap 6): `/var/lib/government-data/agent`, with the binary, the
     /// previous one and the records of a replacement (`self_update`).
     pub fn agent_home(&self) -> PathBuf {
         self.data.join("agent")
@@ -206,24 +206,30 @@ mod tests {
     #[test]
     fn an_installation_uses_the_system_paths() {
         let p = Paths::system();
-        assert_eq!(p.config_file(), Path::new("/etc/quality-data/agent.toml"));
-        assert_eq!(p.install_dir(), Path::new("/opt/quality-data"));
+        assert_eq!(
+            p.config_file(),
+            Path::new("/etc/government-data/agent.toml")
+        );
+        assert_eq!(p.install_dir(), Path::new("/opt/government-data"));
         assert_eq!(
             p.state_file(),
-            Path::new("/var/lib/quality-data/updater/state.json")
+            Path::new("/var/lib/government-data/updater/state.json")
         );
         assert_eq!(
             p.packages_dir(),
-            Path::new("/var/lib/quality-data/updater/packages")
+            Path::new("/var/lib/government-data/updater/packages")
         );
         assert_eq!(
             p.releases_dir(),
-            Path::new("/var/lib/quality-data/updater/releases")
+            Path::new("/var/lib/government-data/updater/releases")
         );
-        assert_eq!(p.backups_dir(), Path::new("/var/lib/quality-data/backups"));
+        assert_eq!(
+            p.backups_dir(),
+            Path::new("/var/lib/government-data/backups")
+        );
         assert_eq!(
             p.internal_certificate(),
-            Path::new("/etc/quality-data/internal/certificate.pem")
+            Path::new("/etc/government-data/internal/certificate.pem")
         );
     }
 
@@ -232,9 +238,9 @@ mod tests {
         let p = Paths::under(Path::new("/tmp/x"));
         assert_eq!(
             p.index_key(),
-            Path::new("/tmp/x/etc/quality-data/index-key.pem")
+            Path::new("/tmp/x/etc/government-data/index-key.pem")
         );
-        assert_eq!(p.data_dir(), Path::new("/tmp/x/var/lib/quality-data"));
+        assert_eq!(p.data_dir(), Path::new("/tmp/x/var/lib/government-data"));
         assert_eq!(p.docker_socket(), Path::new("/tmp/x/var/run/docker.sock"));
         assert_eq!(p.journal(), Path::new("/tmp/x/var/log/journal"));
     }

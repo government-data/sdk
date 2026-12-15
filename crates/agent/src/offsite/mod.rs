@@ -1,6 +1,6 @@
 //! Off-host copies of the installation's backups (decision 0034).
 //!
-//! A backup (`/var/lib/quality-data/backups/<time>/`, [`crate::postgres`])
+//! A backup (`/var/lib/government-data/backups/<time>/`, [`crate::postgres`])
 //! lives on the master; a lost master takes it along. When the
 //! administrator names a target (`qd backup remote set`), the agent copies
 //! every whole backup, sealed with a key it holds, to an S3-compatible
@@ -10,17 +10,17 @@
 //! the copy back.
 //!
 //! The target and its access key are the agent's, in
-//! `/etc/quality-data/offsite/target.toml` (`0600`), not the core's
+//! `/etc/government-data/offsite/target.toml` (`0600`), not the core's
 //! Settings: the copy must be readable when the core is gone (that is
 //! when it is needed), the core's database is what the copy holds, and the
 //! access key never crosses the web, the network or the database. The key
-//! is `/etc/quality-data/offsite/backup.key` (`0600`): the administrator
+//! is `/etc/government-data/offsite/backup.key` (`0600`): the administrator
 //! keeps its text off the server (`qd backup key show`), and gives it to
 //! the new server (`qd backup key import`).
 //!
 //! ```toml
-//! bucket = "entity-quality-data-backups"
-//! prefix = "quality-data"            # under it, one folder per backup
+//! bucket = "entity-government-data-backups"
+//! prefix = "government-data"            # under it, one folder per backup
 //! region = "us-east-1"
 //! endpoint = "https://s3.example:9000"   # optional: any S3-compatible
 //!                                    # service, path style; none: AWS
@@ -56,7 +56,7 @@ use crate::paths::Paths;
 use crypt::BackupKey;
 use store::Store;
 
-/// Where the target and the key are: `/etc/quality-data/offsite/`.
+/// Where the target and the key are: `/etc/government-data/offsite/`.
 pub fn config_dir(paths: &Paths) -> PathBuf {
     paths.config_dir().join("offsite")
 }

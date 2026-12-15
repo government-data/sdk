@@ -292,7 +292,7 @@ pub fn command_with(
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Vec<String>, String> {
     use super::files::{with_api, ConfigFiles};
-    let api = || api.ok_or_else(|| "config needs quality-data's API".to_string());
+    let api = || api.ok_or_else(|| "config needs government-data's API".to_string());
     match rest {
         [action, repository] if action == "init" => {
             init(&ConfigFiles::new(paths), repository, false)

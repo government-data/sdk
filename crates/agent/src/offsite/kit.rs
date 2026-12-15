@@ -224,7 +224,7 @@ impl Kit {
     pub fn to_text(&self) -> Result<String, String> {
         let body = toml::to_string(self).map_err(|e| format!("the kit: {e}"))?;
         Ok(format!(
-            "# Quality Data's recovery kit of {} (decision 0034), {}.\n\
+            "# Government Data's recovery kit of {} (decision 0034), {}.\n\
              # It reads every backup of this installation: keep it off its servers,\n\
              # as a password is (a password manager, a safe). On a new server:\n\
              # install.sh --restore-from THIS-FILE (guide: Backups and recovery).\n{body}",

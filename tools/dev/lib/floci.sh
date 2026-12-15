@@ -29,7 +29,7 @@ SKOPEO=quay.io/skopeo/stable:v1.16.1@sha256:94f5c5e26997e2e78c234ec9abf19a391c23
 FLOCI_RELEASE="${QD_DEV_FLOCI_RELEASE:-$HOME/qd-first-install/release/1.4.0.toml}"
 TARGET_BIN="${CARGO_TARGET_DIR:-$SDK/target}/debug"
 QSDK="${QD_DEV_QSDK:-$TARGET_BIN/qsdk}"
-QD_AGENT="${QD_DEV_AGENT:-$TARGET_BIN/quality-data-agent}"
+QD_AGENT="${QD_DEV_AGENT:-$TARGET_BIN/government-data-agent}"
 
 # The images built only in the modules' release runs: their digests are in
 # the real ECR alone, so a local equivalent is pushed and the copy's digest
@@ -167,7 +167,7 @@ floci_images() { # TOML: every image pushed to Floci's ECR, the copy rewritten t
   done <"$toml"
   [ ${#missing[@]} -eq 0 ] || die "no local image for: ${missing[*]} (QD_DEV_FLOCI_IMAGES names MODULE/NAME=IMAGE)"
   # The agent's helper image, at the digest it pins (crates/agent/src/config.rs).
-  floci_copy "docker.io/library/busybox@$PIN_BUSYBOX_DIGEST" quality-data/tools/busybox 1.37.0 ||
+  floci_copy "docker.io/library/busybox@$PIN_BUSYBOX_DIGEST" government-data/tools/busybox 1.37.0 ||
     die "the helper image was not copied to Floci"
 }
 
@@ -224,7 +224,7 @@ floci_ca() { # a CA for the dev enrolment, beside the state (never the real one)
 
 floci_install() { # the master: install.sh with --code, the agent of this checkout, under $FD/root
   local root="$FD/root" outputs="$FD/outputs.json" stub="$FD/aws_signing_helper" code rc
-  [ -x "$QD_AGENT" ] || die "no agent at $QD_AGENT: cargo build -j 2 -p agent --bin quality-data-agent"
+  [ -x "$QD_AGENT" ] || die "no agent at $QD_AGENT: cargo build -j 2 -p agent --bin government-data-agent"
   if docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Names}}' | grep -qE '^core |qd-dev-core'; then
     die "a Compose project core or the dev platform's core exists: \`platform.sh down --purge\` first (install.sh names its project core)"
   fi
@@ -233,7 +233,7 @@ floci_install() { # the master: install.sh with --code, the agent of this checko
     releases_bucket: {value: $b},
     trust_anchor_arn: {value: "arn:aws:rolesanywhere:\($r):\($a):trust-anchor/qd-dev"},
     profile_arn: {value: "arn:aws:rolesanywhere:\($r):\($a):profile/qd-dev"},
-    installation_role_arn: {value: "arn:aws:iam::\($a):role/quality-data-installation"},
+    installation_role_arn: {value: "arn:aws:iam::\($a):role/government-data-installation"},
     index_public_key_pem: {value: $k}}' >"$outputs"
   [ -s "$FD/code" ] || "$QSDK" new-installation --domain "$QS_VERIFY_DOMAIN" --outputs "$outputs" >"$FD/code" 2>>"$DEV/logs/floci" ||
     die "qsdk new-installation failed"
@@ -247,7 +247,7 @@ floci_install() { # the master: install.sh with --code, the agent of this checko
   rc=0; "${run[@]}" >>"$DEV/logs/floci" 2>&1 || rc=$?
   if [ "$rc" = 10 ]; then
     floci_ca
-    sudo -n cat "$root/etc/quality-data/enrolment/request.csr" >"$FD/request.csr"
+    sudo -n cat "$root/etc/government-data/enrolment/request.csr" >"$FD/request.csr"
     "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
       --out "$FD/certificate.pem" "$FD/request.csr" 2>>"$DEV/logs/floci" || die "sign-enrolment failed"
     rc=0; "${run[@]}" --certificate "$FD/certificate.pem" >>"$DEV/logs/floci" 2>&1 || rc=$?

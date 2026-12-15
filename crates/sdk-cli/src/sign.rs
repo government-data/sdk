@@ -31,10 +31,22 @@ pub struct Signed {
     /// Hex, as `revoke --serial` takes it.
     pub serial: String,
     pub certificate_pem: String,
+    /// Unix seconds.
+    pub not_after: i64,
+    /// SHA-256 of the key's DER SubjectPublicKeyInfo, hex.
+    pub key_sha256: String,
+}
+
+/// The SHA-256 (hex) of a key's DER SubjectPublicKeyInfo.
+pub fn key_sha256(key: &VerifyingKey) -> Result<String, String> {
+    use p256::pkcs8::EncodePublicKey;
+    use sha2::{Digest, Sha256};
+    let der = key.to_public_key_der().map_err(|e| e.to_string())?;
+    Ok(hex::encode(Sha256::digest(der.as_bytes())))
 }
 
 /// What the request asks for, once checked: the installation and its key.
-fn check_request(pem: &str) -> Result<(String, VerifyingKey), String> {
+pub fn check_request(pem: &str) -> Result<(String, VerifyingKey), String> {
     let request = CertReq::from_pem(pem.as_bytes())
         .map_err(|e| format!("not a PEM certificate request: {e}"))?;
     if request.algorithm.oid != rfc5912::ECDSA_WITH_SHA_256 {
@@ -121,14 +133,20 @@ pub fn sign(ca: &Ca, request_pem: &str, days: u32) -> Result<Signed, String> {
         enable_key_agreement: false,
         enable_key_encipherment: false,
     };
-    let fail = |e: x509_cert::builder::Error| format!("could not build the certificate: {e}");
+    let signer = crate::pki::BuilderSigner::new(ca.signer.as_ref());
+    let fail = |e: x509_cert::builder::Error| match signer.error.borrow().as_ref() {
+        Some(why) => format!("could not sign the certificate: {why}"),
+        None => format!("could not build the certificate: {e}"),
+    };
+    let not_after =
+        i64::try_from(validity.not_after.to_unix_duration().as_secs()).unwrap_or(i64::MAX);
     let mut builder = CertificateBuilder::new(
         profile,
         serial.clone(),
         validity,
         installation_subject(&installation)?,
         crate::pki::public_key_info(&key)?,
-        &ca.key,
+        &signer,
     )
     .map_err(fail)?;
     builder
@@ -143,6 +161,8 @@ pub fn sign(ca: &Ca, request_pem: &str, days: u32) -> Result<Signed, String> {
         certificate_pem: certificate
             .to_pem(LineEnding::LF)
             .map_err(|e| e.to_string())?,
+        not_after,
+        key_sha256: key_sha256(&key)?,
     })
 }
 
@@ -168,4 +188,72 @@ impl AsExtension for ClientAuth {
     fn critical(&self, _: &Name, _: &[Extension]) -> bool {
         false
     }
+}
+
+/// A certificate this CA issued, presented by its holder (the enrolment
+/// service's `/v1/renew`, decision 0035).
+#[derive(Debug)]
+pub struct Presented {
+    pub installation: String,
+    pub serial: String,
+    pub key: VerifyingKey,
+}
+
+/// `pem` checked as one of `ca`'s installation certificates, valid at
+/// `now` (Unix seconds): the CA's signature, the issuer, the validity, the
+/// subject. Then `signature` (DER) must verify `message` with its key.
+pub fn check_presented(
+    ca: &Ca,
+    pem: &str,
+    message: &[u8],
+    signature: &[u8],
+    now: i64,
+) -> Result<Presented, String> {
+    let cert = x509_cert::Certificate::from_pem(pem.trim().as_bytes())
+        .map_err(|e| format!("not a PEM certificate: {e}"))?;
+    let tbs = &cert.tbs_certificate;
+    if tbs.issuer != *ca.subject() || cert.signature_algorithm.oid != rfc5912::ECDSA_WITH_SHA_256 {
+        return Err("the certificate was not issued by the enrolment CA".into());
+    }
+    let ca_spki = ca
+        .certificate
+        .tbs_certificate
+        .subject_public_key_info
+        .to_der()
+        .map_err(|e| e.to_string())?;
+    let ca_key = VerifyingKey::from_public_key_der(&ca_spki).map_err(|e| e.to_string())?;
+    let ca_signature = cert
+        .signature
+        .as_bytes()
+        .and_then(|der| Signature::from_der(der).ok())
+        .ok_or("the certificate's signature is malformed")?;
+    let tbs_der = tbs.to_der().map_err(|e| e.to_string())?;
+    ca_key
+        .verify(&tbs_der, &ca_signature)
+        .map_err(|_| "the certificate was not issued by the enrolment CA")?;
+    let unix = |t: &x509_cert::time::Time| {
+        i64::try_from(t.to_unix_duration().as_secs()).unwrap_or(i64::MAX)
+    };
+    if now < unix(&tbs.validity.not_before) || now >= unix(&tbs.validity.not_after) {
+        return Err("the certificate is not valid now (expired?)".into());
+    }
+    let (ou, cn) = subject_values(&tbs.subject);
+    let ([installation], true) = (cn.as_slice(), ou == [INSTALLATION_OU]) else {
+        return Err("the certificate is not an installation's".into());
+    };
+    let spki = tbs
+        .subject_public_key_info
+        .to_der()
+        .map_err(|e| e.to_string())?;
+    let key = VerifyingKey::from_public_key_der(&spki)
+        .map_err(|_| "the certificate's key is not a P-256 key".to_string())?;
+    let signature =
+        Signature::from_der(signature).map_err(|_| "the proof's signature is malformed")?;
+    key.verify(message, &signature)
+        .map_err(|_| "the proof's signature does not verify with the certificate's key")?;
+    Ok(Presented {
+        installation: installation.clone(),
+        serial: serial_hex(&tbs.serial_number),
+        key,
+    })
 }

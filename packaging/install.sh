@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Installs Quality Data on this server (decision 0004 point 1, amended by
+# Installs Government Data on this server (decision 0004 point 1, amended by
 # decision 0006): run as root, idempotent (run again, it does only what is
 # missing, and resumes an install cut halfway).
 #
+#   sudo packaging/install.sh --token-file FILE --index-key index-key.pem \
+#     --machine-name NAME --agent ./government-data-agent [--enrol-url URL] \
+#     [install.sh's other options]
+#
 #   sudo packaging/install.sh --code CODE \
-#     --index-key index-key.pem --machine-name NAME --agent ./quality-data-agent \
+#     --index-key index-key.pem --machine-name NAME --agent ./government-data-agent \
 #     [install.sh's other options]
 #
 #   sudo packaging/install.sh --installation ID --bucket NAME \
 #     --trust-anchor-arn ARN --profile-arn ARN --role-arn ARN \
 #     --index-key index-key.pem --domain APP_DOMAIN --machine-name NAME \
-#     --agent ./quality-data-agent \
+#     --agent ./government-data-agent \
 #     [--certificate signed.pem] [--channel stable] [--region us-east-1] \
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
@@ -22,7 +26,7 @@
 #     --registry registry.example.org:5000/qd [--registry-auth basic|mtls|none \
 #     --registry-username NAME --registry-password-file FILE] \
 #     --index-key index-key.pem --domain APP_DOMAIN --machine-name NAME \
-#     --agent ./quality-data-agent [--certificate signed.pem] [...]
+#     --agent ./government-data-agent [--certificate signed.pem] [...]
 #
 # The release origin (decision 0033): --bucket and the three ARNs name an S3
 # bucket at AWS read with Roles Anywhere, and its account's ECR (agent.toml
@@ -34,7 +38,7 @@
 # host[:port][/path] any OCI registry (optional with roles-anywhere: the
 # account's ECR), --registry-auth basic|mtls|none (default none, ecr for
 # the account's ECR); --origin-ca-file a private CA both are checked with.
-# Secrets go only to 0600 files under /etc/quality-data/origin/ (an access
+# Secrets go only to 0600 files under /etc/government-data/origin/ (an access
 # key file holds TOML access_key_id and secret_access_key; a registry
 # password file its one line), never in agent.toml. aws_signing_helper is
 # installed only for roles-anywhere. The trust is the same whatever the
@@ -45,9 +49,19 @@
 # machines' names into running containers (and that prepare pulls), when the
 # installation's registry does not hold it at the default
 # <account>.dkr.ecr.<region>.amazonaws.com/<project>/tools/busybox, <project>
-# the installation role's name without -installation (quality-data when it
+# the installation role's name without -installation (government-data when it
 # is named otherwise: a release path of another project prefix follows it).
 # Without it, a helper_image already in agent.toml is kept.
+#
+# --token-file FILE (or --token TOKEN), the installation's one-time
+# enrolment token (decision 0035: install-government-data.sh registers the
+# installation with the enrolment service and gets it from the e-mailed
+# code; or the publisher's `qsdk new-installation`): the agent asks the
+# service (--enrol-url, default this installer's ENROL_URL below) for the
+# installation code (/v1/redeem) and, at step 4, the server's certificate
+# (/v1/certificate): no request to sign by hand, no exit 10. The code is
+# kept in /etc/government-data/enrolment/code, so a run again needs neither
+# --code nor the token (spent once the certificate is there).
 #
 # --code CODE, the installation code `qsdk new-installation` printed
 # (decision 0018), gives --installation, --region, --bucket, the three ARNs,
@@ -62,7 +76,7 @@
 #    Docker's own apt repository (its key checked by fingerprint) at the
 #    versions pinned in docker-apt.sh; a Docker already there is never
 #    changed (decision 0007 point 1).
-# 2. /etc/quality-data, /opt/quality-data, /var/lib/quality-data; and a cap
+# 2. /etc/government-data, /opt/government-data, /var/lib/government-data; and a cap
 #    of 200 MB on the systemd journal, /etc/systemd/journald.conf.d/qd.conf
 #    (decision 0027): the agent and the qd-* units log to journald, which is
 #    only a buffer until the observability module's Alloy ships the lines to
@@ -73,21 +87,22 @@
 #    --install-docker. `qd doctor` reports, as warnings for IT, a reboot or
 #    security updates pending and a Docker engine below the supported one.
 #    --security-updates (from before) is accepted and ignored.
-# 3. The binaries: the agent in /var/lib/quality-data/agent (where it
+# 3. The binaries: the agent in /var/lib/government-data/agent (where it
 #    replaces itself with the agent a platform version ships, its unit's
-#    guard in /usr/local/lib/quality-data putting the previous one back when
+#    guard in /usr/local/lib/government-data putting the previous one back when
 #    a new one does not start), linked from /usr/local/bin; aws_signing_helper
 #    in /usr/local/bin checked by SHA-256;
-#    qd, the short name a person types, a link to quality-data-agent. Any
+#    qd, the short name a person types, a link to government-data-agent. Any
 #    other qd already there is refused (exit 2) before anything changes.
 # 4. The enrolment: the agent (`qd enrol`) makes the key and the request;
+#    with a token, the enrolment service signs it at once;
 #    with no signed certificate yet it prints the request and exits 10:
 #    have it signed on the operator's machine (`qsdk sign-enrolment`),
 #    then run it again with --certificate. Only the agent goes on the
 #    server: --sdk is refused (exit 2), and a qsdk or quality-sdk left in
 #    /usr/local/bin by an earlier install is noticed, not removed.
 # 5. agent.toml (no secret).
-# 6. The core's files beside its versions, in /opt/quality-data/core
+# 6. The core's files beside its versions, in /opt/government-data/core
 #    (core decisions 0080, 0081, 0082): .env (0600), secrets/ (the database
 #    URL for the API's user, uid 65532; PostgreSQL's password for its user,
 #    uid 70; the secrets of the core's module.yaml, uid 65532: the
@@ -113,7 +128,7 @@
 #    services that read it (traefik, api, web) and the agent is restarted,
 #    so it hands the new API the clusters' registry token at once; a new
 #    certificate recreates Traefik.
-# 7. `quality-data-agent install`, three runs (decision 0006), with the
+# 7. `government-data-agent install`, three runs (decision 0006), with the
 #    core's first-start commands between them (core decision 0082): after
 #    prepare (exit 4) `ca-init`, `up -d postgres` without waiting and
 #    `app-machine`; after the start (exit 3) `updater-certificate` and
@@ -169,6 +184,10 @@
 set -euo pipefail
 umask 077
 
+# The enrolment service (decision 0035): tools/release-installer.sh writes
+# the release side's URL here; GD_ENROL_URL or --enrol-url give another.
+ENROL_URL="${GD_ENROL_URL:-}"
+
 HELPER_URL="https://rolesanywhere.amazonaws.com/releases/1.8.6/X86_64/Linux/Amzn2023/aws_signing_helper"
 HELPER_SHA256="${QD_SIGNING_HELPER_SHA256:-3553fdc515e5682541a9ebdd37031ec7f461169aa13ccbb6fbd5b7259644113d}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -194,7 +213,7 @@ done
   die "--sdk is no longer used: the agent enrols the server (qd enrol); run this again without --sdk"
 for k in "${!A[@]}"; do
   case "$k" in
-  code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
+  code | token | token-file | enrol-url | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
     version | updater-name | address | helper-image | security-updates | \
     install-docker | admin-email | admin-link | timezone | root | \
@@ -210,17 +229,52 @@ done
 [[ -z "${A[restore-name]:-}" || -n "${A[restore-from]:-}" ]] || die "--restore-name goes with --restore-from"
 [[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
   die "--helper-image must be REPO@sha256:<64 hex>"
+# The agent that reads a code and asks the enrolment service: --agent, or
+# the one installed.
+decoder() {
+  local d="${A[agent]:-${A[root]:-}/usr/local/bin/government-data-agent}"
+  if [[ -n "${A[agent]:-}" ]]; then
+    [[ -e "$d" ]] || die "--agent $d does not exist"
+    [[ -f "$d" ]] || die "--agent $d is not a file"
+    [[ -x "$d" ]] || die "--agent $d is not executable: run chmod +x $d, then run this again"
+  fi
+  [[ -x "$d" ]] || die "$1 needs the agent: give --agent"
+  printf '%s' "$d"
+}
+# The enrolment token (decision 0035): the code from the service, unless
+# kept from an earlier run. A token given inline goes to a 0600 file.
+SAVED_CODE="${A[root]:-}/etc/government-data/enrolment/code"
+TOKEN_FILE="" ENROL_AT=""
+if [[ -n "${A[token]:-}${A[token-file]:-}" ]]; then
+  [[ -z "${A[code]:-}" ]] || die "--token and --code are two ways to enrol: give one"
+  [[ -z "${A[token]:-}" || -z "${A[token-file]:-}" ]] || die "--token and --token-file: give one"
+  ENROL_AT="${A[enrol-url]:-$ENROL_URL}"
+  [[ -n "$ENROL_AT" ]] || die "--token needs the enrolment service: give --enrol-url URL (this installer names none)"
+  if [[ -n "${A[token-file]:-}" ]]; then
+    [[ -f "${A[token-file]}" ]] || die "--token-file ${A[token-file]} does not exist"
+    TOKEN_FILE="${A[token-file]}"
+  else
+    TOKEN_FILE="$(mktemp)"
+    trap 'rm -f "$TOKEN_FILE"' EXIT
+    printf '%s\n' "${A[token]}" >"$TOKEN_FILE"
+  fi
+  token_agent="$(decoder --token)"
+  "$token_agent" token check "$(<"$TOKEN_FILE")" >/dev/null || die "the enrolment token is not one (see above): copy it again"
+  if [[ -s "$SAVED_CODE" ]]; then
+    A[code]="$(<"$SAVED_CODE")"
+  else
+    A[code]="$("$token_agent" code redeem --token-file "$TOKEN_FILE" --enrol-url "$ENROL_AT")" ||
+      die "the enrolment service gave no installation code for the token (see above)"
+  fi
+elif [[ -z "${A[code]:-}" && -z "${A[installation]:-}" && -s "$SAVED_CODE" ]]; then
+  # A run again after enrolling with a token: the code kept then.
+  A[code]="$(<"$SAVED_CODE")"
+fi
 # The installation code: the agent decodes it (one parser, in Rust), and
 # its key=value lines fill the options it carries.
 declare -A CODE=()
 if [[ -n "${A[code]:-}" ]]; then
-  decoder="${A[agent]:-${A[root]:-}/usr/local/bin/quality-data-agent}"
-  if [[ -n "${A[agent]:-}" ]]; then
-    [[ -e "$decoder" ]] || die "--agent $decoder does not exist"
-    [[ -f "$decoder" ]] || die "--agent $decoder is not a file"
-    [[ -x "$decoder" ]] || die "--agent $decoder is not executable: run chmod +x $decoder, then run this again"
-  fi
-  [[ -x "$decoder" ]] || die "--code needs the agent to read it: give --agent"
+  decoder="$(decoder --code)"
   lines="$("$decoder" code show "${A[code]}")" || die "--code is not an installation code (see above)"
   while IFS='=' read -r key value; do
     case "$key" in
@@ -325,26 +379,26 @@ fi
 
 ROOT="${A[root]:-}"
 if [[ -z "$ROOT" && $EUID -ne 0 ]]; then die "run it as root"; fi
-ETC="$ROOT/etc/quality-data" OPT="$ROOT/opt/quality-data" VAR="$ROOT/var/lib/quality-data"
+ETC="$ROOT/etc/government-data" OPT="$ROOT/opt/government-data" VAR="$ROOT/var/lib/government-data"
 BIN="$ROOT/usr/local/bin" MOD="$OPT/core"
-AGENT=("$BIN/quality-data-agent")
+AGENT=("$BIN/government-data-agent")
 if [[ -n "$ROOT" ]]; then AGENT+=(--root "$ROOT"); fi
 
 # qd is the agent's short name, a link install.sh makes: another qd at that
 # path (a file, or a link elsewhere) is not replaced.
-if [[ -e "$BIN/qd" || -L "$BIN/qd" ]] && [[ "$(readlink "$BIN/qd")" != quality-data-agent ]]; then
-  die "$BIN/qd exists and is not the link to quality-data-agent: move it away, then run this again"
+if [[ -e "$BIN/qd" || -L "$BIN/qd" ]] && [[ "$(readlink "$BIN/qd")" != government-data-agent ]]; then
+  die "$BIN/qd exists and is not the link to government-data-agent: move it away, then run this again"
 fi
 
-# An installation made before the core's new names (quality_data,
-# quality_data_app) or before QD_TLS_MODE is not installed over: it is
+# An installation made before the core's new names (government_data,
+# government_data_app) or before QD_TLS_MODE is not installed over: it is
 # moved by reinstall and restore (core decision 0088). Refused before
 # anything changes.
 if [[ -f "$MOD/.env" ]]; then
   old_env() { sed -n "s/^$1=//p" "$MOD/.env" | tail -1; }
-  if [[ "$(old_env POSTGRES_DB)" != quality_data || "$(old_env APP_DB_USER)" != quality_data_app ]] ||
+  if [[ "$(old_env POSTGRES_DB)" != government_data || "$(old_env APP_DB_USER)" != government_data_app ]] ||
     ! grep -q '^QD_TLS_MODE=' "$MOD/.env"; then
-    die "$MOD/.env predates the database names quality_data and quality_data_app or QD_TLS_MODE: \
+    die "$MOD/.env predates the database names government_data and government_data_app or QD_TLS_MODE: \
 this installation is not installed over or updated in place; move it by reinstall and restore"
   fi
 fi
@@ -423,14 +477,14 @@ done
 mkdir -p "$ETC/enrolment" "$ETC/internal" "$MOD" "$VAR" "$BIN" "$ROOT/etc/systemd/system"
 chmod 0700 "$ETC" "$ETC/enrolment" "$VAR"
 # The module's folder is read by its containers' users (PostgreSQL's,
-# uid 70, core#42): /opt/quality-data is only crossed.
+# uid 70, core#42): /opt/government-data is only crossed.
 chmod 0711 "$OPT"
 chmod 0755 "$MOD"
 
 # The journal's cap (decision 0027): only a buffer, as the containers'
 # logs are (the `local` driver, 2 files of 10 MB each).
 JOURNALD_CONF="$ROOT/etc/systemd/journald.conf.d/qd.conf"
-journald_text='# Quality Data (sdk decision 0027): the journal is only a buffer until the
+journald_text='# Government Data (sdk decision 0027): the journal is only a buffer until the
 # observability module'"'"'s Alloy ships its lines to the lake'"'"'s Loki.
 [Journal]
 SystemMaxUse=200M'
@@ -457,39 +511,39 @@ put_bin() { # put_bin SOURCE NAME
   fi
   [[ -x "$BIN/$2" ]] || die "$2 is not installed: give --${3:-$2}"
 }
-# The agent runs from /var/lib/quality-data/agent, where it can replace
+# The agent runs from /var/lib/government-data/agent, where it can replace
 # itself with the agent a platform version ships (gap 6);
-# /usr/local/bin/quality-data-agent is a link to it. An agent installed
+# /usr/local/bin/government-data-agent is a link to it. An agent installed
 # before (a file in /usr/local/bin) is moved there. Its unit's guard puts
 # the previous agent back when a new one does not start.
 put_agent() {
-  local home="$VAR/agent" link="$BIN/quality-data-agent" src="${A[agent]:-}"
+  local home="$VAR/agent" link="$BIN/government-data-agent" src="${A[agent]:-}"
   mkdir -p "$home" && chmod 0755 "$home"
   if [[ -z "$src" && -f "$link" && ! -L "$link" ]]; then src="$link"; fi
   if [[ -n "$src" ]]; then
     [[ -f "$src" ]] || die "$src does not exist"
-    if ! cmp -s "$src" "$home/quality-data-agent"; then
+    if ! cmp -s "$src" "$home/government-data-agent"; then
       # Another agent where one ran (here or, before, in /usr/local/bin):
       # the running service is restarted into it.
-      if [[ -n "${A[agent]:-}" ]] && [[ -e "$home/quality-data-agent" || -f "$link" && ! -L "$link" ]]; then
+      if [[ -n "${A[agent]:-}" ]] && [[ -e "$home/government-data-agent" || -f "$link" && ! -L "$link" ]]; then
         AGENT_CHANGED=yes
       fi
-      install -m 0755 "$src" "$home/quality-data-agent.new" && mv -f "$home/quality-data-agent.new" "$home/quality-data-agent"
+      install -m 0755 "$src" "$home/government-data-agent.new" && mv -f "$home/government-data-agent.new" "$home/government-data-agent"
     fi
     # Put by hand: a release agent's trial in course is over.
     rm -f "$home/pending"
   fi
-  [[ -x "$home/quality-data-agent" ]] || die "quality-data-agent is not installed: give --agent"
-  if [[ "$(readlink "$link" 2>/dev/null)" != ../../../var/lib/quality-data/agent/quality-data-agent ]]; then
-    ln -sfn ../../../var/lib/quality-data/agent/quality-data-agent "$link.new" && mv -Tf "$link.new" "$link"
+  [[ -x "$home/government-data-agent" ]] || die "government-data-agent is not installed: give --agent"
+  if [[ "$(readlink "$link" 2>/dev/null)" != ../../../var/lib/government-data/agent/government-data-agent ]]; then
+    ln -sfn ../../../var/lib/government-data/agent/government-data-agent "$link.new" && mv -Tf "$link.new" "$link"
   fi
-  install -D -m 0755 "$HERE/systemd/quality-data-agent-guard" "$ROOT/usr/local/lib/quality-data/quality-data-agent-guard"
+  install -D -m 0755 "$HERE/systemd/government-data-agent-guard" "$ROOT/usr/local/lib/government-data/government-data-agent-guard"
 }
 put_agent
 for old in qsdk quality-sdk; do
   [[ ! -e "$BIN/$old" ]] || say "$BIN/$old is no longer used on a server (the agent enrols it): it may be deleted"
 done
-[[ -L "$BIN/qd" ]] || ln -s quality-data-agent "$BIN/qd"
+[[ -L "$BIN/qd" ]] || ln -s government-data-agent "$BIN/qd"
 helper="${A[signing-helper]:-}"
 # Roles Anywhere's helper: for an origin read with it only (an [aws] one, or
 # --origin-auth roles-anywhere; one already installed is kept).
@@ -523,6 +577,16 @@ if [[ -n "${A[index-key]:-}" && -z "$ORIGIN_MOVED" ]]; then
   install -m 0644 "${A[index-key]}" "$ETC/index-key.pem"
 fi
 [[ -f "$ETC/index-key.pem" ]] || die "the index's public key is not pinned: give --index-key"
+# The code kept (not a secret): a run again needs neither it nor the token.
+if [[ -n "${A[code]:-}" && ! -s "$ETC/enrolment/code" ]]; then
+  printf '%s\n' "${A[code]}" >"$ETC/enrolment/code"
+  chmod 0644 "$ETC/enrolment/code"
+fi
+if [[ -n "$TOKEN_FILE" && ! -s "$ETC/enrolment/certificate.pem" ]]; then
+  say "the enrolment: this server's certificate from the enrolment service"
+  "${AGENT[@]}" enrol --installation "${A[installation]}" --token-file "$TOKEN_FILE" --enrol-url "$ENROL_AT" ||
+    die "the enrolment service gave no certificate (see above)"
+fi
 if [[ ! -f "$ETC/enrolment/private-key.pem" ]]; then
   "${AGENT[@]}" enrol --installation "${A[installation]}" >/dev/null
 fi
@@ -677,8 +741,8 @@ ACME_EMAIL=${A[acme-email]:-}
 OBS_VM=${A[machine-name]}
 POSTGRES_SERVER_NAME=${A[machine-name]}
 POSTGRES_PORT=5432
-POSTGRES_DB=quality_data
-APP_DB_USER=quality_data_app
+POSTGRES_DB=government_data
+APP_DB_USER=government_data_app
 POSTGRES_SUPERUSER_PASSWORD=$(openssl rand -hex 24)
 APP_DB_PASSWORD=$(openssl rand -hex 24)
 EOF
@@ -979,10 +1043,10 @@ else
     0) break ;;
     4) first_start ;;
     3) certificates ;;
-    *) fail "quality-data-agent install failed (exit $rc); run this again to resume" ;;
+    *) fail "government-data-agent install failed (exit $rc); run this again to resume" ;;
     esac
   done
-  ((rc == 0)) || fail "quality-data-agent install did not finish"
+  ((rc == 0)) || fail "government-data-agent install did not finish"
 fi
 if [[ -f "$RESTORING" ]]; then
   "${AGENT[@]}" restore --from-remote --finish || fail "the restore's last step failed (see above)"
@@ -990,26 +1054,26 @@ fi
 
 # --- 8. The agent's unit -------------------------------------------------------------
 
-UNIT="$ROOT/etc/systemd/system/quality-data-agent.service"
+UNIT="$ROOT/etc/systemd/system/government-data-agent.service"
 # A new unit or a new agent binary given here: the running agent is
 # restarted into them.
-if [[ -f "$UNIT" ]] && ! cmp -s "$HERE/systemd/quality-data-agent.service" "$UNIT"; then AGENT_CHANGED=yes; fi
-install -m 0644 "$HERE/systemd/quality-data-agent.service" "$UNIT"
+if [[ -f "$UNIT" ]] && ! cmp -s "$HERE/systemd/government-data-agent.service" "$UNIT"; then AGENT_CHANGED=yes; fi
+install -m 0644 "$HERE/systemd/government-data-agent.service" "$UNIT"
 [[ -z "${AGENT_CHANGED:-}" ]] || RESTART_AGENT="${RESTART_AGENT:-yes}"
 if [[ -n "$ROOT" ]]; then
-  say "under --root: systemctl enable --now quality-data-agent not run"
-  [[ -z "${RESTART_AGENT:-}" ]] || say "under --root: systemctl restart quality-data-agent not run"
+  say "under --root: systemctl enable --now government-data-agent not run"
+  [[ -z "${RESTART_AGENT:-}" ]] || say "under --root: systemctl restart government-data-agent not run"
 else
   systemctl daemon-reload
-  systemctl enable --now quality-data-agent
+  systemctl enable --now government-data-agent
   if [[ -n "${RESTART_AGENT:-}" ]]; then
     say "restarting the agent: it hands the new API the registry token at its start"
-    systemctl restart quality-data-agent
+    systemctl restart government-data-agent
   fi
 fi
 
 # The master's part of the lake's DRBD (core decision 0109): the agent leaves
-# what to do in /var/lib/quality-data/lake-drbd, these run it as root.
+# what to do in /var/lib/government-data/lake-drbd, these run it as root.
 for u in qd-lake-tiebreaker.service qd-lake-tiebreaker.path qd-lake-tiebreaker.timer; do
   install -m 0644 "$HERE/systemd/$u" "$ROOT/etc/systemd/system/$u"
 done

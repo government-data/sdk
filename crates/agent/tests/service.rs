@@ -204,7 +204,7 @@ fn host(state_file: &Path, installed: Option<&str>) -> (AgentHost, Fakes, Asked)
 fn state_file(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("agent-service-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    d.join("var/lib/quality-data/updater/state.json")
+    d.join("var/lib/government-data/updater/state.json")
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! `quality-data-agent`: the installation's update agent. `install.sh`
+//! `government-data-agent`: the installation's update agent. `install.sh`
 //! links it as `qd`, the short name a person types on the server.
 
 use std::path::PathBuf;
@@ -25,6 +25,9 @@ struct Args {
     force: bool,
     /// After `module`: the action and the module's name.
     rest: Vec<String>,
+    /// `enrol` and `code redeem` with the enrolment service (decision 0035).
+    token_file: Option<String>,
+    enrol_url: Option<String>,
 }
 
 /// The command line read, or how to exit (help, version, a usage error).
@@ -41,6 +44,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
         wait: false,
         force: false,
         rest: Vec::new(),
+        token_file: None,
+        enrol_url: None,
     };
     while let Some(arg) = args.next() {
         // `config init|apply|status` take their own options.
@@ -58,6 +63,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
             "--installation" => match args.next() {
                 Some(id) => a.installation = Some(id),
                 None => return Err(usage("--installation needs an id")),
+            },
+            "--token-file" => match args.next() {
+                Some(f) => a.token_file = Some(f),
+                None => return Err(usage("--token-file needs a file")),
+            },
+            "--enrol-url" => match args.next() {
+                Some(u) => a.enrol_url = Some(u),
+                None => return Err(usage("--enrol-url needs the service's URL")),
             },
             "--installed" => match args.next() {
                 Some(v) => a.installed = Some(v),
@@ -92,6 +105,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
                     Some(
                         "module"
                             | "code"
+                            | "token"
                             | "credentials"
                             | "admin-link"
                             | "restore"
@@ -121,7 +135,14 @@ fn main() -> ExitCode {
     }
     let paths = &a.paths;
     match a.command.as_deref() {
-        Some("enrol") => enrol(paths, a.installation.as_deref()),
+        Some("enrol") => match (&a.token_file, &a.enrol_url) {
+            (Some(file), Some(url)) => {
+                enrol_with_token(paths, a.installation.as_deref(), file, url)
+            }
+            (None, None) => enrol(paths, a.installation.as_deref()),
+            _ => usage("enrol: --token-file and --enrol-url go together"),
+        },
+        Some("token") => token(&a.rest),
         Some("config") if a.rest.is_empty() => config(paths),
         Some("config") => configuration(paths, &a.rest),
         Some("check") => match agent::check::run(paths, a.installed.as_deref(), a.download) {
@@ -144,6 +165,9 @@ fn main() -> ExitCode {
         Some("status") => status(paths),
         Some("doctor") => doctor(paths),
         Some("admin-link") => admin_link(paths, &a.rest, a.force),
+        Some("code") if a.rest.first().map(String::as_str) == Some("redeem") => {
+            code_redeem(a.token_file.as_deref(), a.enrol_url.as_deref())
+        }
         Some("code") => code(&a.rest),
         Some("version") => {
             println!("{}", agent::self_update::version_line());
@@ -184,6 +208,73 @@ fn code(rest: &[String]) -> ExitCode {
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// The token in a file (whitespace and the reading's leniency aside).
+fn read_token(file: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("could not read {file}: {e}"))?;
+    agent::token::normalize(&text)
+}
+
+/// `token check TEXT`: the canonical token, or why not (exit 1).
+fn token(rest: &[String]) -> ExitCode {
+    let [action, text] = rest else {
+        return usage("token check needs the token");
+    };
+    if action != "check" {
+        return usage(&format!("unknown token action {action:?}"));
+    }
+    match agent::token::normalize(text) {
+        Ok(t) => {
+            println!("{t}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `code redeem --token-file F --enrol-url U`: the token's installation
+/// code from the enrolment service, printed (as `code show` reads it).
+fn code_redeem(file: Option<&str>, url: Option<&str>) -> ExitCode {
+    let (Some(file), Some(url)) = (file, url) else {
+        return usage("code redeem needs --token-file and --enrol-url");
+    };
+    match read_token(file).and_then(|t| agent::enrol_service::redeem(url, &t)?.encode()) {
+        Ok(code) => {
+            println!("{code}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `enrol --installation ID --token-file F --enrol-url U`: the key and
+/// request made (or kept), the certificate asked of the enrolment service.
+fn enrol_with_token(paths: &Paths, installation: Option<&str>, file: &str, url: &str) -> ExitCode {
+    let Some(installation) = installation else {
+        return usage("enrol needs --installation ID");
+    };
+    match read_token(file)
+        .and_then(|t| agent::enrol_service::certificate(paths, installation, url, &t))
+    {
+        Ok(serial) => {
+            eprintln!(
+                "certificate {} (serial {serial})",
+                paths.certificate().display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -472,19 +563,20 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     tracing::info!(
         version = %agent::self_update::version(),
         every_secs = every.as_secs(),
-        "quality-data-agent runs"
+        "government-data-agent runs"
     );
     let rounds = once.then_some(1);
     // Before each round: renew the internal certificate when due, and tell
-    // quality-data the installed modules until it has heard them (at start,
+    // government-data the installed modules until it has heard them (at start,
     // and again after a failure), and send the audit events it has not
     // taken yet; hand the clusters' registry token when due, and at once
-    // after quality-data was told the modules anew (decision 0013); when it
+    // after government-data was told the modules anew (decision 0013); when it
     // lost the token handed (its API restarted), tell the modules and hand
     // the token again in this round (decision 0021).
     // The host keeps the token (it also hands it while an update waits for
     // the joined machines).
     let host = host.with_registry(registry);
+    let mut enrolment_failed = None;
     let mut before = || {
         // The release origin moved (decision 0032): the service stops for
         // its unit to start it on the new origin.
@@ -492,6 +584,9 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
             return true;
         }
         agent::service::renew_round(paths, &renewer, chrono::Utc::now());
+        // The enrolment certificate (Roles Anywhere's) at two thirds of its
+        // life, from the enrolment service (decision 0035).
+        agent::enrol_renew::round(paths, chrono::Utc::now().timestamp(), &mut enrolment_failed);
         host.keep_told(chrono::Utc::now());
         agent::service::flush_audit(paths);
         agent::service::disable_left_clients(paths);
@@ -515,7 +610,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// "Update now" from the server: the request filed through quality-data;
+/// "Update now" from the server: the request filed through government-data;
 /// with `wait`, followed in the state file until it ended.
 fn update(paths: &Paths, wait: bool) -> ExitCode {
     use agent::update;
@@ -524,7 +619,7 @@ fn update(paths: &Paths, wait: bool) -> ExitCode {
     let id = match filed {
         Ok(id) => id,
         Err(err) if err.contains("answered 404") => {
-            eprintln!("error: this quality-data does not take requests from the server ({err})");
+            eprintln!("error: this government-data does not take requests from the server ({err})");
             return ExitCode::FAILURE;
         }
         Err(err) => {
@@ -573,7 +668,7 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
     };
     logs();
     let done = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|lock| {
             let backup = agent::restore::backup(paths, arg)?;
             let host = agent::service::assemble(paths)?;
@@ -594,7 +689,7 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
     match done {
         Ok(o) if o.kind == updater::state::OutcomeKind::Restored => {
             println!("restored: {}", o.detail);
-            println!("start the service again: systemctl start quality-data-agent");
+            println!("start the service again: systemctl start government-data-agent");
             ExitCode::SUCCESS
         }
         Ok(o) => {
@@ -642,7 +737,7 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
     let name = name.unwrap_or_default();
     logs();
     let done = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|lock| {
             let lines = match step.as_deref() {
                 Some("--stage") => remote_restore::stage(paths, &name, from),
@@ -660,7 +755,9 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
                 println!("{l}");
             }
             if step.is_none() {
-                println!("restored: start the service again: systemctl start quality-data-agent");
+                println!(
+                    "restored: start the service again: systemctl start government-data-agent"
+                );
             }
             ExitCode::SUCCESS
         }
@@ -731,7 +828,7 @@ fn module(paths: &Paths, rest: &[String]) -> ExitCode {
     };
     logs();
     let done = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|_lock| act(&Adapters::new(paths)?, name));
     match done {
         Ok(warnings) => {
@@ -776,6 +873,7 @@ fn renew(paths: &Paths, force: bool, rest: &[String]) -> ExitCode {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--agent-only" => agent_only = true,
+            "--enrolment" => return agent::enrol_renew::command(paths),
             "--timeout" => match it.next() {
                 Some(m) => minutes = Some(m.as_str()),
                 None => return usage("--timeout needs minutes"),
@@ -843,12 +941,14 @@ impl agent::renew_all::OwnCertificate for OwnCertificate<'_> {
     }
 }
 
+/// `renew --enrolment`: the enrolment certificate from the enrolment
+/// service now (decision 0035), or by the running service at its next round.
 /// The internal certificate renewed when due, or now with `force`, under
 /// the agent's lock (the service renews too).
 fn renew_agent(paths: &Paths, force: bool) -> ExitCode {
     use agent::api::renew::Renewal;
     let renewed = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|lock| {
             agent::origin::refuse_during_update(paths)?;
             Ok((lock, agent::service::renewer(paths)?))

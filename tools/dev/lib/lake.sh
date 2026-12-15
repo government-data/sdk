@@ -80,12 +80,12 @@ lake_address() { # the machine's address in the core: LAKE_FWD's, which takes 44
   [ -n "$ip" ] && core_sql "update machines set address = '$ip' where name = '$LAKE'" >/dev/null
 }
 
-lake_oidc() { # the console's sign-in with Quality Data, as the lake machine gets it on an installation:
+lake_oidc() { # the console's sign-in with Government Data, as the lake machine gets it on an installation:
   # the role's secret oidc-people-secret is the master's (the core's client lake-rustfs holds the
   # same), the issuer the core's own, and RustFS trusts the web's CA (an installation's web
   # certificate is ACME's or the person's; here the installation's CA signed it). RustFS reaches
   # the issuer's host, localhost, through its forwarder (loopbacks). Never printed.
-  local src="$R/opt/quality-data/lake-rustfs/secrets/oidc-people-secret" dst="$DEV/lake/secrets/oidc-people-secret"
+  local src="$R/opt/government-data/lake-rustfs/secrets/oidc-people-secret" dst="$DEV/lake/secrets/oidc-people-secret"
   local issuer host changed=""
   sudo -n test -s "$src" && [ -f "$DEV/lake/.env" ] || return 0
   issuer="$(core_web /api/.well-known/openid-configuration | jq -r '.issuer // empty')"

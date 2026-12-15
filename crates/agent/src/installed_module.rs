@@ -1,4 +1,4 @@
-//! What the agent tells quality-data of each installed module (`PUT
+//! What the agent tells government-data of each installed module (`PUT
 //! /updater/v1/modules`, decision 0003), and what the core understands of
 //! it (`features`, decision 0009).
 

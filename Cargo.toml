@@ -8,13 +8,15 @@ members = ["crates/*"]
 edition = "2021"
 rust-version = "1.90"
 license = "MIT"
-authors = ["quality-data"]
+authors = ["government-data"]
 repository = "https://github.com/government-data/sdk"
 
 [workspace.dependencies]
 # The SDK's own crates.
 agent = { path = "crates/agent" }
 aws-client = { path = "crates/aws-client" }
+enrolment = { path = "crates/enrolment" }
+sdk-cli = { path = "crates/sdk-cli" }
 config-model = { path = "crates/config-model" }
 index-model = { path = "crates/index-model" }
 module-manifest = { path = "crates/module-manifest" }

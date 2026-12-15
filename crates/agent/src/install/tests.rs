@@ -15,10 +15,10 @@ struct Fake {
     damaged: Option<&'static str>,
     rejected: bool,
     certificate: Cell<bool>,
-    /// A `updater/v1` call quality-data does not answer, and how many
+    /// A `updater/v1` call government-data does not answer, and how many
     /// times before it answers.
     no_answer: Cell<Option<(&'static str, u32)>>,
-    /// quality-data answers another version.
+    /// government-data answers another version.
     wrong_version: bool,
 }
 
@@ -81,7 +81,7 @@ impl Installer for Fake {
                 ("reports".into(), module),
             ]
             .into(),
-            // `reports` requires what `quality-data` provides: put after it;
+            // `reports` requires what `government-data` provides: put after it;
             // `docs` requires nothing and still starts after the core.
             packages: vec![
                 package("reports", &["db"], &[]),
@@ -180,7 +180,7 @@ const PREPARE: [&str; 9] = [
     "put_version 1.0.0 core,docs,reports",
 ];
 
-/// The provision step: quality-data told the modules and handed the
+/// The provision step: government-data told the modules and handed the
 /// registry's token before any module is provisioned.
 const PROVISION: [&str; 3] = ["early_tell ", "token_handed ", "provision "];
 

@@ -11,10 +11,10 @@ const KEY_SHA256: &str = "a0d9582582bbc829b93f3bf0a6213c5c8930f9735dd87f7607ac2d
 fn outputs() -> serde_json::Value {
     let out = |v: &str| serde_json::json!({"sensitive": false, "type": "string", "value": v});
     serde_json::json!({
-        "releases_bucket": out("quality-data-releases-123456789012"),
+        "releases_bucket": out("government-data-releases-123456789012"),
         "trust_anchor_arn": out("arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/abc"),
         "profile_arn": out("arn:aws:rolesanywhere:eu-west-1:123456789012:profile/def"),
-        "installation_role_arn": out("arn:aws:iam::123456789012:role/quality-data-installation"),
+        "installation_role_arn": out("arn:aws:iam::123456789012:role/government-data-installation"),
         "index_public_key_pem": out(KEY_PEM),
         "publish_role_arn": out("arn:aws:iam::123456789012:role/other"),
     })
@@ -34,10 +34,10 @@ fn the_code_carries_the_outputs_the_domain_and_a_new_id() {
     let made = make(&outputs().to_string(), &request(" Quality.Example.org ")).unwrap();
     assert!(code::is_generated_id(&made.installation));
     assert_eq!(made.region, "eu-west-1");
-    assert_eq!(made.bucket, "quality-data-releases-123456789012");
+    assert_eq!(made.bucket, "government-data-releases-123456789012");
     assert_eq!(
         made.role_arn,
-        "arn:aws:iam::123456789012:role/quality-data-installation"
+        "arn:aws:iam::123456789012:role/government-data-installation"
     );
     assert_eq!(made.domain, "quality.example.org");
     assert_eq!(made.channel, "stable");
@@ -87,4 +87,22 @@ fn the_outputs_file_defaults_under_home() {
     let p = default_outputs(Some("/home/op".as_ref())).unwrap();
     assert_eq!(p, std::path::Path::new("/home/op/.config/qsdk/aws.json"));
     assert!(default_outputs(None).is_err());
+}
+
+#[test]
+fn the_enrolment_services_trust_anchor_is_named_once_there() {
+    let mut o = outputs();
+    let kms = "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/kms";
+    o["enrolment_trust_anchor_arn"] = serde_json::json!({"value": kms});
+    assert_eq!(
+        make(&o.to_string(), &request("q.example.org"))
+            .unwrap()
+            .trust_anchor_arn,
+        kms
+    );
+    o["enrolment_trust_anchor_arn"] = serde_json::json!({"value": ""});
+    assert!(make(&o.to_string(), &request("q.example.org"))
+        .unwrap()
+        .trust_anchor_arn
+        .ends_with("/abc"));
 }

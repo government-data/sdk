@@ -32,7 +32,7 @@ pub trait Provision {
     fn progress(&self, module: &str) -> Result<Option<Progress>, String>;
     fn save_progress(&self, module: &str, progress: &Progress) -> Result<(), String>;
     fn clear_progress(&self, module: &str) -> Result<(), String>;
-    /// `/opt/quality-data/<module>/secrets`.
+    /// `/opt/government-data/<module>/secrets`.
     fn secrets_dir(&self, module: &str) -> PathBuf;
     /// The secret file `name`, made unless it exists, owned by `uid`.
     fn ensure_secret(
@@ -113,7 +113,7 @@ pub trait Provision {
 }
 
 /// A module's operation while it runs, written before each step that
-/// changes something (`/var/lib/quality-data/updater/modules/<module>.json`).
+/// changes something (`/var/lib/government-data/updater/modules/<module>.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     /// `adding`, `removing` (its clients left to disable), `purging` or
@@ -163,8 +163,8 @@ pub fn check_features(m: &Manifest, features: &Features) -> Result<(), String> {
     for (uses, feature, what) in need {
         if uses && !features.has(feature) {
             return Err(format!(
-                "{} declares {what}, which this quality-data does not take: it needs a \
-                 quality-data whose updater/v1 has the feature {feature:?}",
+                "{} declares {what}, which this government-data does not take: it needs a \
+                 government-data whose updater/v1 has the feature {feature:?}",
                 m.name
             ));
         }
@@ -172,13 +172,13 @@ pub fn check_features(m: &Manifest, features: &Features) -> Result<(), String> {
     Ok(())
 }
 
-/// A warning when `m` declares events and quality-data does not take
+/// A warning when `m` declares events and government-data does not take
 /// them (decision 0017): it keeps none of its topics, so it refuses what
 /// the module publishes and reads.
 pub fn events_warning(m: &Manifest, features: Result<Features, String>) -> Option<String> {
     let missing = |why: String| {
         Some(format!(
-            "{} declares events, which {why}: it needs a quality-data whose updater/v1 \
+            "{} declares events, which {why}: it needs a government-data whose updater/v1 \
              has the feature {:?}",
             m.name,
             Features::MODULE_EVENTS
@@ -186,8 +186,8 @@ pub fn events_warning(m: &Manifest, features: Result<Features, String>) -> Optio
     };
     match features {
         Ok(f) if f.has(Features::MODULE_EVENTS) => None,
-        Ok(_) => missing("this quality-data does not take".into()),
-        Err(e) => missing(format!("quality-data may not take ({e})")),
+        Ok(_) => missing("this government-data does not take".into()),
+        Err(e) => missing(format!("government-data may not take ({e})")),
     }
 }
 
@@ -407,7 +407,7 @@ pub fn deprovision(
         if let Err(err) = p.disable_clients(&m.name) {
             warnings.push(format!(
                 "{}'s clients were not disabled ({err}); the service disables them once \
-                 quality-data answers",
+                 government-data answers",
                 m.name
             ));
             left = true;

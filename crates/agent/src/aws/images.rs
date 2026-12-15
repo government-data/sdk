@@ -195,7 +195,10 @@ fn make_private_dir(under: &Path) -> Result<PathBuf, String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let dir = under.join(format!("quality-data-pull-{}-{nanos}", std::process::id()));
+    let dir = under.join(format!(
+        "government-data-pull-{}-{nanos}",
+        std::process::id()
+    ));
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&dir)

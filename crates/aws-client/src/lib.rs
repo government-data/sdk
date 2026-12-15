@@ -9,9 +9,11 @@
 pub mod client;
 pub mod credentials;
 pub mod dev;
+pub mod dynamodb;
 pub mod ecr;
 pub mod fake;
 pub mod http;
 pub mod kms;
+pub mod query;
 pub mod rolesanywhere;
 pub mod sigv4;

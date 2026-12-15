@@ -206,7 +206,7 @@ fn an_unknown_algorithm_is_malformed_and_an_unknown_key_ignored() {
 fn todays_manifests_parse_unchanged() {
     for text in [
         include_str!("fixtures/docs.yaml"),
-        include_str!("fixtures/quality-data.yaml"),
+        include_str!("fixtures/government-data.yaml"),
         include_str!("fixtures/lake-rustfs.yaml"),
     ] {
         assert!(Manifest::parse(text).unwrap().oidc.is_none());

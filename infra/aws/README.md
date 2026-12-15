@@ -4,18 +4,18 @@ Decision 0001 (internal). Managed resources
 only: S3 (index, packages, reports), ECR (images), KMS (index signature) and
 IAM Roles Anywhere (who may pull), plus the Route 53 records of the public user
 guide (decision 0010, `site.tf`; the hosted zone itself is only read). It lives beside the orchestrator's resources
-in the same account with the `quality-data` prefix and reads, never creates, the
+in the same account with the `government-data` prefix and reads, never creates, the
 GitHub OIDC provider they share.
 
 ## The state
 
-Remote, in S3 (`versions.tf`): bucket `quality-data-terraform-state-<account>`,
+Remote, in S3 (`versions.tf`): bucket `government-data-terraform-state-<account>`,
 versioned, encrypted, public access blocked, HTTPS only, locked by S3's own
 lock file (`use_lockfile`, Terraform >= 1.10; no DynamoDB table). A person
 makes the bucket once, before the first `init`:
 
 ```bash
-B=quality-data-terraform-state-$(aws sts get-caller-identity --query Account --output text)
+B=government-data-terraform-state-$(aws sts get-caller-identity --query Account --output text)
 aws s3api create-bucket --bucket $B --region us-east-1
 aws s3api put-bucket-versioning --bucket $B --versioning-configuration Status=Enabled
 aws s3api put-public-access-block --bucket $B --public-access-block-configuration \
@@ -60,7 +60,7 @@ Each entry of `module_publishers` (by default `core` →
 image `web`; `lake-rustfs` → `government-data/rustfs`, image `admin`, not
 the mirrored `rustfs` and `gate`; `bi-superset` → `government-data/superset`,
 image `superset`) gets a role
-`quality-data-publish-<module>` that GitHub Actions assumes on a tag of that
+`government-data-publish-<module>` that GitHub Actions assumes on a tag of that
 repository that starts with the entry's `tag_prefix` (`v` by default); it may
 push only to those ECR repositories. One repository may hold several modules,
 each with its own role and prefix: `government-data/orchestrator` publishes
@@ -175,6 +175,60 @@ The CRL file is the list of every revoked serial. It lives beside the CA key,
 `~/qd-ca/installations.crl` by default (`--crl` to choose another), and is
 backed up with the key: losing it means a new CRL without the earlier serials.
 The person revoking needs the four CRL actions of the
-`quality-data-enrolment-officers` group (`rolesanywhere:ListCrls`, `ImportCrl`,
+`government-data-enrolment-officers` group (`rolesanywhere:ListCrls`, `ImportCrl`,
 `UpdateCrl`, `EnableCrl`): Terraform creates the group, not its members; a
 person adds the people who revoke to it.
+
+## The enrolment service (decision 0035, `enrolment_service*.tf`)
+
+Self-registration (`docs/enrolment-api.md`): a Lambda behind an HTTP API
+(5 requests/s, burst 10), a DynamoDB table, the enrolment CA's key in KMS
+(non-exportable, P-256; only the Lambda and `enrolment_ca_signers` sign), its
+own Roles Anywhere trust anchor beside the offline CA's (the installation
+role trusts both), a CloudTrail trail of the release bucket's reads (S3
+data events, $0.10 per 100,000) and an SNS topic of alerts. It is applied in
+two phases on the same state, after the release side above.
+
+Phase 1, the key and what needs no CA certificate. In `terraform.tfvars`:
+
+```hcl
+enrolment_ca_signers   = ["arn:aws:iam::<account>:root"] # who runs qsdk ca init / revoke
+enrolment_mail_domain  = "government-data.app"          # SES identity (DKIM)
+enrolment_mail_from    = "no-reply@government-data.app"
+enrolment_alert_emails = ["..."]
+```
+
+```bash
+terraform plan -out enrolment-1.plan && terraform apply enrolment-1.plan
+terraform output -json > ~/.config/qsdk/aws.json
+qsdk ca init --out enrolment-ca.pem      # signed in KMS: the key never leaves it
+```
+
+When `enrolment_mail_domain` is `site_domain` or under it, phase 1 also
+writes its records in that Route 53 zone (`enrolment_mail.tf`: three DKIM
+CNAMEs, MAIL FROM `mail.<domain>` MX and SPF, DMARC `enrolment_dmarc`; new
+names only, the site's records untouched); otherwise put the outputs
+`enrolment_ses_dkim` and `enrolment_mail_records` in the domain's DNS. SES
+starts in its sandbox per account and region (200 mails a day, only to
+verified addresses): unless `aws sesv2 get-account` says
+`ProductionAccessEnabled`, ask AWS for production access (SES console →
+Account dashboard → Request production access, or `aws sesv2
+put-account-details`; a day or so) before entities register.
+
+Phase 2, the service. Build the Lambda, give Terraform the certificate:
+
+```bash
+tools/build-enrol-service.sh            # target/enrol-service/enrol-service.zip
+# terraform.tfvars: enrolment_ca_pem = file("enrolment-ca.pem")
+terraform plan -out enrolment-2.plan && terraform apply enrolment-2.plan
+terraform output -json > ~/.config/qsdk/aws.json
+terraform output -raw enrolment_url     # QD_RELEASE_ENROL_URL for tools/release-installer.sh
+```
+
+`enrolment_reserved_concurrency` (2) fails on an account whose Lambda
+concurrency limit is 10 (new accounts): set it to -1, or ask for a higher
+limit. The Lambda writes the installation role's inline policy
+`installations-gate` itself (not in Terraform); the role's permissions
+boundary keeps it within the role's own policy. The publisher's commands:
+`qsdk installations list|show|ips|quota|unblock|block|gate`, `qsdk token
+renew`, `qsdk revoke --installation ID`.

@@ -1,15 +1,15 @@
 //! How a target and a previous version are written in the state file.
 //!
 //! Decision 0003 adds `modules`. For one platform version the file still
-//! carries the older `api` and `web` fields, which quality-data's API reads:
-//! the images `api` and `web` of the module `quality-data`. A file written by
+//! carries the older `api` and `web` fields, which government-data's API reads:
+//! the images `api` and `web` of the module `government-data`. A file written by
 //! the older engine (no `modules`) is read as that module with those two
 //! images, so an update in progress finishes or goes back after the engine is
 //! replaced. Writing `api` and `web` is removed by a later contract step.
 //!
 //! In the same way the file carries one package per module (`packages`) and,
 //! beside it, the older single `package` (and `manifest`), from the module
-//! `quality-data`: a file with only those is read as that module's package.
+//! `government-data`: a file with only those is read as that module's package.
 
 use std::path::PathBuf;
 
@@ -88,7 +88,7 @@ fn modules(version: &str, modules: Modules, api: String, web: String) -> Modules
     Modules::from([(LEGACY_MODULE.to_string(), module)])
 }
 
-/// The older single package: the one of the module `quality-data`.
+/// The older single package: the one of the module `government-data`.
 fn legacy_package<T>(packages: &[T], module: impl Fn(&T) -> &str) -> Option<&T> {
     packages.iter().find(|p| module(p) == LEGACY_MODULE)
 }
@@ -183,23 +183,23 @@ mod tests {
                 "version": "1.3.0",
                 "api": "r/api:1.3.0@sha256:a",
                 "web": "r/web:1.3.0@sha256:b",
-                "package": "/var/lib/quality-data/updater/packages/1.3.0.tar.gz",
+                "package": "/var/lib/government-data/updater/packages/1.3.0.tar.gz",
                 "notes": ""
             },
             "previous": {
                 "version": "1.2.0",
                 "api": "r/api:1.2.0@sha256:c",
                 "web": "r/web:1.2.0@sha256:d",
-                "package": "/var/lib/quality-data/updater/releases/1.2.0.tar",
+                "package": "/var/lib/government-data/updater/releases/1.2.0.tar",
                 "manifest": ["compose.yml"]
             },
-            "backup": "/var/lib/quality-data/backups/quality-data-1",
+            "backup": "/var/lib/government-data/backups/government-data-1",
             "installed_version": "1.2.0"
         })
     }
 
     #[test]
-    fn a_file_of_the_older_engine_is_read_as_the_quality_data_module() {
+    fn a_file_of_the_older_engine_is_read_as_the_government_data_module() {
         let s: State = serde_json::from_value(older_file()).unwrap();
         let Phase::Applying {
             target, previous, ..
@@ -216,19 +216,19 @@ mod tests {
         assert_eq!(images(&previous.modules)["api"], "r/api:1.2.0@sha256:c");
         assert_eq!(images(&previous.modules)["web"], "r/web:1.2.0@sha256:d");
         assert_eq!(previous.manifest_of(LEGACY_MODULE), ["compose.yml"]);
-        // Its single package is the quality-data module's.
+        // Its single package is the government-data module's.
         assert_eq!(
             target.packages,
             [ModulePackage {
                 module: LEGACY_MODULE.into(),
-                path: "/var/lib/quality-data/updater/packages/1.3.0.tar.gz".into(),
+                path: "/var/lib/government-data/updater/packages/1.3.0.tar.gz".into(),
             }]
         );
         assert_eq!(previous.packages.len(), 1);
         assert_eq!(previous.packages[0].module, LEGACY_MODULE);
         assert_eq!(
             previous.packages[0].path,
-            PathBuf::from("/var/lib/quality-data/updater/releases/1.2.0.tar")
+            PathBuf::from("/var/lib/government-data/updater/releases/1.2.0.tar")
         );
     }
 
@@ -273,7 +273,7 @@ mod tests {
             "r/orch:1.3.0@sha256:a"
         );
         assert_eq!(json["modules"]["orchestrator"]["version"], "1.3.0");
-        // Every package in its order, and the older field from quality-data.
+        // Every package in its order, and the older field from government-data.
         assert_eq!(json["packages"][0]["module"], "orchestrator");
         assert_eq!(json["packages"][1]["path"], "/p.tar.gz");
         assert_eq!(json["package"], "/p.tar.gz");
@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn without_the_quality_data_module_the_older_fields_are_empty() {
+    fn without_the_government_data_module_the_older_fields_are_empty() {
         let mut m = modules("1.3.0");
         m.remove(LEGACY_MODULE);
         let p = Previous {

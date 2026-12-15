@@ -117,13 +117,13 @@ cmd_agent() {
   # QD_BUILD names the build in its version line (`qd version`), so two
   # builds of one version are told apart.
   on "$MASTER" ". ~/.cargo/env && cd src/sdk && \
-QD_BUILD='${QD_DEV_AGENT_BUILD:-}' nice cargo build -q -j \"\$(nproc)\" -p agent --bin quality-data-agent && \
-mkdir -p target/qd-agent && strip -o target/qd-agent/quality-data-agent target/debug/quality-data-agent && \
-target/qd-agent/quality-data-agent version"
+QD_BUILD='${QD_DEV_AGENT_BUILD:-}' nice cargo build -q -j \"\$(nproc)\" -p agent --bin government-data-agent && \
+mkdir -p target/qd-agent && strip -o target/qd-agent/government-data-agent target/debug/government-data-agent && \
+target/qd-agent/government-data-agent version"
   # The agent a published version ships (floci_release.sh's [agent]).
   mkdir -p "$FD/agent/x86_64"
-  scp -q -F "$HERE/.ssh/config" "$MASTER:src/sdk/target/qd-agent/quality-data-agent" "$FD/agent/x86_64/quality-data-agent"
-  say "agent built on $MASTER: $FD/agent/x86_64/quality-data-agent ships with the next publish"
+  scp -q -F "$HERE/.ssh/config" "$MASTER:src/sdk/target/qd-agent/government-data-agent" "$FD/agent/x86_64/government-data-agent"
+  say "agent built on $MASTER: $FD/agent/x86_64/government-data-agent ships with the next publish"
 }
 
 cmd_master() {
@@ -140,7 +140,7 @@ cmd_master() {
     releases_bucket: {value: "qd-dev-releases"},
     trust_anchor_arn: {value: "arn:aws:rolesanywhere:us-east-1:000000000000:trust-anchor/qd-dev"},
     profile_arn: {value: "arn:aws:rolesanywhere:us-east-1:000000000000:profile/qd-dev"},
-    installation_role_arn: {value: "arn:aws:iam::000000000000:role/quality-data-installation"},
+    installation_role_arn: {value: "arn:aws:iam::000000000000:role/government-data-installation"},
     index_public_key_pem: {value: $k}}' >"$out/outputs.json"
   [ -s "$out/code" ] || "$QSDK" new-installation --domain "$DOMAIN" --outputs "$out/outputs.json" >"$out/code" ||
     die "qsdk new-installation failed"
@@ -150,7 +150,7 @@ cmd_master() {
   on "$MASTER" mkdir -p qd-install
   scp -q -F "$HERE/.ssh/config" "$FD/index-key.pem" "$out/aws_signing_helper" "$MASTER:qd-install/"
   # The agent's service in the development mode too: every AWS call to Floci.
-  on "$MASTER" "sudo mkdir -p /etc/systemd/system/quality-data-agent.service.d && sudo tee /etc/systemd/system/quality-data-agent.service.d/floci.conf >/dev/null" <<EOF
+  on "$MASTER" "sudo mkdir -p /etc/systemd/system/government-data-agent.service.d && sudo tee /etc/systemd/system/government-data-agent.service.d/floci.conf >/dev/null" <<EOF
 [Service]
 Environment=QD_DEV_AWS_ENDPOINT=$ENDPOINT AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1
 EOF
@@ -158,12 +158,12 @@ EOF
 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
 QD_SIGNING_HELPER_SHA256=\$(sha256sum qd-install/aws_signing_helper | cut -d' ' -f1) \
 src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem --machine-name $MASTER \
---agent src/sdk/target/qd-agent/quality-data-agent --signing-helper qd-install/aws_signing_helper \
+--agent src/sdk/target/qd-agent/government-data-agent --signing-helper qd-install/aws_signing_helper \
 --version $version --address ${QD_DEV_MASTER_ADDRESS:-10.80.0.10}${QD_DEV_MASTER_ARGS:+ $QD_DEV_MASTER_ARGS}"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"
   if [ "$rc" = 10 ]; then
-    on "$MASTER" sudo cat /etc/quality-data/enrolment/request.csr >"$out/request.csr"
+    on "$MASTER" sudo cat /etc/government-data/enrolment/request.csr >"$out/request.csr"
     if [ ! -s "$FD/ca/ca.pem" ]; then
       mkdir -p "$FD/ca" && chmod 700 "$FD/ca"
       openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
@@ -199,11 +199,11 @@ cmd_master_https() {
   local run="sudo src/sdk/packaging/install.sh --installation qd-dev-https --origin-url $url --origin-auth $auth \
 --registry $GATEWAY:${QD_DEV_HTTPS_REGISTRY_PORT:-5443} --origin-ca-file qd-install/https-ca.pem \
 --index-key qd-install/index-key.pem --domain $DOMAIN --machine-name $MASTER \
---agent src/sdk/target/qd-agent/quality-data-agent --version $version --address ${QD_DEV_MASTER_ADDRESS:-10.80.0.10}"
+--agent src/sdk/target/qd-agent/government-data-agent --version $version --address ${QD_DEV_MASTER_ADDRESS:-10.80.0.10}"
   rc=0; on "$MASTER" "$run" >"$out/install.log" 2>&1 || rc=$?
   tail -15 "$out/install.log"
   if [ "$rc" = 10 ]; then
-    on "$MASTER" sudo cat /etc/quality-data/enrolment/request.csr >"$out/request.csr"
+    on "$MASTER" sudo cat /etc/government-data/enrolment/request.csr >"$out/request.csr"
     [ -s "$FD/ca/ca.pem" ] || die "no enrolment CA at $FD/ca: release.sh https-up makes it"
     "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
       --out "$out/certificate.pem" "$out/request.csr" || die "sign-enrolment failed"

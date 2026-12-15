@@ -7,13 +7,13 @@
 //!
 //! 1. `started`: audit `ModulePurgeStarted`; the core must answer.
 //! 2. `backup`: its databases, volumes, keys and whole secrets folder into
-//!    `/var/lib/quality-data/backups/purge/<module>-<time>/`, `complete`
+//!    `/var/lib/government-data/backups/purge/<module>-<time>/`, `complete`
 //!    written last; if a critical piece cannot be backed up, nothing is
 //!    deleted.
 //! 3. `delete`: the core told the installed modules (it refuses to purge
 //!    one it still lists), then `DELETE /updater/v1/modules/{module}`.
 //! 4. `drop`: its databases, then its role.
-//! 5. `files`: its Compose volumes, then `/opt/quality-data/<module>/`.
+//! 5. `files`: its Compose volumes, then `/opt/government-data/<module>/`.
 //! 6. `done`: audit `ModulePurged`, the progress file removed.
 
 use module_manifest::Manifest;
@@ -113,7 +113,7 @@ fn run_step(
         // (V4): it is told the modules first, as `remove` tells it.
         "delete" => host
             .tell_core()
-            .map_err(|e| format!("quality-data was not told the modules: {e}"))
+            .map_err(|e| format!("government-data was not told the modules: {e}"))
             .and_then(|()| p.delete_module(module)),
         "drop" => match need()?.database_role() {
             Some(role) => {

@@ -1,0 +1,29 @@
+[package]
+name = "enrol-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "government-data-enrol"
+path = "src/main.rs"
+
+# The enrolment service (decision 0035): an AWS Lambda behind an HTTP API
+# (its own runtime loop, no Lambda SDK), or a local HTTP server for
+# development. Its records and rules are `enrolment`'s; the CA's signing is
+# `qsdk`'s (`sdk-cli`), with the CA key in KMS.
+[dependencies]
+aws-client.workspace = true
+enrolment.workspace = true
+flate2.workspace = true
+rand_core.workspace = true
+sdk-cli.workspace = true
+serde_json.workspace = true
+ureq.workspace = true

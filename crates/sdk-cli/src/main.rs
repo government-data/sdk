@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use sdk_cli::args::Args;
-use sdk_cli::pki::{self, Ca};
+use sdk_cli::pki;
+use sdk_cli::publisher;
 
 const USAGE: &str = "\
 usage: qsdk <command> [options]
@@ -16,26 +17,63 @@ The operator's tool, never installed on a server. A server makes its
 enrolment key and request with its agent: `qd enrol`.
 
 commands:
-  new-installation --domain DOMAIN [--channel stable|patch] [--outputs FILE]
-      Make a new installation's code (decision 0018): a generated id
-      (qd- and a ULID), the web's DOMAIN, the channel (default stable) and
-      the release side from FILE (default ~/.config/qsdk/aws.json), the
-      saved `terraform -chdir=infra/aws output -json`. The code goes to
-      standard output, alone; the server's installer takes it with
-      --code. It is not a secret.
-  sign-enrolment --ca-cert FILE --ca-key FILE [--days N] [--out FILE] REQUEST
-      By the CA's holder, offline: sign an installation's certificate
-      request for N days (default 365, never past the CA's own validity).
-      Refused without OU=installation and one CN. The certificate goes to
-      FILE or standard output; its serial is printed.
-  revoke --ca-cert FILE --ca-key FILE [--crl FILE] --trust-anchor-arn ARN
-         (--serial HEX | --certificate FILE) [--name NAME]
-      By the CA's holder: add the certificate to the CRL kept in FILE
-      (default ~/qd-ca/installations.crl, beside the CA key and backed up
-      with it; made if absent), sign it with the CA, and import it into
-      Roles Anywhere as the trust anchor's CRL NAME (default
-      installations), or update it.
-      AWS credentials come from the environment (AWS_ACCESS_KEY_ID...).
+  Installations register themselves from the installer with the
+  enrolment service (decision 0035, docs/enrolment-api.md). These commands
+  are the publisher's: they read the release side's Terraform outputs
+  (--outputs FILE, default ~/.config/qsdk/aws.json, `terraform -chdir=infra/aws
+  output -json`) for what is not given; AWS credentials come from the
+  environment.
+
+  ca init (--kms KEY | --ca-key FILE) [--name NAME] [--days N] --out FILE
+      Once, between the two applies of infra/aws: the installations' CA
+      certificate, self-signed by the KMS key (ECC_NIST_P256; default the
+      outputs' enrolment_ca_kms_key) for N days (default 3650). Its key
+      never leaves KMS. Terraform takes the certificate (enrolment_ca_pem).
+  installations list [--entity TEXT] [--status pending|issued|revoked] [--json yes]
+      Every installation: id, status, entity, domain, current certificate.
+  installations show ID [--json yes]
+      Who it is for, its token's uses (when, from where), its certificates,
+      the addresses it may download from, its quota, this and last month's
+      downloads (bytes, objects, manifests, layers, what was pulled, from
+      where) and its newest update reports (version).
+  installations ips ID add|remove CIDR
+      Where it may download from (its server's egress addresses; learnt
+      from the enrolment's own requests, at most 4). The gate is written.
+  installations quota ID [--bucket-gb N] [--layers N]
+      Its monthly download quota (default 20 GiB, 3000 layers).
+  installations block ID --reason TEXT | installations unblock ID
+      Stop its downloads until unblocked; unblock also lifts this month's
+      quota block.
+  installations registration-block (--email A | --email-domain D | --ip IP) [--reason TEXT]
+  installations registration-unblock (--email A | --email-domain D | --ip IP)
+  installations blocks
+      Who may not register from the installer.
+  installations gate
+      Write the download gate (the installation role's inline policy) now.
+  token renew ID [--token-days N] [--token-file OUT]
+      A new one-time token for the installation (the old one stops
+      working): a reinstall on a new server enrols a new key with it.
+  new-installation --domain DOMAIN --entity NAME [--contact EMAIL] [--note TEXT]
+                   [--channel stable|patch] [--token-days N] [--token-file OUT]
+                   [--offline yes]
+      The fallback when an entity cannot register itself: its record and a
+      one-time token (printed; written 0600 to OUT), with the one-line
+      install command; or with --offline yes (or no enrolment_table) only
+      the installation code, for install.sh --code and a request signed by
+      hand.
+  sign-enrolment (--kms KEY | --ca-cert FILE --ca-key FILE) [--days N] [--out FILE] REQUEST
+      Sign an installation's certificate request by hand (offline installs)
+      for N days (default 365, never past the CA's). Refused without
+      OU=installation and one CN. Recorded on the installation when the
+      records are reachable. The serial is printed.
+  revoke (--installation ID | --serial HEX | --certificate FILE) [--reason TEXT]
+         [--kms KEY | --ca-cert FILE --ca-key FILE] [--crl FILE|s3://BUCKET/KEY]
+         [--trust-anchor-arn ARN] [--name NAME]
+      Add the certificates (an installation's every one) to the CRL (default
+      the outputs' enrolment_crl_location, else ~/qd-ca/installations.crl), sign it
+      with the CA and import it into Roles Anywhere as the trust anchor's CRL
+      NAME (default installations). An installation revoked loses its token
+      and the gate refuses its downloads at once.
   publish --channel stable|patch (--to s3://BUCKET[/PREFIX]|dir:PATH | --bucket NAME)
           [--endpoint URL] --region REGION --kms-key KEY [--index-key FILE]
           [--registry HOST[:PORT][/PATH] [--registry-insecure yes] [--registry-ca FILE]]
@@ -140,9 +178,9 @@ commands:
       --check (pull requests): no tag nor clean tree needed, nothing
       written. No AWS.
 
-Development only: with QD_DEV_AWS_ENDPOINT=http://host:port set, publish and
-revoke call that AWS emulator (Floci) instead of AWS; new-installation calls
-no AWS and takes the emulator's outputs file. Never set it for a real account.";
+Development only: with QD_DEV_AWS_ENDPOINT=http://host:port set, every
+command calls that AWS emulator (Floci) instead of AWS. Never set it for a
+real account.";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -150,24 +188,9 @@ fn main() -> ExitCode {
         return usage("a command is needed");
     };
     let result = match command.as_str() {
-        "new-installation" => {
-            Args::parse(args, &["domain", "channel", "outputs"]).and_then(|a| new_installation(&a))
+        "new-installation" | "sign-enrolment" | "revoke" | "ca" | "installations" | "token" => {
+            publisher::command(&command, args.collect())
         }
-        "sign-enrolment" => Args::parse(args, &["ca-cert", "ca-key", "days", "out"])
-            .and_then(|a| sign_enrolment(&a)),
-        "revoke" => Args::parse(
-            args,
-            &[
-                "ca-cert",
-                "ca-key",
-                "crl",
-                "trust-anchor-arn",
-                "serial",
-                "certificate",
-                "name",
-            ],
-        )
-        .and_then(|a| revoke(&a)),
         "publish" => Args::parse(
             args,
             &[
@@ -291,144 +314,6 @@ fn config(args: Vec<String>) -> Result<(), String> {
 fn usage(error: &str) -> ExitCode {
     eprintln!("error: {error}\n\n{USAGE}");
     ExitCode::from(2)
-}
-
-fn new_installation(args: &Args) -> Result<(), String> {
-    use rand_core::RngCore;
-    use sdk_cli::new_installation::{default_outputs, make, Request};
-
-    // The development mode (decision 0023) never takes the real outputs'
-    // default: its code is for the emulator's outputs file.
-    let dev = aws_client::dev::DevEndpoint::from_env()?;
-    if let Some(dev) = &dev {
-        eprintln!("warning   {}", dev.warning());
-    }
-    let outputs = match (args.get("outputs"), &dev) {
-        (Some(file), _) => PathBuf::from(file),
-        (None, Some(_)) => {
-            return Err(format!(
-                "--outputs is required while {} is set: the emulator's outputs file",
-                aws_client::dev::VARIABLE
-            ))
-        }
-        (None, None) => default_outputs(std::env::var_os("HOME").as_deref())?,
-    };
-    let text = pki::read(&outputs)?;
-    let mut random = [0u8; 10];
-    rand_core::OsRng.fill_bytes(&mut random);
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis();
-    let request = Request {
-        domain: args.required("domain")?,
-        channel: args.get("channel").unwrap_or("stable"),
-        millis: u64::try_from(millis).map_err(|e| e.to_string())?,
-        random,
-    };
-    let code = make(&text, &request)?;
-    println!("{}", code.encode()?);
-    eprintln!("installation {}", code.installation);
-    eprintln!(
-        "On the server, as root: packaging/install.sh --code <the code> --agent quality-data-agent \\\n  \
-         --index-key index-key.pem --machine-name NAME [install.sh's other options]"
-    );
-    Ok(())
-}
-
-fn sign_enrolment(args: &Args) -> Result<(), String> {
-    let ca = Ca::load(
-        Path::new(args.required("ca-cert")?),
-        Path::new(args.required("ca-key")?),
-    )?;
-    let days = args
-        .get("days")
-        .map(|d| d.parse::<u32>())
-        .transpose()
-        .map_err(|_| "--days is a number of days".to_string())?;
-    let days = sdk_cli::sign::days_or_default(&ca, days);
-    let request = pki::read(Path::new(args.one("a certificate request")?))?;
-    let signed = sdk_cli::sign::sign(&ca, &request, days)?;
-    match args.get("out").map(PathBuf::from) {
-        Some(out) => {
-            pki::write_replacing(&out, signed.certificate_pem.as_bytes())?;
-            eprintln!("certificate  {}", pki::path(&out));
-        }
-        None => print!("{}", signed.certificate_pem),
-    }
-    eprintln!("installation {}", signed.installation);
-    eprintln!(
-        "serial       {} (keep it: `revoke` takes it)",
-        signed.serial
-    );
-    Ok(())
-}
-
-fn revoke(args: &Args) -> Result<(), String> {
-    use sdk_cli::revoke::{next_crl, parse_serial, upload, Uploaded};
-    use x509_cert::der::DecodePem;
-
-    let ca = Ca::load(
-        Path::new(args.required("ca-cert")?),
-        Path::new(args.required("ca-key")?),
-    )?;
-    let trust_anchor = args.required("trust-anchor-arn")?;
-    let region = trust_anchor
-        .split(':')
-        .nth(3)
-        .filter(|r| !r.is_empty())
-        .ok_or("--trust-anchor-arn is not a Roles Anywhere ARN")?;
-    let serial = match (args.get("serial"), args.get("certificate")) {
-        (Some(hex), None) => parse_serial(hex)?,
-        (None, Some(file)) => {
-            let pem = pki::read(Path::new(file))?;
-            let cert = x509_cert::Certificate::from_pem(pem.as_bytes())
-                .map_err(|e| format!("{file} is not a PEM certificate: {e}"))?;
-            if cert.tbs_certificate.issuer != *ca.subject() {
-                return Err(format!("{file} was not issued by this CA"));
-            }
-            cert.tbs_certificate.serial_number
-        }
-        _ => return Err("give --serial or --certificate, one of them".into()),
-    };
-    let crl_file = match args.get("crl") {
-        Some(file) => PathBuf::from(file),
-        None => sdk_cli::revoke::default_crl(std::env::var_os("HOME").as_deref())?,
-    };
-    let previous = crl_file
-        .exists()
-        .then(|| pki::read(&crl_file))
-        .transpose()?;
-    let next = next_crl(
-        &ca,
-        previous.as_deref(),
-        &serial,
-        std::time::SystemTime::now(),
-    )?;
-    pki::write_replacing(&crl_file, next.pem.as_bytes())?;
-    let listed = if next.already {
-        "already listed"
-    } else {
-        "added"
-    };
-    eprintln!("serial    {} ({listed})", pki::serial_hex(&serial));
-    eprintln!(
-        "crl       {} (number {}, {} revoked)",
-        pki::path(&crl_file),
-        next.number,
-        next.serials.len()
-    );
-    let account = std::rc::Rc::new(dev_account(region)?);
-    let ra = aws_client::rolesanywhere::RolesAnywhere::new(account);
-    let name = args.get("name").unwrap_or("installations");
-    match upload(&ra, name, trust_anchor, &next.pem).map_err(|e| format!("Roles Anywhere: {e}"))? {
-        Uploaded::Imported(id) => eprintln!("imported  CRL {name} ({id}), enabled"),
-        Uploaded::Updated(id) => eprintln!("updated   CRL {name} ({id}), enabled"),
-    }
-    eprintln!(
-        "The installation gets no new credentials from now on; those it holds last up to an hour."
-    );
-    Ok(())
 }
 
 /// The account the environment's credentials reach: AWS, or the emulator

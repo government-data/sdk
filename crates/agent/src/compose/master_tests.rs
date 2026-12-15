@@ -31,7 +31,10 @@ fn root(name: &str) -> PathBuf {
 /// `module` put under `root` with its manifest and compose file, installed
 /// alone, with `fake` as the runner.
 fn installed(root: &Path, module: &str, manifest: &str, compose: &str) -> DockerCompose {
-    let current = root.join("opt/quality-data").join(module).join("current");
+    let current = root
+        .join("opt/government-data")
+        .join(module)
+        .join("current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(current.join("module.yaml"), manifest).unwrap();
     std::fs::write(current.join("compose.yml"), compose).unwrap();
