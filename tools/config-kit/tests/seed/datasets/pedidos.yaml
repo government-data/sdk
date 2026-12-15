@@ -1,0 +1,6 @@
+dataset: pedidos
+from: { source: sqlserver, table: SowTest.ventas.Pedidos }
+key: [Id]
+fields:
+  Id: { column: Id, type: text }
+  Total: { column: Total, type: number }

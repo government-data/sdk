@@ -144,7 +144,7 @@ the core is built; the modules and the capabilities between them are planned.
 | `crates/aws-client`        | The few AWS calls, signed with SigV4 by hand (no AWS SDK), shared by the agent and the CLI.                                  |
 | `crates/sdk-cli`           | The operator's `qsdk` CLI: `sign-enrolment`, `revoke` and `publish` (never on a server).                                     |
 | `packaging/`               | `install.sh`, the agent's systemd units and `release-signing-key.asc`.                                                       |
-| `tools/`                   | `verify/` scripts, `mirror-image.sh` and `release-installer.sh`.                                                             |
+| `tools/`                   | `verify/` scripts, `mirror-image.sh`, `release-installer.sh` and `config-kit/` (`gd-config`: an entity configuration repository's seed, key fields and SFC matrix). |
 | `.github/workflows/`       | CI checks for Terraform, Rust and shell, and the release binaries.                                                           |
 
 Design records are internal and are not part of this repository.

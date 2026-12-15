@@ -1,0 +1,3 @@
+description: A longer name.
+do:
+  - alter_column: { table: SowTest.dbo.Personas, column: Nombre, type: nvarchar(200) }

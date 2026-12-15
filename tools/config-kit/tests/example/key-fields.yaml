@@ -1,0 +1,8 @@
+datasets:
+  clientes:
+    drift: [Ingresos, Egresos]
+    outlier_amount: Ingresos
+    dimension: [Oficina]
+    document_type: TipoDocumento
+    document_number: Documento
+    display_name: [Nombre, Apellido]

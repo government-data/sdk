@@ -1,0 +1,14 @@
+dataset: clientes
+
+lists: {}
+
+derived: {}
+
+# The quality dimensions measured per field.
+measures:
+  completeness: [Documento]
+
+# Other datasets the rules may read.
+references: {}
+
+named: {}

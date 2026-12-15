@@ -1,0 +1,10 @@
+datasets:
+  clientes:
+    timeliness: { date: Actualizado, default_days: 0 }
+    fields:
+      Documento: [completeness, validity: document, uniqueness]
+      Nombre: [completeness, validity: name]
+      Correo: [completeness, validity: email]
+      Ingresos: [completeness, accuracy: income]
+      Egresos: [completeness, accuracy: expenses]
+      Actualizado: [completeness, validity: date, timeliness]

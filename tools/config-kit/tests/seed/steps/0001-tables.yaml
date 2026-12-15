@@ -1,0 +1,12 @@
+# The kinds of step on tables of their own (seed/tests): the base.
+description: A table of people.
+do:
+  - create_table:
+      table: SowTest.dbo.Personas
+      columns:
+        - { name: Id, type: int }
+        - { name: Nombre, type: nvarchar(80) }
+        - { name: Email, type: nvarchar(120) }
+        - { name: Fecha, type: date }
+        - { name: Valor, type: float }
+        - { name: Viejo, type: nvarchar(10) }
