@@ -69,6 +69,16 @@ EOF
 cat >"$FAKES/government-data-agent" <<'EOF'
 #!/usr/bin/env bash
 echo "agent $*" >>"$QD_TEST_LOG"
+if [[ "$1" == token ]]; then # token check TEXT: QDT-GOOD… only
+  [[ "$2 $3" == "check QDT-GOOD"* ]] && { echo "$3"; exit 0; }
+  echo "error: the enrolment token does not check" >&2; exit 2
+fi
+if [[ "$1 $2" == "code redeem" ]]; then # the service gives qdc1-good for QDT-GOOD…
+  [[ "$*" == *" --enrol-url https://"* ]] || { echo "error: no enrolment service" >&2; exit 2; }
+  all="$*"; f="${all#*--token-file }"; f="${f%% *}"
+  grep -q '^QDT-GOOD' "$f" && { echo qdc1-good; exit 0; }
+  echo "error: the enrolment service refused the token" >&2; exit 1
+fi
 if [[ "$1" == code ]]; then # code show CODE: QD_TEST_CODE's lines for qdc1-good
   [[ "$2 $3" == "show qdc1-good" ]] && exec cat "$QD_TEST_CODE"
   echo "error: not an installation code" >&2; exit 2
@@ -76,6 +86,12 @@ fi
 if [[ "$*" == *config ]]; then # config: the real agent reads agent.toml when there is one
   if [[ -n "${QD_TEST_REAL_AGENT:-}" ]]; then exec "$QD_TEST_REAL_AGENT" --root "$QD_TEST_ROOT" config; fi
   exit "${QD_TEST_CONFIG_RC:-0}"
+fi
+if [[ "$*" == *" enrol --installation "*" --token-file "* ]]; then
+  d="$QD_TEST_ROOT/etc/government-data/enrolment"
+  [[ -z "${QD_TEST_ENROL_FAIL:-}" ]] || { echo "error: the enrolment service refused" >&2; exit 1; }
+  echo key >"$d/private-key.pem"; echo CERT >"$d/certificate.pem"
+  exit 0
 fi
 if [[ "$*" == *" enrol --installation "* ]]; then
   d="$QD_TEST_ROOT/etc/government-data/enrolment"
@@ -724,6 +740,58 @@ cp "$ROOT/etc/government-data/agent.toml" "$WORK/toml.old"
 run "${CARGS[@]}"
 check "--code on another installation's server: refused (2), agent.toml kept" bash -c \
   "test $rc = 2 && grep -q 'reinstall this server' '$WORK/out' && cmp -s '$WORK/toml.old' '$ROOT/etc/government-data/agent.toml'"
+
+# --- the enrolment token (decision 0035) ----------------------------------------------
+
+printf 'QDT-GOOD-0000-0000-0000-0000\n' >"$WORK/the.token"
+printf 'QDT-BAD0-0000-0000-0000-0000\n' >"$WORK/bad.token"
+token_args() { # the token's arguments for this ROOT
+  TARGS=(--token-file "$WORK/the.token" --enrol-url https://enrol.example --index-key "$WORK/real-key.pem"
+    --machine-name app.internal --agent "$FAKES/government-data-agent"
+    --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT")
+}
+new_root token && token_args
+run "${TARGS[@]}"
+check "--token-file: the service's code and certificate, installed with no exit 10 (0)" bash -c \
+  "test $rc = 0 && grep -q 'code redeem --token-file $WORK/the.token --enrol-url https://enrol.example' '$WORK/log' &&
+   grep -q 'enrol --installation qd-01jdxk5v2r8m3f9q7w4t6y0bnc --token-file $WORK/the.token --enrol-url https://enrol.example' '$WORK/log'"
+check "--token-file: the code kept, 0644, not the token" bash -c \
+  "test \"\$(cat '$ROOT/etc/government-data/enrolment/code')\" = qdc1-good &&
+   test \$(stat -c %a '$ROOT/etc/government-data/enrolment/code') = 644 &&
+   ! grep -rq QDT-GOOD '$ROOT/etc/government-data'"
+check "--token-file: agent.toml has the code's installation" \
+  grep -qx 'installation = "qd-01jdxk5v2r8m3f9q7w4t6y0bnc"' "$ROOT/etc/government-data/agent.toml"
+: >"$WORK/log"
+run --index-key "$WORK/real-key.pem" --machine-name app.internal --agent "$FAKES/government-data-agent" \
+  --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT"
+check "run again with neither code nor token: the kept code, no service asked (0)" bash -c \
+  "test $rc = 0 && grep -q 'code show qdc1-good' '$WORK/log' && ! grep -q 'redeem\\|--token-file' '$WORK/log'"
+: >"$WORK/log"
+run "${TARGS[@]}"
+check "run again with the token: the kept code and certificate, the token not used again (0)" bash -c \
+  "test $rc = 0 && ! grep -q 'redeem\\|enrol --installation' '$WORK/log'"
+new_root token-inline && token_args
+TARGS[0]=--token TARGS[1]=QDT-GOOD-0000-0000-0000-0000
+run "${TARGS[@]}"
+check "--token inline: installed (0), the token's temporary file gone" bash -c \
+  "test $rc = 0 && f=\$(sed -n 's/.*code redeem --token-file \\([^ ]*\\).*/\\1/p' '$WORK/log' | head -n1) &&
+   test -n \"\$f\" && ! test -e \"\$f\""
+token_refused() { # token_refused NAME TEXT ARGS...: exit 2 saying TEXT, nothing laid out
+  new_root token-refused && token_args
+  run "${@:3}"
+  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/government-data'"
+}
+token_refused "--token-file with --code: refused" "two ways to enrol" "${TARGS[@]}" --code qdc1-good
+token_refused "--token and --token-file: refused" "give one" "${TARGS[@]}" --token QDT-GOOD-0000-0000-0000-0000
+token_refused "--token-file with no enrolment service: refused" "give --enrol-url" "${TARGS[@]:0:2}" "${TARGS[@]:4}"
+token_refused "a token that does not check: refused before asking the service" "copy it again" \
+  --token-file "$WORK/bad.token" "${TARGS[@]:2}"
+token_refused "--token-file that does not exist: refused" "does not exist" --token-file "$WORK/nope" "${TARGS[@]:2}"
+new_root token-enrol-fails && token_args
+QD_TEST_ENROL_FAIL=1 run "${TARGS[@]}"
+check "the service gives no certificate: stops (1) naming it, the code kept for a run again" bash -c \
+  "test $rc != 0 && test $rc != 10 && grep -q 'gave no certificate' '$WORK/out' &&
+   test -s '$ROOT/etc/government-data/enrolment/code'"
 
 # --- the generic release origin (decision 0033) ---------------------------------------
 

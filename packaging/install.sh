@@ -3,6 +3,10 @@
 # decision 0006): run as root, idempotent (run again, it does only what is
 # missing, and resumes an install cut halfway).
 #
+#   sudo packaging/install.sh --token-file FILE --index-key index-key.pem \
+#     --machine-name NAME --agent ./government-data-agent [--enrol-url URL] \
+#     [install.sh's other options]
+#
 #   sudo packaging/install.sh --code CODE \
 #     --index-key index-key.pem --machine-name NAME --agent ./government-data-agent \
 #     [install.sh's other options]
@@ -49,6 +53,16 @@
 # is named otherwise: a release path of another project prefix follows it).
 # Without it, a helper_image already in agent.toml is kept.
 #
+# --token-file FILE (or --token TOKEN), the installation's one-time
+# enrolment token (decision 0035: install-government-data.sh registers the
+# installation with the enrolment service and gets it from the e-mailed
+# code; or the publisher's `qsdk new-installation`): the agent asks the
+# service (--enrol-url, default this installer's ENROL_URL below) for the
+# installation code (/v1/redeem) and, at step 4, the server's certificate
+# (/v1/certificate): no request to sign by hand, no exit 10. The code is
+# kept in /etc/government-data/enrolment/code, so a run again needs neither
+# --code nor the token (spent once the certificate is there).
+#
 # --code CODE, the installation code `qsdk new-installation` printed
 # (decision 0018), gives --installation, --region, --bucket, the three ARNs,
 # --channel and --domain; the agent (--agent, or the one installed) reads
@@ -81,6 +95,7 @@
 #    qd, the short name a person types, a link to government-data-agent. Any
 #    other qd already there is refused (exit 2) before anything changes.
 # 4. The enrolment: the agent (`qd enrol`) makes the key and the request;
+#    with a token, the enrolment service signs it at once;
 #    with no signed certificate yet it prints the request and exits 10:
 #    have it signed on the operator's machine (`qsdk sign-enrolment`),
 #    then run it again with --certificate. Only the agent goes on the
@@ -169,6 +184,10 @@
 set -euo pipefail
 umask 077
 
+# The enrolment service (decision 0035): tools/release-installer.sh writes
+# the release side's URL here; GD_ENROL_URL or --enrol-url give another.
+ENROL_URL="${GD_ENROL_URL:-}"
+
 HELPER_URL="https://rolesanywhere.amazonaws.com/releases/1.8.6/X86_64/Linux/Amzn2023/aws_signing_helper"
 HELPER_SHA256="${QD_SIGNING_HELPER_SHA256:-3553fdc515e5682541a9ebdd37031ec7f461169aa13ccbb6fbd5b7259644113d}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -194,7 +213,7 @@ done
   die "--sdk is no longer used: the agent enrols the server (qd enrol); run this again without --sdk"
 for k in "${!A[@]}"; do
   case "$k" in
-  code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
+  code | token | token-file | enrol-url | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
     version | updater-name | address | helper-image | security-updates | \
     install-docker | admin-email | admin-link | timezone | root | \
@@ -210,17 +229,52 @@ done
 [[ -z "${A[restore-name]:-}" || -n "${A[restore-from]:-}" ]] || die "--restore-name goes with --restore-from"
 [[ -z "${A[helper-image]:-}" || "${A[helper-image]}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] ||
   die "--helper-image must be REPO@sha256:<64 hex>"
+# The agent that reads a code and asks the enrolment service: --agent, or
+# the one installed.
+decoder() {
+  local d="${A[agent]:-${A[root]:-}/usr/local/bin/government-data-agent}"
+  if [[ -n "${A[agent]:-}" ]]; then
+    [[ -e "$d" ]] || die "--agent $d does not exist"
+    [[ -f "$d" ]] || die "--agent $d is not a file"
+    [[ -x "$d" ]] || die "--agent $d is not executable: run chmod +x $d, then run this again"
+  fi
+  [[ -x "$d" ]] || die "$1 needs the agent: give --agent"
+  printf '%s' "$d"
+}
+# The enrolment token (decision 0035): the code from the service, unless
+# kept from an earlier run. A token given inline goes to a 0600 file.
+SAVED_CODE="${A[root]:-}/etc/government-data/enrolment/code"
+TOKEN_FILE="" ENROL_AT=""
+if [[ -n "${A[token]:-}${A[token-file]:-}" ]]; then
+  [[ -z "${A[code]:-}" ]] || die "--token and --code are two ways to enrol: give one"
+  [[ -z "${A[token]:-}" || -z "${A[token-file]:-}" ]] || die "--token and --token-file: give one"
+  ENROL_AT="${A[enrol-url]:-$ENROL_URL}"
+  [[ -n "$ENROL_AT" ]] || die "--token needs the enrolment service: give --enrol-url URL (this installer names none)"
+  if [[ -n "${A[token-file]:-}" ]]; then
+    [[ -f "${A[token-file]}" ]] || die "--token-file ${A[token-file]} does not exist"
+    TOKEN_FILE="${A[token-file]}"
+  else
+    TOKEN_FILE="$(mktemp)"
+    trap 'rm -f "$TOKEN_FILE"' EXIT
+    printf '%s\n' "${A[token]}" >"$TOKEN_FILE"
+  fi
+  token_agent="$(decoder --token)"
+  "$token_agent" token check "$(<"$TOKEN_FILE")" >/dev/null || die "the enrolment token is not one (see above): copy it again"
+  if [[ -s "$SAVED_CODE" ]]; then
+    A[code]="$(<"$SAVED_CODE")"
+  else
+    A[code]="$("$token_agent" code redeem --token-file "$TOKEN_FILE" --enrol-url "$ENROL_AT")" ||
+      die "the enrolment service gave no installation code for the token (see above)"
+  fi
+elif [[ -z "${A[code]:-}" && -z "${A[installation]:-}" && -s "$SAVED_CODE" ]]; then
+  # A run again after enrolling with a token: the code kept then.
+  A[code]="$(<"$SAVED_CODE")"
+fi
 # The installation code: the agent decodes it (one parser, in Rust), and
 # its key=value lines fill the options it carries.
 declare -A CODE=()
 if [[ -n "${A[code]:-}" ]]; then
-  decoder="${A[agent]:-${A[root]:-}/usr/local/bin/government-data-agent}"
-  if [[ -n "${A[agent]:-}" ]]; then
-    [[ -e "$decoder" ]] || die "--agent $decoder does not exist"
-    [[ -f "$decoder" ]] || die "--agent $decoder is not a file"
-    [[ -x "$decoder" ]] || die "--agent $decoder is not executable: run chmod +x $decoder, then run this again"
-  fi
-  [[ -x "$decoder" ]] || die "--code needs the agent to read it: give --agent"
+  decoder="$(decoder --code)"
   lines="$("$decoder" code show "${A[code]}")" || die "--code is not an installation code (see above)"
   while IFS='=' read -r key value; do
     case "$key" in
@@ -523,6 +577,16 @@ if [[ -n "${A[index-key]:-}" && -z "$ORIGIN_MOVED" ]]; then
   install -m 0644 "${A[index-key]}" "$ETC/index-key.pem"
 fi
 [[ -f "$ETC/index-key.pem" ]] || die "the index's public key is not pinned: give --index-key"
+# The code kept (not a secret): a run again needs neither it nor the token.
+if [[ -n "${A[code]:-}" && ! -s "$ETC/enrolment/code" ]]; then
+  printf '%s\n' "${A[code]}" >"$ETC/enrolment/code"
+  chmod 0644 "$ETC/enrolment/code"
+fi
+if [[ -n "$TOKEN_FILE" && ! -s "$ETC/enrolment/certificate.pem" ]]; then
+  say "the enrolment: this server's certificate from the enrolment service"
+  "${AGENT[@]}" enrol --installation "${A[installation]}" --token-file "$TOKEN_FILE" --enrol-url "$ENROL_AT" ||
+    die "the enrolment service gave no certificate (see above)"
+fi
 if [[ ! -f "$ETC/enrolment/private-key.pem" ]]; then
   "${AGENT[@]}" enrol --installation "${A[installation]}" >/dev/null
 fi

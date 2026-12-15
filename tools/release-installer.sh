@@ -17,6 +17,11 @@
 #                         secret half (required; never in a repository)
 #   QD_RELEASE_KEY        the key's fingerprint (default the one below)
 #   QD_RELEASE_PUBKEY     its public key (default packaging/release-signing-key.asc)
+#   QD_RELEASE_ENROL_URL  the enrolment service (sdk docs/enrolment-api.md),
+#                         https://…, stamped into install.sh's ENROL_URL so
+#                         the installer registers there (Terraform output
+#                         enrolment_url); unset: the installer has none and
+#                         installs by installation code (the offline path)
 #
 # It writes government-data-installer-VERSION.tar.gz (packaging/install.sh,
 # docker-apt.sh and the systemd units, the agent as government-data-agent and
@@ -48,6 +53,10 @@ version=$1 agent=$2 index_key=$3
 out=${4:-$here/target/installer-$version}
 key=${QD_RELEASE_KEY:-$DEFAULT_KEY}
 pubkey=${QD_RELEASE_PUBKEY:-$here/packaging/release-signing-key.asc}
+enrol_url=${QD_RELEASE_ENROL_URL:-}
+[[ -z $enrol_url || $enrol_url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
+  die "QD_RELEASE_ENROL_URL must be https://host[/path], not $enrol_url"
+enrol_url=${enrol_url%/}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION must be X.Y.Z, not $version"
 [[ -n ${QD_RELEASE_GNUPGHOME:-} ]] || die "QD_RELEASE_GNUPGHOME must name the GnuPG home of the release signing key ($usage)"
 [[ -d $QD_RELEASE_GNUPGHOME ]] || die "QD_RELEASE_GNUPGHOME $QD_RELEASE_GNUPGHOME is not a folder"
@@ -75,6 +84,11 @@ trap 'rm -rf "$check_home" "$stage"' EXIT
 tree=$stage/$name
 install -d -m 0750 "$tree" "$tree/packaging" "$tree/packaging/systemd"
 install -m 0750 "$here/packaging/install.sh" "$tree/packaging/install.sh"
+if [[ -n $enrol_url ]]; then
+  sed -i "s|^ENROL_URL=\"\${GD_ENROL_URL:-}\"|ENROL_URL=\"\${GD_ENROL_URL:-$enrol_url}\"|" "$tree/packaging/install.sh"
+  grep -qF "ENROL_URL=\"\${GD_ENROL_URL:-$enrol_url}\"" "$tree/packaging/install.sh" ||
+    die "install.sh does not name the enrolment service $enrol_url"
+fi
 install -m 0640 "$here/packaging/docker-apt.sh" "$tree/packaging/docker-apt.sh"
 for unit in "$here"/packaging/systemd/*; do
   if [[ -x $unit ]]; then mode=0750; else mode=0640; fi
