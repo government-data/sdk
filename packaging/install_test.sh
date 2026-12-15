@@ -16,7 +16,9 @@
 # and a run that changes the .env recreating the core's services; the
 # generic release origin (decision 0033): its options and refusals, agent.toml's
 # [origin] (read by the agent built here when there is one), the secrets'
-# files, and a moved origin kept.
+# files, and a moved origin kept; the first administrator's link printed
+# before the agent's run that waits for the lake, once a run, anew on a
+# run that resumes the install.
 #
 #   packaging/install_test.sh
 set -euo pipefail
@@ -52,13 +54,17 @@ case "$*" in
 *"--no-deps updater-certificate "*) echo pem >"$QD_TEST_ROOT/etc/quality-data/internal/certificate.pem" ;;
 *" exec -T api /usr/local/bin/server timezone set Not/AZone") echo "timezone: not a time zone" >&2; exit 1 ;;
 *" exec -T api /usr/local/bin/server timezone set "*) echo "${*##* }" ;;
-*" exec -T api /usr/local/bin/server admin-access "*) printf 'choose the password at\nhttps://quality.example/activate#TOKEN\n' ;;
+*" exec -T api /usr/local/bin/server admin-access "*)
+  if [[ -n "${QD_TEST_CHOSEN:-}" ]]; then echo "the account already chose its password: --force issues a link to choose another"
+  else printf 'choose the password at\nhttps://quality.example/activate#TOKEN\n'; fi ;;
 esac
 exit 0
 EOF
 # The agent, from its install.json as decision 0006 says: it prepares and
 # exits 4; it starts (PostgreSQL is healthy only with its machine
-# certificate) and exits 3 without the internal certificate; it verifies.
+# certificate) and exits 3 without the internal certificate; it provisions
+# (QD_TEST_PROVISION_FAIL: no lake machine approved in time, exit 1, the
+# step kept) and verifies.
 cat >"$FAKES/quality-data-agent" <<'EOF'
 #!/usr/bin/env bash
 echo "agent $*" >>"$QD_TEST_LOG"
@@ -108,9 +114,10 @@ case "$(sed -n 's/.*"step": "\(.*\)".*/\1/p' "$upd/install.json" 2>/dev/null)" i
 prepared | start)
   at start
   [[ -s "$QD_TEST_MOD/machine/machine.pem" ]] || { echo "postgres is unhealthy" >&2; exit 1; }
-  at verify ;;
+  at provision ;;
 esac
 [[ -s "$QD_TEST_ROOT/etc/quality-data/internal/certificate.pem" ]] || exit 3
+[[ -z "${QD_TEST_PROVISION_FAIL:-}" ]] || { echo "error: no lake machine was approved in 10 minutes" >&2; exit 1; }
 rm -f "$upd/install.json"
 EOF
 # The default route: QD_TEST_ROUTE=none has none.
@@ -423,6 +430,58 @@ run "${ARGS[@]}" --admin-email admin@example.com --admin-link
 check "--admin-link asks for a new link" bash -c "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out'"
 QD_TEST_FAIL="admin-access" run "${ARGS[@]}" --admin-email admin@example.com --admin-link
 check "a failing server admin-access fails the run (1)" test "$rc" = 1
+
+# --- the first administrator's link before the lake wait ----------------------------
+
+# The core's commands, the agent's runs and the link asked, in order.
+with_link() { grep -oE "$ORDER|server admin-access" "$WORK/log" | uniq | tr '\n' ';'; }
+new_root admin-early
+: >"$WORK/log"
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+check "an install with --admin-email finishes (0)" test "$rc" = 0
+check "the link is asked once the core runs, before the agent's run that waits for the lake" \
+  test "$(with_link)" = \
+  "agent --root $ROOT install;ca-init;up --detach --no-build postgres;run --rm --no-deps app-machine;agent --root $ROOT install;run --rm --no-deps updater-certificate;server admin-access;agent --root $ROOT install;"
+check "the link is asked and printed once in the run, written to no file" bash -c \
+  "test \$(grep -c 'admin-access' '$WORK/log') = 1 && test \$(grep -c 'activate#TOKEN' '$WORK/out') = 1 &&
+   ! grep -rq 'TOKEN' '$ROOT'"
+check "after the link it says what to do next: the password, Settings → Machines, the join, approve" bash -c \
+  "grep -A1 'activate#TOKEN' '$WORK/out' | grep -q 'next: open that link and choose the password; sign in, open Settings → Machines' &&
+   grep -q 'run the join command it shows on that machine and approve' '$WORK/out' &&
+   grep -q 'goes on by itself' '$WORK/out'"
+check "at the end it says the link was printed above and how to make a new one" \
+  grep -q 'printed above, before the lake wait.*sudo qd admin-link admin@example.com --force' "$WORK/out"
+check "what says it was printed holds no link" bash -c \
+  "test -f '$ROOT/var/lib/quality-data/updater/admin-link-printed' &&
+   ! test -s '$ROOT/var/lib/quality-data/updater/admin-link-printed'"
+
+new_root admin-resume
+: >"$WORK/log"
+QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+check "the lake wait running out stops the install (1), the link printed before it" bash -c \
+  "test $rc = 1 && grep -q 'activate#TOKEN' '$WORK/out' && grep -q 'next: open that link' '$WORK/out' &&
+   ! grep -q 'printed above' '$WORK/out'"
+: >"$WORK/log"
+run "${ARGS[@]}" --admin-email admin@example.com
+check "a run that resumes the install prints a fresh link before the agent's run, once" bash -c \
+  "test $rc = 0 && test '$(with_link)' = 'server admin-access;agent --root $ROOT install;' &&
+   test \$(grep -c 'activate#TOKEN' '$WORK/out') = 1 && grep -q 'printed above' '$WORK/out'"
+
+new_root admin-chosen
+QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+QD_TEST_CHOSEN=1 run "${ARGS[@]}" --admin-email admin@example.com
+check "resumed after the password was chosen: no link, the next steps without it" bash -c \
+  "test $rc = 0 && grep -q 'already chose its password' '$WORK/out' && ! grep -q 'activate#TOKEN' '$WORK/out' &&
+   grep -q 'next: sign in, open Settings → Machines' '$WORK/out' && ! grep -q 'open that link' '$WORK/out'"
+
+new_root admin-not-yet
+: >"$WORK/log"
+QD_TEST_FAIL="admin-access" run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+check "a link that cannot be made before the wait does not stop the install; the end asks again" bash -c \
+  "grep -q 'could not be made yet' '$WORK/out' && test \$(grep -c 'admin-access' '$WORK/log') = 2 &&
+   test $rc = 1 && grep -q 'server admin-access failed' '$WORK/out' &&
+   test \$(grep -c 'agent --root .* install' '$WORK/log') = 3"
+new_root root # back to the installed server
 
 # --- the platform's time zone ----------------------------------------------------------
 
