@@ -1,0 +1,19 @@
+# An invented entity's clients, for the kit's tests.
+dataset: clientes
+description: "Clientes de una entidad de ejemplo."
+source: clientes
+from: { source: sqlserver, table: Ejemplo.dbo.Clientes }
+key: [Documento]
+fields:
+  TipoDocumento: { column: tipodocumento, type: text }
+  Documento:
+    column: documento
+    type: text
+    description: "Número del documento del cliente."
+  Nombre: { column: nombre, type: text }
+  Apellido: { column: apellido, type: text }
+  Oficina: { column: oficina, type: text, roles: [advisor_office] }
+  Ingresos: { column: ingresos, type: number }
+  Egresos: { column: egresos, type: number }
+  Correo: { column: correo, type: text }
+  Actualizado: { column: actualizado, type: date, roles: [updated] }
