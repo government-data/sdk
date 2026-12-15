@@ -17,7 +17,7 @@ variable "modules" {
     fails while its repositories still hold images (force_delete is off), so
     no published version disappears by mistake. Third-party images a module
     runs are mirrored into its own repositories by digest
-    (tools/mirror-image.sh): quality-data's traefik, postgres and dolt (its
+    (tools/mirror-image.sh): core's traefik and postgres, quality's dolt (its
     catalog), lake-rustfs's rustfs and gate (Traefik in front of the lake;
     its own image is admin, the lake admin adapter), bi-superset's valkey
     (its cache and sessions; its own image is superset), engine-trino's
@@ -31,7 +31,8 @@ variable "modules" {
   EOT
   type        = map(list(string))
   default = {
-    "quality-data" = ["api", "web", "traefik", "postgres", "dolt"]
+    core           = ["api", "web", "traefik", "postgres"]
+    quality        = ["quality", "dolt"]
     orchestrator   = ["orchestrator"]
     "engine-trino" = ["engine-trino", "trino", "proxy"]
     "query-trino"  = ["trino", "proxy"]
@@ -148,10 +149,15 @@ variable "module_publishers" {
   # renaming a repository needs its `repo` here changed and applied. The orchestrator repository holds two
   # modules, each with its own role and tag prefix (decision 0011).
   default = {
-    "quality-data" = {
+    core = {
       repo   = "government-data/core"
       images = ["api", "web"]
       ids    = { owner = 359174349, repo = 1465567877 }
+    }
+    quality = {
+      repo   = "government-data/quality-data"
+      images = ["quality"]
+      ids    = { owner = 359174349, repo = 1485304676 }
     }
     docs = {
       repo   = "government-data/docs"
@@ -224,4 +230,45 @@ variable "site_pages_verification" {
     condition     = length(trimspace(var.site_pages_verification)) > 0
     error_message = "site_pages_verification must be the TXT value GitHub shows in the organisation's Pages settings."
   }
+}
+
+variable "index_signers" {
+  description = <<-EOT
+    Principal ARNs of the people who may sign the index with the KMS key
+    besides the publish role (signing.tf): whoever runs `qsdk publish`,
+    `withdraw`, `support` or `origin` from their own machine. Prefer an IAM
+    role that requires MFA; the account's root user is
+    arn:aws:iam::<account>:root. Empty: only the publish role signs.
+  EOT
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for a in var.index_signers : can(regex("^arn:aws:iam::[0-9]{12}:(root|role/.+|user/.+)$", a))])
+    error_message = "Each index_signers entry must be an IAM principal ARN (root, role/… or user/…)."
+  }
+}
+
+variable "audit_log_days" {
+  description = "Days the account's CloudTrail logs are kept in their bucket (audit.tf)."
+  type        = number
+  default     = 365
+}
+
+variable "budget_monthly_usd" {
+  description = "Monthly cost, in USD, past which the budget alarm mails budget_emails (budget.tf)."
+  type        = number
+  default     = 10
+}
+
+variable "budget_emails" {
+  description = "E-mail addresses the budget alarm writes to. Set in terraform.tfvars (not committed). Empty: the budget exists with no alarm."
+  type        = list(string)
+  default     = []
+}
+
+variable "budget_project_tag" {
+  description = "The budget counts only costs tagged Project=<this> (the cost allocation tag is turned on by budget.tf). null: the whole account."
+  type        = string
+  default     = "quality-data"
+  nullable    = true
 }
