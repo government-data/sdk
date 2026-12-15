@@ -23,6 +23,7 @@ const AS_ROOT: &[&str] = &[
     "config",
     "check",
     "install",
+    "lake-ready",
     "run",
     "update",
     "restore",

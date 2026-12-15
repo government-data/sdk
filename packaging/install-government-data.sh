@@ -41,9 +41,11 @@
 # fingerprint must be the one pinned below, SHA256SUMS must carry that
 # key's good signature and the tarball must match its sum.
 #
-# Exit status: install.sh's (0 installed; 1 a step failed or the lake wait
-# ran out: run it again; 2 a refusal; 10 waiting for a signed certificate;
-# 12 a restore waiting for its commands); 11 waiting for the e-mailed code.
+# Exit status: install.sh's (0 installed; 1 a step failed: run it again; 2
+# a refusal; 10 waiting for a signed certificate; 12 a restore waiting for
+# its commands; 13 paused, waiting for a lake machine to be joined and
+# approved: run it again then; 130 interrupted: run it again); 11 waiting
+# for the e-mailed code.
 # shellcheck disable=SC2329 # the is_* checkers are called by name, through ask and value
 set -euo pipefail
 umask 077
@@ -344,6 +346,8 @@ fi
 docker_now=""
 if [[ -z "$started" ]]; then
   value admin-email "The first administrator's e-mail" "${O[email]:-}" is_email
+  [[ -n "${O[machine-name]:-}" || -z "$interactive" ]] ||
+    echo "  This server's machine name: the name the other machines reach it by. With no DNS entry for it, the installer gives it this server's address in /etc/hosts here, and the join commands carry the address to the other machines." >&2
   value machine-name "This server's machine name" "$(hostname -f 2>/dev/null || hostname)" is_machine
   tz=$(timedatectl show -p Timezone --value 2>/dev/null || true)
   [[ -n "$tz" ]] || tz=$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')
@@ -423,6 +427,8 @@ case $rc in
 0) say "Government Data is installed. Next time, the same command does only what is missing." ;;
 10) enrolment_stop ;;
 12) say "run the commands printed above, then run again: $SELF" ;;
+13) say "once the lake machine is approved, run again: $SELF" ;;
+130) say "interrupted; run again to resume: $SELF" ;;
 2) say "install.sh refused (see above); fix that, then run again with the option changed" ;;
 *)
   if [[ -f "$INSTALL_JSON" ]] && grep -q '"step": *"provision"' "$INSTALL_JSON"; then

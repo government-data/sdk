@@ -45,6 +45,7 @@ mkdir -p "$FAKES"
 cat >"$FAKES/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $*" >>"$QD_TEST_LOG"
+[[ -z "${COMPOSE_IGNORE_ORPHANS:-}" ]] || echo "orphans ignored: $*" >>"$QD_TEST_LOG.env"
 [[ -z "${QD_TEST_FAIL:-}" || "$*" != *"$QD_TEST_FAIL"* ]] || exit 1
 case "$*" in
 "version --format "*) echo "${QD_TEST_ENGINE:-29.10.0}" ;;
@@ -56,6 +57,7 @@ case "$*" in
 *" exec -T api /usr/local/bin/server timezone set "*) echo "${*##* }" ;;
 *" ps --status running --quiet api") [[ -n "${QD_TEST_API_DOWN:-}" ]] || echo 0123abcd ;;
 *" exec -T api /usr/local/bin/server admin-access "*)
+  echo '{"level":"WARN","message":"admin access link issued from the server","emailed":false}' >&2
   if [[ -n "${QD_TEST_CHOSEN:-}" ]]; then echo "the account already chose its password: --force issues a link to choose another"
   else printf 'choose the password at\nhttps://quality.example/activate#TOKEN\n'; fi ;;
 esac
@@ -64,11 +66,13 @@ EOF
 # The agent, from its install.json as decision 0006 says: it prepares and
 # exits 4; it starts (PostgreSQL is healthy only with its machine
 # certificate) and exits 3 without the internal certificate; it provisions
-# (QD_TEST_PROVISION_FAIL: no lake machine approved in time, exit 1, the
-# step kept) and verifies.
+# (QD_TEST_PROVISION_FAIL: no lake machine approved in time, exit 5, the
+# step kept) and verifies. lake-ready answers QD_TEST_LAKE_READY (1: none).
 cat >"$FAKES/government-data-agent" <<'EOF'
 #!/usr/bin/env bash
 echo "agent $*" >>"$QD_TEST_LOG"
+if [[ "$*" == *" lake-ready" ]]; then exit "${QD_TEST_LAKE_READY:-1}"; fi
+if [[ "$*" == *" install"* ]]; then echo "install output=${QD_INSTALL_OUTPUT:-}" >>"$QD_TEST_LOG.env"; fi
 if [[ "$1" == token ]]; then # token check TEXT: QDT-GOOD… only
   [[ "$2 $3" == "check QDT-GOOD"* ]] && { echo "$3"; exit 0; }
   echo "error: the enrolment token does not check" >&2; exit 2
@@ -134,7 +138,7 @@ prepared | start)
   at provision ;;
 esac
 [[ -s "$QD_TEST_ROOT/etc/government-data/internal/certificate.pem" ]] || exit 3
-[[ -z "${QD_TEST_PROVISION_FAIL:-}" ]] || { echo "error: no lake machine was approved in 10 minutes" >&2; exit 1; }
+[[ -z "${QD_TEST_PROVISION_FAIL:-}" ]] || { echo "install: paused: platform 1.0.0 waits for a lake machine" >&2; exit 5; }
 rm -f "$upd/install.json"
 EOF
 # The default route: QD_TEST_ROUTE=none has none.
@@ -431,10 +435,13 @@ check "an --admin-email that is not an address is refused (2)" test "$rc" = 2
 : >"$WORK/log"
 run "${ARGS[@]}" --admin-email admin@example.com
 check "--admin-email asks the core's server admin-access, once installed" grep -qx \
-  "docker compose --project-name core --project-directory $MOD/current --file $MOD/current/compose.yml --env-file $MOD/.env exec -T api /usr/local/bin/server admin-access --email admin@example.com" \
+  "docker compose --progress quiet --project-name core --project-directory $MOD/current --file $MOD/current/compose.yml --env-file $MOD/.env exec -T api /usr/local/bin/server admin-access --email admin@example.com" \
   "$WORK/log"
 check "the link is printed to the terminal and written to no file" bash -c \
   "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out' && ! grep -rq 'TOKEN' '$ROOT'"
+check "  with the core's sentence, and none of its log lines" bash -c \
+  "grep -q 'first administrator, admin@example.com' '$WORK/out' && grep -q '    choose the password at' '$WORK/out' &&
+   ! grep -q 'admin access link issued' '$WORK/out'"
 : >"$WORK/log"
 run "${ARGS[@]}" --admin-email admin@example.com
 check "run again with --admin-email it prints no new link and says how to ask one" bash -c \
@@ -462,10 +469,21 @@ check "the link is asked once the core runs, before the agent's run that waits f
 check "the link is asked and printed once in the run, written to no file" bash -c \
   "test \$(grep -c 'admin-access' '$WORK/log') = 1 && test \$(grep -c 'activate#TOKEN' '$WORK/out') = 1 &&
    ! grep -rq 'TOKEN' '$ROOT'"
-check "after the link it says what to do next: the password, Settings → Machines, the join, approve" bash -c \
-  "grep -A1 'activate#TOKEN' '$WORK/out' | grep -q 'next: open that link and choose the password; sign in, open Settings → Machines' &&
-   grep -q 'run the join command it shows on that machine and approve' '$WORK/out' &&
+check "after the link it says what to do next, in order: the password, Settings → Machines, the join, approve" bash -c \
+  "grep -A2 'activate#TOKEN' '$WORK/out' | grep -q 'next, in this order:' &&
+   grep -q '1. open the link above and choose the password' '$WORK/out' &&
+   grep -q '2. sign in at https://quality.example and open Settings → Machines' '$WORK/out' &&
+   grep -q '3. add a machine with the role lake' '$WORK/out' &&
+   grep -q '4. run that join command as root on the lake machine' '$WORK/out' &&
+   grep -q '5. back in Settings → Machines, approve that machine' '$WORK/out' &&
    grep -q 'goes on by itself' '$WORK/out'"
+check "the agent's runs show short lines (QD_INSTALL_OUTPUT=human), the log's place said" bash -c \
+  "! grep -q 'install output=\$' '$WORK/log.env' && grep -q 'install output=human' '$WORK/log.env' &&
+   grep -q 'detailed log: /var/lib/government-data/updater/install.log' '$WORK/out'"
+check "the core's one-shots run with orphans ignored and Compose's progress off" bash -c \
+  "grep -q 'orphans ignored: compose --progress quiet --project-name core .*app-machine' '$WORK/log.env' &&
+   grep -q 'orphans ignored: compose --progress quiet --project-name core .*updater-certificate' '$WORK/log.env' &&
+   grep -q 'compose --progress quiet --project-name core .* up --detach --no-build postgres' '$WORK/log'"
 check "at the end it says the link was printed above and how to make a new one" \
   grep -q 'printed above, before the lake wait.*sudo qd admin-link admin@example.com --force' "$WORK/out"
 check "what says it was printed holds no link" bash -c \
@@ -475,21 +493,30 @@ check "what says it was printed holds no link" bash -c \
 new_root admin-resume
 : >"$WORK/log"
 QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
-check "the lake wait running out stops the install (1), the link printed before it" bash -c \
-  "test $rc = 1 && grep -q 'activate#TOKEN' '$WORK/out' && grep -q 'next: open that link' '$WORK/out' &&
-   ! grep -q 'printed above' '$WORK/out'"
+check "the lake wait running out pauses the install (13, no error), the link and steps before it" bash -c \
+  "test $rc = 13 && grep -q 'activate#TOKEN' '$WORK/out' && grep -q '1. open the link above' '$WORK/out' &&
+   grep -q 'paused: waiting for a lake machine (nothing failed)' '$WORK/out' &&
+   grep -q 'once it is approved, run this install again' '$WORK/out' &&
+   ! grep -q 'error' '$WORK/out' && ! grep -q 'printed above' '$WORK/out'"
 : >"$WORK/log"
 run "${ARGS[@]}" --admin-email admin@example.com
 check "a run that resumes the install prints a fresh link before the agent's run, once" bash -c \
   "test $rc = 0 && test '$(with_link)' = 'server admin-access;agent --root $ROOT install;' &&
    test \$(grep -c 'activate#TOKEN' '$WORK/out') = 1 && grep -q 'printed above' '$WORK/out'"
+new_root admin-lake-there
+QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+QD_TEST_LAKE_READY=0 run "${ARGS[@]}" --admin-email admin@example.com
+check "resumed with a lake machine approved already: the link, no steps to add one" bash -c \
+  "test $rc = 0 && grep -q 'activate#TOKEN' '$WORK/out' && ! grep -q 'next, in this order' '$WORK/out' &&
+   ! grep -q 'add a machine with the role lake' '$WORK/out'"
 
 new_root admin-chosen
 QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
 QD_TEST_CHOSEN=1 run "${ARGS[@]}" --admin-email admin@example.com
 check "resumed after the password was chosen: no link, the next steps without it" bash -c \
   "test $rc = 0 && grep -q 'already chose its password' '$WORK/out' && ! grep -q 'activate#TOKEN' '$WORK/out' &&
-   grep -q 'next: sign in, open Settings → Machines' '$WORK/out' && ! grep -q 'open that link' '$WORK/out'"
+   grep -q '1. sign in at https://quality.example and open Settings → Machines' '$WORK/out' &&
+   ! grep -q 'open the link above' '$WORK/out'"
 check "  and the end says the password was chosen, not that a link was printed" bash -c \
   "grep -q 'already chose the password: no link now.*sudo qd admin-link admin@example.com --force' '$WORK/out' &&
    ! grep -q 'printed above' '$WORK/out'"
@@ -523,6 +550,41 @@ check "a link that cannot be made before the wait does not stop the install; the
   "grep -q 'could not be made yet' '$WORK/out' && test \$(grep -c 'admin-access' '$WORK/log') = 2 &&
    test $rc = 1 && grep -q 'server admin-access failed' '$WORK/out' &&
    test \$(grep -c 'agent --root .* install' '$WORK/log') = 3"
+# --- this server's names and the installation's CA ------------------------------------
+
+new_root names
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
+check "names that do not resolve get this server's address in /etc/hosts, marked" bash -c \
+  "test $rc = 0 && grep -qx '10.0.0.9 app.internal quality.example # government-data install' '$ROOT/etc/hosts' &&
+   test \$(stat -c %a '$ROOT/etc/hosts') = 644 && grep -q 'did not resolve here' '$WORK/out'"
+run "${ARGS[@]}"
+check "  run again: no second line" bash -c \
+  "test $rc = 0 && test \$(grep -c 'government-data install' '$ROOT/etc/hosts') = 1"
+new_root names-dns
+mkdir -p "$ROOT/etc" && printf '10.0.0.50 quality.example\n10.0.0.9 app.internal\n' >"$ROOT/etc/hosts"
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
+check "names that resolve already: /etc/hosts left as it was" bash -c \
+  "test $rc = 0 && ! grep -q 'government-data install' '$ROOT/etc/hosts'"
+# The web's certificate the installation's CA signs: where the CA is, its
+# SHA-256 and how to trust it, at the end; nothing for a certificate of
+# the customer's.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=inst-0001 \
+  -keyout "$MOD/ca/ca.key" -out "$MOD/ca/ca.crt" 2>/dev/null
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=quality.example \
+  -keyout "$MOD/certs/local.key" -out "$WORK/local.csr" 2>/dev/null
+openssl x509 -req -in "$WORK/local.csr" -CA "$MOD/ca/ca.crt" -CAkey "$MOD/ca/ca.key" -CAcreateserial \
+  -CAserial "$WORK/serial" -days 1 -out "$MOD/certs/local.crt" 2>/dev/null
+fp="$(openssl x509 -in "$MOD/ca/ca.crt" -noout -fingerprint -sha256 | sed 's/^.*=//')"
+run "${ARGS[@]}"
+check "a web certificate of the installation's CA: the CA's place, SHA-256, download and trust, at the end" bash -c \
+  "test $rc = 0 && grep -q 'the CA: /opt/government-data/core/ca/ca.crt on this server, SHA-256 $fp' '$WORK/out' &&
+   grep -q 'curl -fsSk -o government-data-ca.crt https://quality.example/api/install/ca.crt' '$WORK/out' &&
+   grep -q 'update-ca-certificates' '$WORK/out' && grep -q 'certutil -addstore -f Root' '$WORK/out' &&
+   grep -q 'trust-the-installations-ca' '$WORK/out'"
+run "${ARGS[@]}" --tls-cert "$WORK/web.crt" --tls-key "$WORK/web.key"
+check "  the customer's certificate (--tls-cert): nothing about the CA" bash -c \
+  "test $rc = 0 && ! grep -q 'own CA signs' '$WORK/out'"
+
 new_root root # back to the installed server
 
 # --- the platform's time zone ----------------------------------------------------------

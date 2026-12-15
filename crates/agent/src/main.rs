@@ -165,6 +165,7 @@ fn main() -> ExitCode {
         Some("status") => status(paths),
         Some("doctor") => doctor(paths),
         Some("admin-link") => admin_link(paths, &a.rest, a.force),
+        Some("lake-ready") => lake_ready(paths),
         Some("code") if a.rest.first().map(String::as_str) == Some("redeem") => {
             code_redeem(a.token_file.as_deref(), a.enrol_url.as_deref())
         }
@@ -370,9 +371,16 @@ fn admin_link(paths: &Paths, rest: &[String], force: bool) -> ExitCode {
     if force {
         cmd.arg("--force");
     }
-    match cmd.status() {
-        Ok(s) if s.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+    // The link on stdout; the core's own log lines (an older core logs one
+    // as JSON) shown only when it fails.
+    cmd.stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped());
+    match cmd.output() {
+        Ok(o) if o.status.success() => ExitCode::SUCCESS,
+        Ok(o) => {
+            eprint!("{}", String::from_utf8_lossy(&o.stderr));
+            ExitCode::FAILURE
+        }
         Err(e) => {
             eprintln!("error: docker: {e}");
             ExitCode::FAILURE
@@ -475,10 +483,16 @@ fn config(paths: &Paths) -> ExitCode {
     }
 }
 
-/// The first platform version, under the agent's lock.
+/// The first platform version, under the agent's lock. Under install.sh
+/// (or on a terminal) it shows short lines and keeps its JSON log in
+/// `updater/install.log` ([`agent::install_output`]); its stops are said
+/// as progress there, since install.sh goes on by itself.
 fn install(paths: &Paths, version: Option<&str>) -> ExitCode {
     use agent::install::{adapters, Done};
-    logs();
+    let human = agent::install_output::init_install(&paths.install_log());
+    // A person joins the lake machine while this waits: an hour, with a
+    // line every few minutes; `qd module add` keeps its ten minutes.
+    agent::modules::provisioner::wait_for_lake_up_to(agent::install::LAKE_WAIT);
     let done = agent::service::lock(paths).and_then(|_lock| {
         let installer = adapters::Adapters::new(paths)?;
         agent::install::install(&installer, &adapters::files(paths), version)
@@ -488,12 +502,22 @@ fn install(paths: &Paths, version: Option<&str>) -> ExitCode {
             println!("installed {version}");
             ExitCode::SUCCESS
         }
+        Ok(Done::Prepared { version }) if human => {
+            eprintln!("install: platform {version} downloaded and checked; the core starts next");
+            ExitCode::from(4)
+        }
         Ok(Done::Prepared { version }) => {
             println!(
                 "{version} prepared, nothing started: run the first-start commands, \
                  then run `qd install` again"
             );
             ExitCode::from(4)
+        }
+        Ok(Done::NeedsCertificate { version }) if human => {
+            eprintln!(
+                "install: platform {version}: the core runs; the agent's certificate is issued next"
+            );
+            ExitCode::from(3)
         }
         Ok(Done::NeedsCertificate { version }) => {
             println!(
@@ -503,6 +527,14 @@ fn install(paths: &Paths, version: Option<&str>) -> ExitCode {
             );
             ExitCode::from(3)
         }
+        Ok(Done::WaitingForLake { version }) => {
+            eprintln!(
+                "install: paused: platform {version} waits for a lake machine (none was approved \
+                 within {} minutes); nothing failed, run the install again to go on",
+                agent::install::LAKE_WAIT.as_secs() / 60
+            );
+            ExitCode::from(agent::install::EXIT_WAITING_FOR_LAKE)
+        }
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE
@@ -510,17 +542,30 @@ fn install(paths: &Paths, version: Option<&str>) -> ExitCode {
     }
 }
 
+/// `lake-ready` (for install.sh): exit 0 when a lake machine is approved,
+/// 1 when none is, 3 when the core cannot tell (not running yet, or an
+/// older core).
+fn lake_ready(paths: &Paths) -> ExitCode {
+    match agent::update::client(paths).and_then(|api| api.lake_values()) {
+        Ok(Some(_)) => {
+            println!("approved");
+            ExitCode::SUCCESS
+        }
+        Ok(None) => {
+            println!("none");
+            ExitCode::FAILURE
+        }
+        Err(err) => {
+            eprintln!("unknown: {err}");
+            ExitCode::from(3)
+        }
+    }
+}
+
 /// One JSON object per line on stderr, into journald (decision 0027):
 /// `timestamp`, `level`, `message` and the event's fields at the top.
 fn logs() {
-    tracing_subscriber::fmt()
-        .json()
-        .flatten_event(true)
-        .with_current_span(false)
-        .with_span_list(false)
-        .with_writer(std::io::stderr)
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    agent::install_output::init_json();
 }
 
 /// The agent as a service: its lock, the real host, rounds until stopped.

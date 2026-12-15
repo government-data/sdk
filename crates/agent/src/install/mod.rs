@@ -31,6 +31,12 @@
 //! The install is reported once it is done, and when it fails after a
 //! version was chosen (decision 0004).
 //!
+//! A provision that waits for a lake machine longer than [`LAKE_WAIT`]
+//! pauses ([`Done::WaitingForLake`], exit [`EXIT_WAITING_FOR_LAKE`]): a
+//! person joins and approves that machine, which is a step of the install,
+//! not a failure, so nothing is reported; run again, it resumes at
+//! provision (manual install of 2026-12-15).
+//!
 //! It stops twice (decision 0006), each time for the installer to run a
 //! module's own commands and run it again: after prepare, before anything
 //! starts ([`Done::Prepared`]), and after the start while the internal
@@ -114,6 +120,12 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 /// The wait between two tries of a call government-data did not answer.
 pub const ANSWER_EVERY: Duration = Duration::from_secs(5);
 
+/// How long `install` waits for a lake machine to be approved before it
+/// pauses ([`Done::WaitingForLake`]).
+pub const LAKE_WAIT: Duration = Duration::from_secs(60 * 60);
+/// The agent's exit status when it paused for a lake machine.
+pub const EXIT_WAITING_FOR_LAKE: u8 = 5;
+
 /// How a run of `install` ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Done {
@@ -125,6 +137,10 @@ pub enum Done {
     /// Started; the internal certificate is missing. Run it again once it
     /// is issued.
     NeedsCertificate { version: String },
+    /// Provisioned up to a module that requires the lake, and no lake
+    /// machine was approved within [`LAKE_WAIT`]. Run it again once one
+    /// is: it resumes at provision.
+    WaitingForLake { version: String },
 }
 
 /// The installation's files `install` looks at.
@@ -159,6 +175,7 @@ pub fn install(i: &dyn Installer, files: &Files, version: Option<&str>) -> Resul
             let o = i
                 .choose(version)
                 .map_err(|e| stopped("choose", &cloud(e)))?;
+            crate::progress!("platform {} chosen", o.version);
             let p = Progress::new(&o.version);
             p.save(&files.progress)?;
             (p, Some(o))
@@ -168,7 +185,8 @@ pub fn install(i: &dyn Installer, files: &Files, version: Option<&str>) -> Resul
     let done = steps(i, files, p, offer);
     match &done {
         Ok(Done::Installed { .. }) => i.report(&version, None),
-        Ok(Done::Prepared { .. } | Done::NeedsCertificate { .. }) => {}
+        Ok(Done::Prepared { .. } | Done::NeedsCertificate { .. } | Done::WaitingForLake { .. }) => {
+        }
         Err(err) => i.report(&version, Some(err)),
     }
     done
@@ -197,6 +215,7 @@ fn steps(
             }
             Step::Prepared => p.step = Step::Start,
             Step::Start => {
+                crate::progress!("starting the modules that need nothing from the core");
                 i.start().map_err(|e| stopped("start", &e))?;
                 p.step = Step::Provision;
             }
@@ -204,12 +223,20 @@ fn steps(
                 if !i.internal_certificate() {
                     return Ok(Done::NeedsCertificate { version: p.version });
                 }
+                crate::progress!("provisioning the modules that need the core");
                 i.tell_modules_early();
                 i.hand_registry_token();
-                until_answered(i, &|| i.provision()).map_err(|e| stopped("provision", &e))?;
+                match until_answered(i, &|| i.provision()) {
+                    Ok(()) => {}
+                    Err(e) if crate::modules::lake::waits_for_lake(&e) => {
+                        return Ok(Done::WaitingForLake { version: p.version });
+                    }
+                    Err(e) => return Err(stopped("provision", &e)),
+                }
                 p.step = Step::Verify;
             }
             Step::Verify => {
+                crate::progress!("checking that every module answers");
                 i.sync_module_hosts();
                 verify(i, &p.version).map_err(|e| stopped("verify", &e))?;
                 Progress::remove(&files.progress)?;
@@ -223,11 +250,18 @@ fn steps(
 /// Everything fetched and checked before anything is put.
 fn prepare(i: &dyn Installer, o: &Offer) -> Result<(), String> {
     let order = apply_order(&o.packages)?;
+    let total = order.len();
     let downloaded = order
         .iter()
-        .map(|p| Ok((p.module.as_str(), i.download_package(o, p)?)))
+        .enumerate()
+        .map(|(n, p)| {
+            let package = i.download_package(o, p)?;
+            crate::progress!(done = n + 1, total, "packages {}/{total}", n + 1);
+            Ok((p.module.as_str(), package))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     i.pull_images(o)?;
+    crate::progress!("putting platform {} in place", o.version);
     for (module, package) in &downloaded {
         i.put_package(module, package)?;
     }

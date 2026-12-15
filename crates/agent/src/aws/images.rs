@@ -150,7 +150,8 @@ impl ImagePuller for Docker {
                 ));
             }
         }
-        for image in images {
+        let total = images.len();
+        for (n, image) in images.iter().enumerate() {
             let t = std::time::Instant::now();
             let out = Command::new(&self.docker)
                 .arg("--config")
@@ -167,6 +168,7 @@ impl ImagePuller for Docker {
                 duration_ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX),
                 "image pulled"
             );
+            crate::progress!(done = n + 1, total, "images {}/{total}", n + 1);
         }
         Ok(())
     }
