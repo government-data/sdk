@@ -219,7 +219,8 @@ Phase 2, the service. Build the Lambda, give Terraform the certificate:
 
 ```bash
 tools/build-enrol-service.sh            # target/enrol-service/enrol-service.zip
-# terraform.tfvars: enrolment_ca_pem = file("enrolment-ca.pem")
+# terraform.tfvars (no functions there: the certificate itself, as a heredoc)
+{ printf 'enrolment_ca_pem = <<PEM\n'; cat enrolment-ca.pem; printf 'PEM\n'; } >> terraform.tfvars
 terraform plan -out enrolment-2.plan && terraform apply enrolment-2.plan
 terraform output -json > ~/.config/qsdk/aws.json
 terraform output -raw enrolment_url     # QD_RELEASE_ENROL_URL for tools/release-installer.sh
