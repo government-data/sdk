@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -11,8 +10,7 @@ fn home(name: &str) -> PathBuf {
 }
 
 fn script(path: &Path, body: &str) -> String {
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::fake_exec::write(path, &format!("#!/bin/sh\n{body}\n"));
     sha256_of(path).unwrap()
 }
 
