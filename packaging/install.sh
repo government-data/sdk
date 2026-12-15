@@ -126,15 +126,23 @@
 #    two files once the updater's certificate is there) runs, in order.
 # 8. The agent's systemd unit, enabled; restarted when it or the agent
 #    given with --agent changed.
-# 9. With --admin-email, once installed (this run or an earlier one): the
-#    core's `server admin-access` (core decision 0086) creates that first
-#    administrator, pending, and its one-time link to choose the password
-#    is printed here, to this terminal only: no password exists, the link
-#    is written to no file. Only once: a run after the link was printed
-#    (`$VAR/updater/admin-link-printed`, which holds no link) prints none,
-#    so running this again (another option changed) does not replace the
-#    link already handed out (load test 2026-12-09, finding 12); `qd
-#    admin-link ADDRESS` asks for a new one, as --admin-link here does.
+# 9. With --admin-email: the core's `server admin-access` (core decision
+#    0086) creates that first administrator, pending, and its one-time link
+#    to choose the password is printed here, to this terminal only: no
+#    password exists, the link is written to no file. It is printed as soon
+#    as the core runs, before the agent's run that provisions the modules
+#    and waits for a lake machine (up to 10 minutes), with what to do next:
+#    choose the password, Settings → Machines, the join command on the lake
+#    machine, approve it; the install goes on by itself. A run that resumes
+#    an unfinished install (after that wait ran out) prints a fresh one
+#    while the password is not chosen (the core gives none once it is). At
+#    the end of a run that printed it, it is not printed again. Once
+#    installed, a run that printed none prints it only once: a run after
+#    the link was printed (`$VAR/updater/admin-link-printed`, which holds
+#    no link) prints none, so running this again (another option changed)
+#    does not replace the link already handed out (load test 2026-12-09,
+#    finding 12); `qd admin-link ADDRESS` asks for a new one, as
+#    --admin-link here does.
 # 10. With --timezone, once installed: the platform's time zone (an IANA
 #    name, America/Bogota or UTC) set with the core's `server timezone set`
 #    (core decision 0079); the core checks the name. Without it the platform
@@ -903,6 +911,38 @@ catch_up() {
   fi
 }
 
+# The first administrator's link (step 9), before the agent's run that
+# provisions the modules: that run waits for a lake machine, which the
+# administrator joins and approves in Settings → Machines, so the link is
+# needed before it, not at the end. Only when the core runs (its internal
+# certificate issued, the next step provision or verify), once a run; a
+# failure here is not the install's: the end of the run asks again.
+ADMIN_PRINTED="$VAR/updater/admin-link-printed"
+ADMIN_LINK_NOW=""
+early_admin_link() {
+  [[ -n "${A[admin-email]:-}" && -z "$RESTORED" && -z "$ADMIN_LINK_NOW" ]] || return 0
+  case "$(install_step)" in
+  provision | verify) ;;
+  *) return 0 ;;
+  esac
+  [[ -s "$ETC/internal/certificate.pem" ]] || return 0
+  local out
+  # Held in this shell only, printed to this terminal: written to no file.
+  if ! out="$(pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}")"; then
+    say "the administrator's link could not be made yet (see above): this run asks again once installed (or: sudo qd admin-link ${A[admin-email]})"
+    return 0
+  fi
+  ADMIN_LINK_NOW=yes
+  : >"$ADMIN_PRINTED"
+  say "the administrator's link to choose the password (core's server admin-access):"
+  printf '%s\n' "$out"
+  if [[ "$out" == *://* ]]; then
+    say "next: open that link and choose the password; sign in, open Settings → Machines, add a lake machine, run the join command it shows on that machine and approve the machine there. This install waits for it (up to 10 minutes) and goes on by itself; if the wait runs out, run this install again: it resumes, with a new link while the password is not chosen"
+  else
+    say "next: sign in, open Settings → Machines, add a lake machine, run the join command it shows on that machine and approve the machine there. This install waits for it (up to 10 minutes) and goes on by itself"
+  fi
+}
+
 if [[ -f "$VAR/updater/installed.json" && ! -f "$VAR/updater/install.json" ]]; then
   say "already installed: the agent updates it (qd update asks for one now)"
   # Compose recreates those whose configuration the .env changed; the
@@ -922,6 +962,7 @@ else
   args=(install)
   [[ -z "${A[version]:-}" ]] || args+=(--version "${A[version]}")
   for _ in 1 2 3 4; do
+    early_admin_link
     rc=0
     "${AGENT[@]}" "${args[@]}" || rc=$?
     case $rc in
@@ -969,9 +1010,10 @@ fi
 
 # --- 9. The first administrator ------------------------------------------------------
 
-ADMIN_PRINTED="$VAR/updater/admin-link-printed"
 if [[ -n "$RESTORED" ]]; then
   say "restored: the administrators are the copy's; no link made (qd admin-link ADDRESS makes one)"
+elif [[ -n "$ADMIN_LINK_NOW" ]]; then
+  say "the administrator's link was printed above, before the lake wait: none now (if it was lost, sudo qd admin-link ${A[admin-email]} --force makes a new one)"
 elif [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
   say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"
 elif [[ -n "${A[admin-email]:-}" ]]; then
