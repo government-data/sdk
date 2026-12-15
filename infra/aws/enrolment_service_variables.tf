@@ -53,13 +53,26 @@ variable "enrolment_mail_from" {
 
 variable "enrolment_mail_domain" {
   description = <<-EOT
-    The domain SES sends from, verified by DKIM: Terraform makes the SES
-    identity and outputs the three CNAME records (enrolment_ses_dkim) to put
-    in the domain's DNS. Empty: no identity (enrolment_mail_from must then
-    be an identity verified by hand, or empty).
+    The domain SES sends from, verified by DKIM, with MAIL FROM
+    mail.<domain> (enrolment_mail.tf). When it is site_domain or under it,
+    Terraform writes the DKIM, MX, SPF and DMARC records in that Route 53
+    zone; otherwise put the outputs enrolment_ses_dkim and
+    enrolment_mail_records in the domain's DNS. Empty: no identity
+    (enrolment_mail_from must then be an identity verified by hand, or
+    empty).
   EOT
   type        = string
   default     = ""
+}
+
+variable "enrolment_dmarc" {
+  description = "The DMARC record written at _dmarc.<enrolment_mail_domain> when Terraform writes the domain's records. Empty: none (the domain has its own)."
+  type        = string
+  default     = "v=DMARC1; p=quarantine; adkim=r; aspf=r"
+  validation {
+    condition     = var.enrolment_dmarc == "" || startswith(var.enrolment_dmarc, "v=DMARC1;")
+    error_message = "enrolment_dmarc must be empty or start with v=DMARC1;."
+  }
 }
 
 variable "enrolment_alert_emails" {

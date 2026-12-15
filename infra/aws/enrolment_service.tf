@@ -143,11 +143,6 @@ resource "aws_sns_topic_subscription" "enrolment_alerts" {
   endpoint  = each.value
 }
 
-resource "aws_sesv2_email_identity" "enrolment" {
-  count          = var.enrolment_mail_domain == "" ? 0 : 1
-  email_identity = var.enrolment_mail_domain
-}
-
 # --- the downloads trail: S3 reads of the release bucket ------------------------------
 
 resource "aws_s3_bucket" "downloads_trail" {

@@ -55,3 +55,11 @@ output "downloads_trail" {
   description = "The CloudTrail trail of the release bucket's reads and its log bucket."
   value       = { trail = aws_cloudtrail.downloads.arn, bucket = aws_s3_bucket.downloads_trail.bucket }
 }
+
+output "enrolment_mail_records" {
+  description = "The MAIL FROM and DMARC records of enrolment_mail_domain (name → type and value); written by Terraform when the domain is in site_domain's zone."
+  value = var.enrolment_mail_domain == "" ? {} : {
+    (local.enrolment_mail_from_domain)    = { MX = local.enrolment_mail_mx, TXT = local.enrolment_mail_spf }
+    "_dmarc.${var.enrolment_mail_domain}" = { TXT = var.enrolment_dmarc }
+  }
+}

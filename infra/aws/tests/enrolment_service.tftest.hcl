@@ -79,4 +79,29 @@ run "second_phase_makes_the_service" {
     condition     = aws_lambda_function.enrolment[0].environment[0].variables["QD_ENROL_MAIL_FROM"] == "no-reply@example.org"
     error_message = "the codes go out by SES from the given address"
   }
+  assert {
+    condition     = length(aws_route53_record.enrolment_dkim) == 0 && length(aws_route53_record.enrolment_dmarc) == 0 && length(aws_sesv2_email_identity_mail_from_attributes.enrolment) == 1
+    error_message = "a domain outside site_domain's zone gets its records from the outputs, not Terraform"
+  }
+}
+
+run "mail_in_the_site_zone_writes_its_records" {
+  command = plan
+  variables {
+    enrolment_ca_pem      = "-----BEGIN CERTIFICATE-----\nBB==\n-----END CERTIFICATE-----\n"
+    enrolment_mail_from   = "no-reply@orquestador.app"
+    enrolment_mail_domain = "orquestador.app"
+  }
+  assert {
+    condition     = length(aws_route53_record.enrolment_dkim) == 3 && aws_route53_record.enrolment_dkim[2].name == "token-2._domainkey.orquestador.app" && aws_route53_record.enrolment_dkim[2].records == toset(["token-2.dkim.amazonses.com"])
+    error_message = "three DKIM CNAMEs in the zone"
+  }
+  assert {
+    condition     = aws_route53_record.enrolment_mail_from_mx[0].name == "mail.orquestador.app" && aws_route53_record.enrolment_mail_from_mx[0].records == toset(["10 feedback-smtp.us-east-1.amazonses.com"])
+    error_message = "MAIL FROM's MX points at SES's feedback endpoint"
+  }
+  assert {
+    condition     = aws_route53_record.enrolment_mail_from_spf[0].records == toset(["v=spf1 include:amazonses.com ~all"]) && aws_route53_record.enrolment_dmarc[0].name == "_dmarc.orquestador.app"
+    error_message = "SPF on MAIL FROM and a DMARC policy"
+  }
 }
