@@ -71,7 +71,14 @@ data "aws_iam_policy_document" "publish" {
   statement {
     sid       = "WritePackagesAndIndex"
     actions   = ["s3:PutObject", "s3:GetObject"]
-    resources = ["${aws_s3_bucket.releases.arn}/packages/*", "${aws_s3_bucket.releases.arn}/index/*"]
+    resources = ["${aws_s3_bucket.releases.arn}/packages/*", "${aws_s3_bucket.releases.arn}/index/*", "${aws_s3_bucket.releases.arn}/agents/*"]
+  }
+  # The scan's report of each version (decision 0031), beside the
+  # installations' reports but under the version, not an installation id.
+  statement {
+    sid       = "WriteScanReports"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.releases.arn}/reports/*/image-scan.json"]
   }
   # `qsdk withdraw --purge` (decision 0029): a withdrawn version's packages
   # no version still offered names. The bucket is versioned: the bytes stay

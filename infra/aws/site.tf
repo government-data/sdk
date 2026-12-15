@@ -70,9 +70,9 @@ resource "aws_route53_record" "site_verification" {
   }
 }
 
-# Take over the records the orchestrator's root created. The verification
-# TXT imported is the one of the organisation's old name (quality-data): the
-# plan replaces it with government-data's, so its deletion is explicit here.
+# Take over the records that already exist in the zone (created by the
+# orchestrator's root; the state was rebuilt from scratch on 2026-12-15):
+# imported, never recreated, so the public site stays up.
 import {
   to = aws_route53_record.site_apex
   id = "${local.site_zone_id}_${var.site_domain}_A"
@@ -90,5 +90,5 @@ import {
 
 import {
   to = aws_route53_record.site_verification
-  id = "${local.site_zone_id}__github-pages-challenge-quality-data.${var.site_domain}_TXT"
+  id = "${local.site_zone_id}__github-pages-challenge-government-data.${var.site_domain}_TXT"
 }
