@@ -106,7 +106,7 @@ variable "enrolment_log_days" {
 }
 
 variable "enrolment_certificate_days" {
-  description = "Days an installation certificate the service issues lasts (the agent renews it before the end)."
+  description = "Days an installation certificate the service issues lasts. Nothing renews it yet: `qsdk token renew` and the installer again before it ends."
   type        = number
   default     = 365
 }
