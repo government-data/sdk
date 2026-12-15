@@ -64,18 +64,18 @@ chmod +x "$FAKES"/*
 # --certificate; with QD_TEST_LAKE it leaves install.json at provision
 # and exits 1; else installed.
 release() { # release VERSION [KEY_FPR]: a signed release in the site
-  local name="quality-data-installer-$1" d="$WORK/site/v$1" t="$WORK/tree"
+  local name="government-data-installer-$1" d="$WORK/site/v$1" t="$WORK/tree"
   rm -rf "$t" "$d" && mkdir -p "$t/$name/packaging" "$d"
   cat >"$t/$name/packaging/install.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'install.sh' >>"$QD_TEST_LOG"; printf ' [%s]' "$@" >>"$QD_TEST_LOG"; echo >>"$QD_TEST_LOG"
 [[ "$*" == *--certificate* ]] || { echo "-----BEGIN CERTIFICATE REQUEST-----"; exit 10; }
-u="$QD_GD_PREFIX/var/lib/quality-data/updater"; mkdir -p "$u"
+u="$QD_GD_PREFIX/var/lib/government-data/updater"; mkdir -p "$u"
 if [[ -n "${QD_TEST_LAKE:-}" ]]; then printf '{\n  "version": "1.4.0",\n  "step": "provision"\n}\n' >"$u/install.json"; exit 1; fi
 rm -f "$u/install.json"; echo '{}' >"$u/installed.json"
 EOF
-  printf '#!/bin/sh\n' >"$t/$name/quality-data-agent"
-  chmod +x "$t/$name/packaging/install.sh" "$t/$name/quality-data-agent"
+  printf '#!/bin/sh\n' >"$t/$name/government-data-agent"
+  chmod +x "$t/$name/packaging/install.sh" "$t/$name/government-data-agent"
   echo "index" >"$t/$name/index-key.pem"
   tar -C "$t" -czf "$d/$name.tar.gz" "$name"
   (cd "$d" && sha256sum "$name.tar.gz" >SHA256SUMS)
@@ -132,7 +132,7 @@ run --code "$CODE" --admin-email a@entity.org
 check "a bad signature: refused" said "is not signed by the release signing key"
 new_server badsum
 release 1.4.2
-echo tampered >>"$WORK/site/v1.4.2/quality-data-installer-1.4.2.tar.gz"
+echo tampered >>"$WORK/site/v1.4.2/government-data-installer-1.4.2.tar.gz"
 run --code "$CODE" --admin-email a@entity.org
 check "a changed tarball: refused" said "does not match its signed SHA-256"
 check "a changed tarball: install.sh not run" test "$(grep -c install.sh "$WORK/log")" = 0
@@ -146,7 +146,7 @@ run --code-file "$WORK/code.txt" --admin-email a@entity.org --platform-version 1
 check "first run: exit 10" test "$rc" = 10
 check "first run: the latest release asked" logged "/releases/latest"
 check "first run: the code cleaned" logged "[--code] [$CODE]"
-check "first run: the tarball's index key and agent" logged "[--index-key] [$(BASE)/1.4.2/index-key.pem] [--agent] [$(BASE)/1.4.2/quality-data-agent]"
+check "first run: the tarball's index key and agent" logged "[--index-key] [$(BASE)/1.4.2/index-key.pem] [--agent] [$(BASE)/1.4.2/government-data-agent]"
 check "first run: machine name from hostname -f" logged "[--machine-name] [qd-master.example.org]"
 check "first run: the server's time zone" logged "[--timezone] [America/Bogota]"
 check "first run: Docker installed when missing" logged "[--install-docker]"
@@ -185,7 +185,7 @@ run --code "$CODE" --admin-email a@entity.org --installer-version 1.4.1 --machin
   --certificate "$WORK/certificate.pem" -- --address 10.0.0.5
 check "given release: installed" test "$rc" = 0
 check "given release: latest not asked" test "$(grep -c '/releases/latest' "$WORK/log")" = 0
-check "given release: its tarball" logged "/download/v1.4.1/quality-data-installer-1.4.1.tar.gz"
+check "given release: its tarball" logged "/download/v1.4.1/government-data-installer-1.4.1.tar.gz"
 check "given certificate: kept and handed" logged "[--certificate] [$(BASE)/certificate.pem]"
 check "after --: handed to install.sh" logged "[--address] [10.0.0.5]"
 : >"$WORK/log"
@@ -197,6 +197,19 @@ check "a bare --: forgets them" test "$(grep -c -- '--address' "$WORK/log")" = 0
 echo "not a certificate" >"$WORK/bad.pem"
 run --certificate "$WORK/bad.pem"
 check "a certificate that is not PEM: refused" said "is not a PEM certificate"
+
+# --- an enrolment token -------------------------------------------------------------
+
+new_server token
+printf ' tok-123\r\n' >"$WORK/token.txt"
+run --code "$CODE" --admin-email a@entity.org --token-file "$WORK/token.txt"
+check "token: handed to install.sh" logged "[--token] [tok-123]"
+check "token: kept root-only" test "$(stat -c %a "$(BASE)/token")" = 600
+mkdir -p "$QD_GD_PREFIX/etc/government-data/enrolment"
+echo cert >"$QD_GD_PREFIX/etc/government-data/enrolment/certificate.pem"
+: >"$WORK/log"
+run
+check "token: not handed once enrolled" test "$(grep -c -- '--token' "$WORK/log")" = 0
 
 # --- stamped release ----------------------------------------------------------------
 

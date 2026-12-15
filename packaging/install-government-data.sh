@@ -19,6 +19,8 @@
 #                            does not reach this installation yet
 #   --installer-version V    the installer release to use (default: this
 #                            script's own, else GitHub's latest)
+#   --token T, --token-file FILE  an enrolment token from the publisher, handed
+#                            to install.sh --token until the server is enrolled
 #   --certificate FILE       the signed enrolment certificate from the publisher
 #                            (or put it at /opt/government-data-installer/certificate.pem)
 #   -- OPTIONS...            anything after -- goes to install.sh as is
@@ -40,8 +42,9 @@ FINGERPRINT=1F0A443D76164E2930C726423B90295CCA40E3FF # "Government Data release 
 RELEASES="${QD_GD_RELEASES:-https://github.com/government-data/sdk/releases}"
 P="${QD_GD_PREFIX:-}" # tests only: every path under this folder
 BASE="$P/opt/government-data-installer"
-INSTALL_JSON="$P/var/lib/quality-data/updater/install.json"
-CSR="$P/etc/quality-data/enrolment/request.csr"
+TARBALL=government-data-installer AGENT=government-data-agent # the release's names
+UPDATER="$P/var/lib/government-data/updater" ENROLMENT="$P/etc/government-data/enrolment"
+INSTALL_JSON="$UPDATER/install.json"
 SELF="sudo bash $(basename "$0")"
 
 say() { echo "government-data: $*"; }
@@ -72,13 +75,15 @@ code=""
 while (($#)); do
   case "$1" in
   --) shift; EXTRA=("$@"); rm -f "$BASE/extra"; ((!$#)) || printf '%s\0' "$@" >"$BASE/extra"; break ;;
-  --code | --code-file | --admin-email | --machine-name | --timezone | --platform-version | --installer-version | --certificate)
+  --code | --code-file | --token | --token-file | --admin-email | --machine-name | --timezone | --platform-version | --installer-version | --certificate)
     [[ $# -ge 2 ]] || die "$1 needs a value"
     v=$(clean "$2")
     [[ "$v" != *$'\n'* ]] || die "$1 holds a line break"
     case "$1" in
     --code) code=$v ;;
     --code-file) [[ -f "$v" ]] || die "--code-file $v does not exist"; code=$(clean "$(tr -d '[:space:]' <"$v")") ;;
+    --token) printf '%s\n' "${v//[[:space:]]/}" >"$BASE/token" ;;
+    --token-file) [[ -f "$v" ]] || die "--token-file $v does not exist"; tr -d '[:space:]' <"$v" >"$BASE/token" ;;
     --certificate) [[ -f "$v" ]] || die "--certificate $v does not exist"
       grep -q -- '-----BEGIN CERTIFICATE-----' "$v" || die "--certificate $v is not a PEM certificate"
       install -m 0600 "$v" "$BASE/certificate.pem" ;;
@@ -102,7 +107,7 @@ code=${code//[[:space:]]/}
 printf '%s\n' "$code" >"$BASE/code"
 
 started=""
-[[ ! -f "$INSTALL_JSON" && ! -f "$P/var/lib/quality-data/updater/installed.json" ]] || started=yes
+[[ ! -f "$INSTALL_JSON" && ! -f "$UPDATER/installed.json" ]] || started=yes
 if [[ -z "${O[admin-email]:-}" && -t 0 && -z "$started" ]]; then
   read -r -p "The first administrator's e-mail address: " v && O[admin-email]=$(clean "$v")
 fi
@@ -135,7 +140,7 @@ for k in "${!O[@]}"; do printf '%s=%s\n' "$k" "${O[$k]}"; done | sort >"$BASE/op
 dir="$BASE/$version"
 
 fetch() { # fetch VERSION: download, check and extract into $dir
-  local name="quality-data-installer-$1" status line
+  local name="$TARBALL-$1" status line
   command -v curl >/dev/null || die "curl is needed"
   if ! command -v gpg >/dev/null; then
     command -v apt-get >/dev/null || die "gpg is needed to check the installer's signature: install gnupg, then run this again"
@@ -165,8 +170,8 @@ fetch() { # fetch VERSION: download, check and extract into $dir
     die "$name.tar.gz does not match its signed SHA-256: nothing was run"
   say "checked: signed by $FINGERPRINT (Government Data release signing), SHA-256 matches"
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
-  [[ -x "$tmp/$name/packaging/install.sh" && -x "$tmp/$name/quality-data-agent" && -f "$tmp/$name/index-key.pem" ]] ||
-    die "$name.tar.gz lacks packaging/install.sh, quality-data-agent or index-key.pem"
+  [[ -x "$tmp/$name/packaging/install.sh" && -x "$tmp/$name/$AGENT" && -f "$tmp/$name/index-key.pem" ]] ||
+    die "$name.tar.gz lacks packaging/install.sh, $AGENT or index-key.pem"
   rm -rf "$dir" && mv "$tmp/$name" "$dir" && touch "$dir/.verified"
   GNUPGHOME=$gh gpgconf --kill all >/dev/null 2>&1 || true
   rm -rf "$tmp" "$gh" && trap - EXIT
@@ -179,13 +184,16 @@ fi
 
 # --- the enrolment certificate (replaceable: the CSR round trip) --------------------
 
-enrolment_args() { # the certificate to hand install.sh, when one was given
+enrolment_args() { # what to hand install.sh: a token or a signed certificate
+  if [[ -f "$BASE/token" && ! -s "$ENROLMENT/certificate.pem" ]]; then
+    printf '%s\0' --token "$(<"$BASE/token")"
+  fi
   [[ ! -f "$BASE/certificate.pem" ]] || printf '%s\0' --certificate "$BASE/certificate.pem"
 }
 enrolment_stop() { # install.sh stopped for the signed certificate (exit 10)
   echo
   say "waiting for the enrolment certificate."
-  say "1. Send the certificate request printed above (also in ${CSR#"$P"}) to the publisher."
+  say "1. Send the certificate request printed above (also in ${ENROLMENT#"$P"}/request.csr) to the publisher."
   say "   It is not a secret. The publisher signs it and sends back certificate.pem."
   say "2. Put it at ${BASE#"$P"}/certificate.pem (or give --certificate FILE)."
   say "3. Run again: $SELF"
@@ -193,7 +201,7 @@ enrolment_stop() { # install.sh stopped for the signed certificate (exit 10)
 
 # --- install.sh ---------------------------------------------------------------------
 
-args=(--code "$code" --index-key "$dir/index-key.pem" --agent "$dir/quality-data-agent"
+args=(--code "$code" --index-key "$dir/index-key.pem" --agent "$dir/$AGENT"
   --machine-name "${O[machine-name]}" --timezone "${O[timezone]}" --install-docker)
 [[ -z "$email" ]] || args+=(--admin-email "$email")
 if [[ -n "${O[platform-version]:-}" ]]; then
@@ -213,7 +221,7 @@ case $rc in
 *)
   if [[ -f "$INSTALL_JSON" ]] && grep -q '"step": *"provision"' "$INSTALL_JSON"; then
     say "the install waits for a lake machine: sign in, open Settings → Machines, add a lake machine, run its join command on that machine and approve it; then run again: $SELF"
-  elif [[ -f "$INSTALL_JSON" || ! -f "$P/var/lib/quality-data/updater/installed.json" ]]; then
+  elif [[ -f "$INSTALL_JSON" || ! -f "$UPDATER/installed.json" ]]; then
     say "the install stopped (see above); run again to resume: $SELF"
     say "if it said the index has no version for this installation, the version is not rolled out to it yet: add --platform-version VERSION (the publisher tells which)"
   else
