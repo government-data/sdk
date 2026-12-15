@@ -485,7 +485,9 @@ pub fn new_installation(args: &Args) -> Result<(), String> {
         when(installation.token_expires)
     );
     token_file(args, &token)?;
-    eprintln!("On the entity's server, as root (it asks for the token):\n  {INSTALL_COMMAND}");
+    eprintln!(
+        "On the entity's server, as root, with the token in token.txt:\n  {INSTALL_COMMAND} --token-file token.txt"
+    );
     eprintln!("Offline instead: install.sh --code {text}");
     Ok(())
 }
@@ -523,7 +525,9 @@ pub fn token_renew(args: &Args) -> Result<(), String> {
     if !i.certificates.is_empty() {
         eprintln!("Its downloads wait for the new certificate; the old one stays valid until `qsdk revoke --serial` of it.");
     }
-    token_file(args, &token)
+    token_file(args, &token)?;
+    eprintln!("On the new server, as root, with the token in token.txt:\n  {INSTALL_COMMAND} --token-file token.txt");
+    Ok(())
 }
 
 fn line(i: &Installation) -> String {

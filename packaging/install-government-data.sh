@@ -32,6 +32,8 @@
 #                             instead of registering here (also the path
 #                             while the installer has no enrolment service)
 #   --certificate FILE        a signed enrolment certificate (code path)
+#   --token-file FILE         a one-time enrolment token the publisher made
+#                             (qsdk new-installation), instead of registering
 #   --yes                     ask nothing
 #   -- OPTIONS...             passed to install.sh as is (-- --address 10.0.0.5)
 #
@@ -119,12 +121,12 @@ if [[ -f "$BASE/options" ]]; then
 fi
 EXTRA=()
 [[ ! -f "$BASE/extra" ]] || mapfile -d '' -t EXTRA <"$BASE/extra"
-code="" verification="" assume_yes=""
+code="" verification="" assume_yes="" token_given=""
 while (($#)); do
   case "$1" in
   --yes) assume_yes=yes; shift ;;
   --) shift; EXTRA=("$@"); rm -f "$BASE/extra"; ((!$#)) || printf '%s\0' "$@" >"$BASE/extra"; break ;;
-  --code | --code-file | --certificate | --verification-code | --entity | --email | --domain | --admin-email | \
+  --code | --code-file | --certificate | --token-file | --verification-code | --entity | --email | --domain | --admin-email | \
     --machine-name | --timezone | --install-docker | --platform-version | --installer-version | --enrol-url)
     [[ $# -ge 2 ]] || die "$1 needs a value"
     v=$(clean "$2")
@@ -135,6 +137,10 @@ while (($#)); do
     --certificate) [[ -f "$v" ]] || die "--certificate $v does not exist"
       grep -q -- '-----BEGIN CERTIFICATE-----' "$v" || die "--certificate $v is not a PEM certificate"
       install -m 0600 "$v" "$BASE/certificate.pem" ;;
+    --token-file) [[ -f "$v" ]] || die "--token-file $v does not exist"
+      t=$(tr -d '[:space:]' <"$v")
+      [[ "${t^^}" =~ ^(QDT-?)?[0-9A-Z_-]{19,40}$ ]] || die "--token-file $v does not hold an enrolment token (QDT-…)"
+      (umask 077 && printf '%s\n' "${t^^}" >"$TOKEN") && unset t && token_given=yes ;;
     --verification-code) verification=$v ;;
     --domain) O[domain]=${v,,} ;;
     *) O[${1#--}]=$v ;;
@@ -318,6 +324,9 @@ enrol() { # the token for install.sh, from a registration and its e-mailed code
 
 code=$(clean "$code") && code=${code//[[:space:]]/}
 [[ -n "$code" || ! -f "$BASE/code" ]] || code=$(<"$BASE/code")
+[[ -z "$token_given" || -z "$code" ]] || die "--token-file and an installation code are two ways to enrol: give one"
+[[ ! -f "$TOKEN" || -n "$registering" || -n "$enrolled" ]] ||
+  die "--token-file needs the enrolment service, and this installer names none: give --enrol-url URL (the publisher's)"
 if [[ -z "$code" && -z "$registering" && -z "$enrolled" ]]; then
   # The installer has no enrolment service: an installation code the publisher made.
   [[ -n "$interactive" ]] || die "no installation code: give --code-file FILE (the code the publisher sent, in a file)"
