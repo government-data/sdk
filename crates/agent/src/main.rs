@@ -576,6 +576,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     // The host keeps the token (it also hands it while an update waits for
     // the joined machines).
     let host = host.with_registry(registry);
+    let mut enrolment_failed = None;
     let mut before = || {
         // The release origin moved (decision 0032): the service stops for
         // its unit to start it on the new origin.
@@ -583,6 +584,9 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
             return true;
         }
         agent::service::renew_round(paths, &renewer, chrono::Utc::now());
+        // The enrolment certificate (Roles Anywhere's) at two thirds of its
+        // life, from the enrolment service (decision 0035).
+        agent::enrol_renew::round(paths, chrono::Utc::now().timestamp(), &mut enrolment_failed);
         host.keep_told(chrono::Utc::now());
         agent::service::flush_audit(paths);
         agent::service::disable_left_clients(paths);
@@ -869,6 +873,7 @@ fn renew(paths: &Paths, force: bool, rest: &[String]) -> ExitCode {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--agent-only" => agent_only = true,
+            "--enrolment" => return agent::enrol_renew::command(paths),
             "--timeout" => match it.next() {
                 Some(m) => minutes = Some(m.as_str()),
                 None => return usage("--timeout needs minutes"),
@@ -936,6 +941,8 @@ impl agent::renew_all::OwnCertificate for OwnCertificate<'_> {
     }
 }
 
+/// `renew --enrolment`: the enrolment certificate from the enrolment
+/// service now (decision 0035), or by the running service at its next round.
 /// The internal certificate renewed when due, or now with `force`, under
 /// the agent's lock (the service renews too).
 fn renew_agent(paths: &Paths, force: bool) -> ExitCode {
