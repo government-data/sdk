@@ -1,0 +1,121 @@
+"""Word lists for the synthetic seed. Every name, company, e-mail and office
+here is made up; cities, departments and CIIU codes are public
+classifications. Weights are (value, weight) pairs."""
+
+FIRST_NAMES = [
+    "ANA", "MARIA", "LUISA", "CAMILA", "VALENTINA", "SOFIA", "DANIELA", "PAULA", "LAURA",
+    "CAROLINA", "ANDREA", "DIANA", "GLORIA", "MARTHA", "ROSA", "SANDRA", "CLAUDIA", "LUZ",
+    "JUAN", "CARLOS", "JOSE", "LUIS", "ANDRES", "JORGE", "DAVID", "SANTIAGO", "MATEO",
+    "SEBASTIAN", "FELIPE", "DIEGO", "OSCAR", "MIGUEL", "JAVIER", "RICARDO", "HERNAN", "PEDRO",
+]
+SURNAMES = [
+    "GOMEZ", "RODRIGUEZ", "MARTINEZ", "LOPEZ", "GARCIA", "PEREZ", "SANCHEZ", "RAMIREZ",
+    "TORRES", "DIAZ", "VARGAS", "MORENO", "ROJAS", "JIMENEZ", "CASTRO", "ORTIZ", "RUIZ",
+    "SUAREZ", "HERRERA", "MEDINA", "AGUILAR", "CARDONA", "OSORIO", "RESTREPO", "GIRALDO",
+    "MARIN", "ARIAS", "CASTAÑO", "VALENCIA", "MEJIA", "OCAMPO", "ZAPATA", "QUINTERO",
+]
+COMPANY_WORDS = [
+    "ALFA", "OMEGA", "ANDINA", "DEL VALLE", "PACIFICO", "CAFETERA", "NORTE", "AURORA",
+    "HORIZONTE", "PROGRESO", "ESTRELLA", "PORVENIR", "CORDILLERA", "LLANURA", "RIO CLARO",
+]
+COMPANY_KINDS = [
+    "COMERCIALIZADORA", "DISTRIBUIDORA", "INVERSIONES", "TRANSPORTES", "CONSTRUCTORA",
+    "AGROINDUSTRIAS", "SERVICIOS", "SOLUCIONES", "ALIMENTOS", "TEXTILES",
+]
+COMPANY_FORMS = [("SAS", 60), ("LTDA", 15), ("SA", 10), ("SCA", 2), ("EU", 5), ("COOP", 8)]
+
+# (city, department, DANE code)
+CITIES = [
+    ("MEDELLIN", "ANTIOQUIA", "05001", 30), ("ENVIGADO", "ANTIOQUIA", "05266", 6),
+    ("BELLO", "ANTIOQUIA", "05088", 6), ("RIONEGRO", "ANTIOQUIA", "05615", 4),
+    ("BOGOTA", "CUNDINAMARCA", "11001", 14), ("CALI", "VALLE DEL CAUCA", "76001", 8),
+    ("PEREIRA", "RISARALDA", "66001", 6), ("MANIZALES", "CALDAS", "17001", 5),
+    ("ARMENIA", "QUINDIO", "63001", 4), ("BUCARAMANGA", "SANTANDER", "68001", 4),
+    ("IBAGUE", "TOLIMA", "73001", 3), ("MONTERIA", "CORDOBA", "23001", 3),
+    ("BARRANQUILLA", "ATLANTICO", "08001", 3), ("NEIVA", "HUILA", "41001", 2),
+    ("PASTO", "NARIÑO", "52001", 2),
+]
+
+# Fictitious offices: (code, name, weight)
+OFFICES = [
+    ("101", "OFICINA PRINCIPAL", 22), ("102", "OFICINA CENTRO", 14), ("103", "OFICINA NORTE", 10),
+    ("104", "OFICINA SUR", 9), ("105", "OFICINA ORIENTE", 8), ("106", "OFICINA OCCIDENTE", 7),
+    ("107", "OFICINA LA ESTACION", 6), ("108", "OFICINA EL PARQUE", 6),
+    ("109", "OFICINA LOS ALAMOS", 5), ("110", "OFICINA SAN JOSE", 5),
+    ("111", "OFICINA RIO CLARO", 4), ("112", "OFICINA VIRTUAL", 4),
+]
+
+ACTIVITIES = [
+    ("ASALARIADO", 33), ("JUBILADO/PENSIONADO", 9), ("INDEPENDIENTE INFORMAL", 9),
+    ("AMA DE CASA", 8), ("EMPLEADO INFORMAL", 6), ("INDEPENDIENTE FORMALIZADO", 6),
+    ("INDEPENDIENTE AGRO", 5), ("ESTUDIANTE", 4), ("EMPLEADO DOMESTICO", 3),
+    ("TRANSPORTADOR", 3), ("DESEMPLEADO", 3), ("TRABAJO ASOCIADO", 2),
+    ("RENTISTA DE CAPITAL", 2), ("INDEPENDIENTE-PRFESIONAL", 2), ("MENOR", 1),
+]
+RELATIONS = [("ASOCIADO", 55), ("AHORRADOR", 25), ("DEUDOR", 12), ("CODEUDOR", 5), ("TERCERO", 3)]
+
+# Salaried job titles and their typical monthly salary (made up).
+JOBS = [
+    ("AUXILIAR ADMINISTRATIVO", 1.9e6), ("ASESOR COMERCIAL", 2.2e6), ("OPERARIO", 1.6e6),
+    ("CAJERO", 1.8e6), ("VENDEDOR", 1.7e6), ("CONDUCTOR", 2.0e6), ("DOCENTE", 3.4e6),
+    ("ENFERMERO", 3.0e6), ("CONTADOR", 4.2e6), ("INGENIERO", 5.5e6), ("ANALISTA", 3.8e6),
+    ("COORDINADOR", 4.8e6), ("JEFE DE AREA", 6.5e6), ("GERENTE", 9.5e6), ("DIRECTOR", 11e6),
+    ("MEDICO", 8.8e6), ("ABOGADO", 6.2e6), ("TECNICO DE SISTEMAS", 2.9e6),
+    ("SUPERVISOR", 3.6e6), ("SECRETARIO", 1.9e6), ("MENSAJERO", 1.5e6), ("VIGILANTE", 1.7e6),
+    ("AUXILIAR CONTABLE", 2.1e6), ("AUXILIAR DE BODEGA", 1.6e6), ("ODONTOLOGO", 7.0e6),
+    ("PROFESIONAL UNIVERSITARIO", 4.5e6), ("ARQUITECTO", 5.8e6), ("PSICOLOGO", 3.9e6),
+]
+DOMESTIC_JOBS = ["EMPLEADA DOMESTICA", "OFICIOS VARIOS", "JARDINERO", "NIÑERA", "MAYORDOMO"]
+INDEPENDENT_JOBS = ["COMERCIANTE", "AGRICULTOR", "TENDERO", "MODISTA", "MECANICO",
+                    "ESTILISTA", "CONTRATISTA", "CONDUCTOR", "GANADERO", "ARTESANO"]
+
+# (code, description, weight) by activity group; invalid codes are added apart.
+CIIU_BY_GROUP = {
+    "salaried": [("0010", "ASALARIADOS", 85), ("8521", "EDUCACION BASICA SECUNDARIA", 5),
+                 ("8610", "ACTIVIDADES DE HOSPITALES Y CLINICAS", 5), ("9609", "OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P.", 5)],
+    "retired": [("0020", "PENSIONADOS", 95), ("9609", "OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P.", 5)],
+    "independent": [("9609", "OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P.", 22),
+                    ("4711", "COMERCIO AL POR MENOR EN ESTABLECIMIENTOS NO ESPECIALIZADOS", 14),
+                    ("4719", "COMERCIO AL POR MENOR NO ESPECIALIZADO, OTROS", 8),
+                    ("0111", "CULTIVO DE CEREALES Y LEGUMBRES", 7), ("0141", "CRIA DE GANADO BOVINO", 6),
+                    ("4921", "TRANSPORTE DE PASAJEROS", 8), ("5611", "EXPENDIO A LA MESA DE COMIDAS", 8),
+                    ("9602", "PELUQUERIA Y OTROS TRATAMIENTOS DE BELLEZA", 7),
+                    ("4520", "MANTENIMIENTO DE VEHICULOS AUTOMOTORES", 5),
+                    ("1410", "CONFECCION DE PRENDAS DE VESTIR", 5), ("6201", "DESARROLLO DE SISTEMAS INFORMATICOS", 4),
+                    ("6920", "ACTIVIDADES DE CONTABILIDAD", 3), ("6810", "ACTIVIDADES INMOBILIARIAS", 3)],
+    "rentier": [("0090", "RENTISTAS DE CAPITAL", 80), ("6810", "ACTIVIDADES INMOBILIARIAS", 20)],
+    "none": [("0081", "PERSONAS NATURALES SIN ACTIVIDAD ECONOMICA", 70), ("0082", "PERSONAS NATURALES SUBSIDIADAS POR TERCEROS", 25),
+             ("9609", "OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P.", 5)],
+    "company": [("4711", "COMERCIO AL POR MENOR EN ESTABLECIMIENTOS NO ESPECIALIZADOS", 14),
+                ("4290", "CONSTRUCCION DE OTRAS OBRAS DE INGENIERIA CIVIL", 8), ("4923", "TRANSPORTE DE CARGA POR CARRETERA", 9),
+                ("1011", "PROCESAMIENTO DE CARNE", 5), ("6201", "DESARROLLO DE SISTEMAS INFORMATICOS", 8),
+                ("4645", "COMERCIO AL POR MAYOR DE PRODUCTOS FARMACEUTICOS", 6), ("6810", "ACTIVIDADES INMOBILIARIAS", 8),
+                ("8299", "OTRAS ACTIVIDADES DE SERVICIO DE APOYO A LAS EMPRESAS", 10), ("9499", "ACTIVIDADES DE OTRAS ASOCIACIONES", 7),
+                ("0125", "CULTIVO DE FLOR DE CORTE", 5), ("5611", "EXPENDIO A LA MESA DE COMIDAS", 6),
+                ("6492", "ACTIVIDADES FINANCIERAS DE FONDOS DE EMPLEADOS", 6), ("9609", "OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P.", 8)],
+}
+INVALID_CIIU = [("0", 40), ("00", 8), ("1", 6), ("47", 12), ("96", 10), ("10", 8), ("9", 6), ("01", 10)]
+
+# Filler e-mails, as people type them when there is none (all fictitious).
+FILLER_EMAILS = [
+    ("notiene@notiene.com.invalid", 30), ("notiene@example.com", 26), ("notiene@gmail.invalid", 20),
+    ("NOTIENE@NOTIENE.COM.INVALID", 12), ("notienecorreo@example.com", 10), ("notiene@hotmail.invalid", 9),
+    ("notiene@notiene.invalid", 8), ("no.tiene@example.com", 6), ("notiene1@example.org", 5),
+    ("notiene@correo.invalid", 5), ("notiene123@example.net", 4), ("clientenotiene@example.com", 4),
+    ("notiene@notiene.co.invalid", 3), ("notiene.notiene@example.org", 3), ("sincorreo.notiene@example.com", 2),
+    ("notiene2@example.org", 2), ("notiene@yahoo.invalid", 2), ("notienemail@example.net", 1),
+]
+EMAIL_DOMAINS = [("example.com", 50), ("example.org", 25), ("example.net", 20), ("mail.invalid", 5)]
+
+FAMILY = ["MADRE", "PADRE", "HERMANO", "HERMANA", "HIJO", "HIJA", "CONYUGE", "TIO", "PRIMO", "ABUELO"]
+REFERENCE = ["AMIGO", "VECINO", "COMPAÑERO DE TRABAJO", "FAMILIAR", "CONOCIDO"]
+EDUCATION = [("PRIMARIA", 15), ("BACHILLER", 35), ("TECNICO", 15), ("TECNOLOGO", 10),
+             ("PROFESIONAL", 17), ("ESPECIALIZACION", 6), ("MAESTRIA", 2)]
+PROFESSIONS = ["NINGUNA", "ADMINISTRADOR", "CONTADOR", "INGENIERO", "DOCENTE", "ENFERMERO",
+               "ABOGADO", "TECNICO", "MEDICO", "PSICOLOGO", "ARQUITECTO", "ECONOMISTA"]
+MARITAL = [("SOLTERO", 40), ("CASADO", 28), ("UNION LIBRE", 22), ("DIVORCIADO", 5), ("VIUDO", 5)]
+HOUSING = [("PROPIA", 40), ("ARRENDADA", 35), ("FAMILIAR", 25)]
+SEGMENTS = ["PERSONAS", "MICROEMPRESARIO", "PENSIONADOS", "JOVENES", "EMPRESARIAL"]
+SECTORS = ["COMERCIO", "SERVICIOS", "AGROPECUARIO", "INDUSTRIA", "TRANSPORTE", "PUBLICO"]
+ADVISOR_JOBS = ["ASESOR COMERCIAL", "ASESOR INTEGRAL", "EJECUTIVO DE CUENTA", "ANALISTA DE CREDITO"]
+ADVISOR_AREAS = ["COMERCIAL", "CREDITO", "SERVICIO AL ASOCIADO", "EMPRESARIAL"]
