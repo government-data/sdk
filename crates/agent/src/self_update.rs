@@ -13,8 +13,8 @@
 //!    from a read-only `/usr/local/bin`): kept, and it says install.sh
 //!    `--agent` once lets it replace itself;
 //! 5. else the new binary must answer `version` (30 s); the running one is
-//!    kept as `quality-data-agent.prev`, the record `pending` written and
-//!    the new binary renamed over `quality-data-agent`; the agent ends
+//!    kept as `government-data-agent.prev`, the record `pending` written and
+//!    the new binary renamed over `government-data-agent`; the agent ends
 //!    with [`EXIT_RESTART`] and systemd starts the new one, which goes on
 //!    from the state file (the update is still `prepared`, its request not
 //!    handled).
@@ -22,11 +22,11 @@
 //! The new binary is on trial while `pending` exists: it says it is ready
 //! to systemd (`READY=1`, the unit is `Type=notify`) once its start went
 //! well, and only then removes `pending` and writes `replaced`. The unit's
-//! guard (`packaging/systemd/quality-data-agent-guard`, run by systemd
+//! guard (`packaging/systemd/government-data-agent-guard`, run by systemd
 //! before each start and after each stop, independent of either binary)
 //! counts the trial's starts and records how each ended; at the third
 //! start of a binary that never said it was ready (it exited, crashed, or
-//! hung past `TimeoutStartSec`) it puts `quality-data-agent.prev` back and
+//! hung past `TimeoutStartSec`) it puts `government-data-agent.prev` back and
 //! writes `rolled-back.new` with why. The previous agent, started again,
 //! logs it, keeps it as `rolled-back` and fails the update with that
 //! reason. The master is never left without the agent that ran before.
@@ -45,7 +45,7 @@ use crate::paths::Paths;
 /// binary it just put (the unit restarts it, and takes it as no failure).
 pub const EXIT_RESTART: u8 = 75;
 /// The binary's name in [`Paths::agent_home`].
-pub const BINARY: &str = "quality-data-agent";
+pub const BINARY: &str = "government-data-agent";
 /// How long the new binary has to answer `version`.
 const PREFLIGHT: Duration = Duration::from_secs(30);
 
@@ -62,7 +62,7 @@ pub fn version() -> String {
     }
 }
 
-/// What `quality-data-agent version` prints.
+/// What `government-data-agent version` prints.
 pub fn version_line() -> String {
     format!("{BINARY} {}", version())
 }
@@ -324,7 +324,7 @@ pub fn sha256_of(path: &Path) -> Result<String, String> {
     Ok(hex::encode(hash.finalize()))
 }
 
-/// `binary version` answers `quality-data-agent …` within [`PREFLIGHT`].
+/// `binary version` answers `government-data-agent …` within [`PREFLIGHT`].
 fn preflight(binary: &Path) -> Result<String, String> {
     let mut tries = 0;
     let mut child = loop {

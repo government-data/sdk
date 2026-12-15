@@ -1,13 +1,13 @@
 usage: qd [--root DIR] <command>
 
-qd is the short name of quality-data-agent, the installation's agent.
+qd is the short name of government-data-agent, the installation's agent.
 It runs as root (sudo qd …): any other user gets that said and exit
 status 2 before anything is done; only version and code show run for
 anyone.
 
 commands:
   enrol     make this server's enrolment key (kept here, 0600,
-            /etc/quality-data/enrolment/private-key.pem) and its
+            /etc/government-data/enrolment/private-key.pem) and its
             certificate request (enrolment/request.csr, OU=installation,
             CN=ID), printed for the operator to sign with `qsdk
             sign-enrolment`. Needs --installation ID. Run again, it keeps
@@ -16,18 +16,18 @@ commands:
             print an installation code's fields (decision 0018), one
             key=value a line, for the installer; exit status 2 when it is
             not a valid code. Reads no file
-  config    read and check /etc/quality-data/agent.toml
+  config    read and check /etc/government-data/agent.toml
   version   print the agent's version (and its build), as `-V`; the agent
             asks it of a release's agent before it replaces itself with it
   config init OWNER/REPO [--replace]
             the repository whose configuration releases this installation
-            takes (/etc/quality-data/configuration.yaml); another one only
+            takes (/etc/government-data/configuration.yaml); another one only
             with --replace
   config apply ARCHIVE (--sha256 HEX | --sums SHA256SUMS) [--dry-run] [--yes]
             apply an entity's configuration release (decision 0024): the
             archive downloaded from the entity repository's release, its
             checksum, recorded repository and files checked, shown and
-            confirmed (--yes in scripts); then sent to quality-data's
+            confirmed (--yes in scripts); then sent to government-data's
             catalog, as a draft a steward approves (straight to main on an
             empty catalog), and its dashboards imported once approved.
             --dry-run: the compile check and the changes only. Refused
@@ -66,7 +66,7 @@ commands:
             pulled, nothing published; packages only with --download)
   install   lay out the first platform version (decision 0004): choose,
             prepare, start; once the internal certificate exists, provision
-            and start the modules that need quality-data, then verify.
+            and start the modules that need government-data, then verify.
             Exit status 4: prepared, nothing started; run the module's
             first-start commands, then install again. Exit status 3:
             started, the internal certificate is missing; run it again
@@ -105,8 +105,8 @@ commands:
             that stopped resumes. Refused while the service runs
   module purge NAME [--confirm NAME]
             delete a module and its data: removed first if installed
-            (with remove's refusal), quality-data records it first, then
-            a backup under /var/lib/quality-data/backups/purge/ (kept until
+            (with remove's refusal), government-data records it first, then
+            a backup under /var/lib/government-data/backups/purge/ (kept until
             a person deletes it), its clients, permissions, databases,
             role, volumes and folder. Asks for the module's name unless
             --confirm gives it. A purge that stopped resumes. Refused while
@@ -122,7 +122,7 @@ commands:
             the new version, the previous one and the backup's restore all
             failed), once its cause is fixed: the previous version's
             packages put again and the backup recorded (or BACKUP, a
-            backup's name under /var/lib/quality-data/backups/) restored,
+            backup's name under /var/lib/government-data/backups/) restored,
             each database dropped and made again from its dump; then the
             modules started and checked. Refused unless critical, and
             while the service runs (stop it first, start it after). Exit
@@ -140,7 +140,7 @@ commands:
             (decision 0034): --stage before anything is installed (the
             copy read back, the installation's files put in place, the
             version to install written in
-            /var/lib/quality-data/offsite/restoring.json), --databases once
+            /var/lib/government-data/offsite/restoring.json), --databases once
             the release is prepared and PostgreSQL started (the modules'
             volumes made and filled, the roles and databases restored),
             --finish once installed
@@ -169,7 +169,7 @@ commands:
   backup remote set --bucket B [--endpoint URL] [--region R] [--prefix P]
             [--access-key-id ID] [--keep N] [--keep-days D]
             [--every-hours H] [--warn-after-hours H]
-            the off-host target (/etc/quality-data/offsite/target.toml,
+            the off-host target (/etc/government-data/offsite/target.toml,
             0600): an S3-compatible bucket (AWS without --endpoint), the
             access key's secret read from standard input. Makes the backup
             key when there is none, then checks the target. The service
@@ -218,7 +218,7 @@ commands:
             with [origin]), the pinned key, the index's sequence record and
             the origin's secrets (origin/access-key, origin/registry-password,
             0600, from the files given) copied to
-            /etc/quality-data/origin/previous/ first; the helper image
+            /etc/government-data/origin/previous/ first; the helper image
             pulled from the new registry. Refused while the service runs
             (stop it first, start it after) or an update is under way. The
             service takes an
@@ -229,7 +229,7 @@ commands:
             back from is not taken again by the service. Refused while
             the service runs or an update is under way
   update    ask for an update now, for a person on the server (decision
-            0007): the request goes through quality-data, as the web's
+            0007): the request goes through government-data, as the web's
             Update now; the running service starts it at its next round,
             whatever the policy's mode and window
 

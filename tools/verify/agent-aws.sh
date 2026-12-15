@@ -5,7 +5,7 @@
 #
 # It issues a short-lived test certificate from the installations' CA, lays
 # out an installation under a temporary root (agent.toml, the certificate,
-# the index key pinned from Terraform) and runs `quality-data-agent check`:
+# the index key pinned from Terraform) and runs `government-data-agent check`:
 # Roles Anywhere credentials, the signed index read and verified, the
 # registry's credential, one report of kind `check`. Then it runs the check
 # again with another pinned key and expects the index to be refused.
@@ -16,13 +16,13 @@
 # only read. Its report objects are removed on exit, also on failure.
 #
 #   QD_CA_CERT=~/qd-ca/ca.pem QD_CA_KEY=~/qd-ca/ca.key \
-#     QD_AGENT=target/release/quality-data-agent tools/verify/agent-aws.sh
+#     QD_AGENT=target/release/government-data-agent tools/verify/agent-aws.sh
 #
 # Environment:
 #   QD_CA_CERT          the CA certificate (default ~/qd-ca/ca.pem)
 #   QD_CA_KEY           the CA private key, read in place (default ~/qd-ca/ca.key)
 #   QD_AGENT            the built agent (default
-#                       ${CARGO_TARGET_DIR:-target}/release/quality-data-agent)
+#                       ${CARGO_TARGET_DIR:-target}/release/government-data-agent)
 #   QD_AWS_PROFILE      the person's profile, for setup and cleanup
 #                       (default orquestador)
 #   QD_SIGNING_HELPER   a local aws_signing_helper instead of downloading it
@@ -39,7 +39,7 @@ HELPER_SHA256="3553fdc515e5682541a9ebdd37031ec7f461169aa13ccbb6fbd5b7259644113d"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CA_CERT="${QD_CA_CERT:-$HOME/qd-ca/ca.pem}"
 CA_KEY="${QD_CA_KEY:-$HOME/qd-ca/ca.key}"
-AGENT="${QD_AGENT:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}/release/quality-data-agent}"
+AGENT="${QD_AGENT:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}/release/government-data-agent}"
 PERSON_PROFILE="${QD_AWS_PROFILE:-orquestador}"
 CHANNEL="${QD_CHANNEL:-stable}"
 
@@ -132,7 +132,7 @@ fi
 
 # --- The installation under $ROOT -----------------------------------------
 
-CONF="$ROOT/etc/quality-data"
+CONF="$ROOT/etc/government-data"
 mkdir -p "$CONF/enrolment"
 cat >"$WORK/leaf.ext" <<'EOF'
 basicConstraints = critical, CA:FALSE

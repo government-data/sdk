@@ -186,7 +186,7 @@ fn a_restored_backup_takes_the_lake_back_from_the_copy_first() {
         .calls
         .borrow()
         .iter()
-        .position(|c| c == "restore:/backups/quality-data-1")
+        .position(|c| c == "restore:/backups/government-data-1")
         .unwrap();
     let pos = |name: &str| f.calls.borrow().iter().position(|c| c == name).unwrap();
     assert!(restore < pos("start_core"), "the database first");
@@ -226,7 +226,7 @@ fn a_copy_that_does_not_take_the_lake_back_goes_critical_and_stays_apart() {
     let calls = f.calls.borrow().clone();
     let restore = calls
         .iter()
-        .position(|c| c == "restore:/backups/quality-data-1")
+        .position(|c| c == "restore:/backups/government-data-1")
         .expect("the database is restored first");
     assert!(
         !calls[restore..].iter().any(|c| c.starts_with("start:")),

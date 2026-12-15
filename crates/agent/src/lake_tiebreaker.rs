@@ -21,7 +21,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 /// Where the agent leaves the tool, the kit and the arguments.
-pub const DIR: &str = "/var/lib/quality-data/lake-drbd";
+pub const DIR: &str = "/var/lib/government-data/lake-drbd";
 
 /// One node of the resource, as the core says it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

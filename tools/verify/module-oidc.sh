@@ -5,7 +5,7 @@
 #
 # What is real: the agent's `qd module add|remove|rotate` logic, run by the
 # example `module_offline` with `--api` (the signed index replaced by local
-# packages and images, quality-data's updater/v1 called with the agent's
+# packages and images, government-data's updater/v1 called with the agent's
 # certificate); the core of module-core.sh (core main's API image, its OIDC
 # provider and PostgreSQL); an invented module `qsvbi` (module-oidc/) whose
 # service is a small OIDC relying party, and `qsvtrino`, a stand-in provider
@@ -99,7 +99,7 @@ mapfile -t AGENT < <(core_agent_args)
 agent() { # ARGS: module_offline as the agent, its output kept for the log search
   "$BIN" --root "$R" "${AGENT[@]}" "$@" >>"$LOGS.agent" 2>&1
 }
-MOD="$R/opt/quality-data/qsvbi"
+MOD="$R/opt/government-data/qsvbi"
 SECRETS="$MOD/secrets"
 # What the module's service needs besides the agent's lines (the package
 # never touches .env): where people reach the core, and its certificate.

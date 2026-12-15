@@ -16,7 +16,7 @@ pub fn installation_hash(installation: &str) -> String {
 /// only on the id, so the same installations go first in every rollout:
 /// early adopters stay early, and a stage only ever adds installations.
 pub fn bucket(installation: &str) -> u8 {
-    let digest = Sha256::digest(format!("quality-data rollout:{installation}").as_bytes());
+    let digest = Sha256::digest(format!("government-data rollout:{installation}").as_bytes());
     let mut first = [0u8; 8];
     first.copy_from_slice(&digest[..8]);
     // The remainder of a division by 100 always fits in a u8.

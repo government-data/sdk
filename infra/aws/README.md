@@ -4,18 +4,18 @@ Decision 0001 (internal). Managed resources
 only: S3 (index, packages, reports), ECR (images), KMS (index signature) and
 IAM Roles Anywhere (who may pull), plus the Route 53 records of the public user
 guide (decision 0010, `site.tf`; the hosted zone itself is only read). It lives beside the orchestrator's resources
-in the same account with the `quality-data` prefix and reads, never creates, the
+in the same account with the `government-data` prefix and reads, never creates, the
 GitHub OIDC provider they share.
 
 ## The state
 
-Remote, in S3 (`versions.tf`): bucket `quality-data-terraform-state-<account>`,
+Remote, in S3 (`versions.tf`): bucket `government-data-terraform-state-<account>`,
 versioned, encrypted, public access blocked, HTTPS only, locked by S3's own
 lock file (`use_lockfile`, Terraform >= 1.10; no DynamoDB table). A person
 makes the bucket once, before the first `init`:
 
 ```bash
-B=quality-data-terraform-state-$(aws sts get-caller-identity --query Account --output text)
+B=government-data-terraform-state-$(aws sts get-caller-identity --query Account --output text)
 aws s3api create-bucket --bucket $B --region us-east-1
 aws s3api put-bucket-versioning --bucket $B --versioning-configuration Status=Enabled
 aws s3api put-public-access-block --bucket $B --public-access-block-configuration \
@@ -60,7 +60,7 @@ Each entry of `module_publishers` (by default `core` →
 image `web`; `lake-rustfs` → `government-data/rustfs`, image `admin`, not
 the mirrored `rustfs` and `gate`; `bi-superset` → `government-data/superset`,
 image `superset`) gets a role
-`quality-data-publish-<module>` that GitHub Actions assumes on a tag of that
+`government-data-publish-<module>` that GitHub Actions assumes on a tag of that
 repository that starts with the entry's `tag_prefix` (`v` by default); it may
 push only to those ECR repositories. One repository may hold several modules,
 each with its own role and prefix: `government-data/orchestrator` publishes
@@ -175,6 +175,6 @@ The CRL file is the list of every revoked serial. It lives beside the CA key,
 `~/qd-ca/installations.crl` by default (`--crl` to choose another), and is
 backed up with the key: losing it means a new CRL without the earlier serials.
 The person revoking needs the four CRL actions of the
-`quality-data-enrolment-officers` group (`rolesanywhere:ListCrls`, `ImportCrl`,
+`government-data-enrolment-officers` group (`rolesanywhere:ListCrls`, `ImportCrl`,
 `UpdateCrl`, `EnableCrl`): Terraform creates the group, not its members; a
 person adds the people who revoke to it.

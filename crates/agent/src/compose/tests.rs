@@ -27,7 +27,7 @@ fn digest(c: char) -> String {
     c.to_string().repeat(64)
 }
 
-/// `quality-data` with `api` and `web`, `lake-rustfs` with `rustfs` and
+/// `government-data` with `api` and `web`, `lake-rustfs` with `rustfs` and
 /// `admin-api`, at `version`.
 fn modules(version: &str, c: char) -> Modules {
     let m = |images: &[&str]| Module {
@@ -51,7 +51,7 @@ fn order(names: &[&str]) -> Vec<String> {
 fn each_image_is_a_variable_of_its_module_s_env_and_the_rest_stays() {
     let r = root("env");
     let c = compose(&r, Fake::default());
-    let env = r.join("opt/quality-data/core/.env");
+    let env = r.join("opt/government-data/core/.env");
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
     std::fs::write(
         &env,
@@ -67,7 +67,7 @@ fn each_image_is_a_variable_of_its_module_s_env_and_the_rest_stays() {
             a = digest('a')
         )
     );
-    let lake = std::fs::read_to_string(r.join("opt/quality-data/lake-rustfs/.env")).unwrap();
+    let lake = std::fs::read_to_string(r.join("opt/government-data/lake-rustfs/.env")).unwrap();
     assert!(lake.starts_with(&format!(
         "IMAGE_ADMIN_API=r/admin-api@sha256:{}\n",
         digest('a')
@@ -90,7 +90,7 @@ fn every_module_s_env_gets_the_group_of_docker_s_socket() {
     use std::os::unix::fs::MetadataExt;
     let r = root("docker-gid");
     let c = compose(&r, Fake::default());
-    let env = r.join("opt/quality-data/core/.env");
+    let env = r.join("opt/government-data/core/.env");
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
     std::fs::write(&env, "HTTP_PORT=8080\nQD_DOCKER_GID=1\n").unwrap();
     // No socket: the line the .env has stays, none is added elsewhere.
@@ -100,7 +100,7 @@ fn every_module_s_env_gets_the_group_of_docker_s_socket() {
         text.starts_with("HTTP_PORT=8080\nQD_DOCKER_GID=1\nIMAGE_API="),
         "{text}"
     );
-    let lake = r.join("opt/quality-data/lake-rustfs/.env");
+    let lake = r.join("opt/government-data/lake-rustfs/.env");
     assert!(!std::fs::read_to_string(&lake)
         .unwrap()
         .contains("QD_DOCKER_GID"));
@@ -173,7 +173,7 @@ fn modules_without_an_order_start_by_name_and_compose_is_named_after_the_module(
         c.read_record().unwrap().unwrap().now.order,
         ["core", "lake-rustfs"]
     );
-    let qd = r.join("opt/quality-data/core");
+    let qd = r.join("opt/government-data/core");
     let cmd = c.compose("core", &["ps"]).unwrap();
     assert_eq!(
         cmd.line(),
@@ -212,8 +212,8 @@ fn start_brings_down_what_the_version_no_longer_has_then_up_in_order() {
         &order(&["lake-rustfs", "core"]),
     )
     .unwrap();
-    std::fs::create_dir_all(r.join("opt/quality-data/lake-rustfs/1.3.0")).unwrap();
-    std::os::unix::fs::symlink("1.3.0", r.join("opt/quality-data/lake-rustfs/current")).unwrap();
+    std::fs::create_dir_all(r.join("opt/government-data/lake-rustfs/1.3.0")).unwrap();
+    std::os::unix::fs::symlink("1.3.0", r.join("opt/government-data/lake-rustfs/current")).unwrap();
     let mut next = modules("1.4.0", 'b');
     next.remove("lake-rustfs");
     Compose::put_version(&c, "1.4.0", &next, &order(&["core"])).unwrap();
@@ -278,7 +278,7 @@ impl Runner for Shared {
 fn a_manifest_s_health_adds_its_services_and_its_checks_to_the_floor() {
     use crate::host::Compose;
     let r = root("manifest");
-    let current = r.join("opt/quality-data/core/current");
+    let current = r.join("opt/government-data/core/current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(
         current.join("module.yaml"),
@@ -327,7 +327,7 @@ fn a_module_s_manifest_is_read_where_its_package_was_put() {
     use crate::host::Compose;
     let r = root("drain-path");
     let c = compose(&r, Fake::default());
-    let current = r.join("opt/quality-data/orchestrator/current");
+    let current = r.join("opt/government-data/orchestrator/current");
     std::fs::create_dir_all(&current).unwrap();
     assert_eq!(c.manifest("orchestrator").unwrap(), None);
     let yaml = |drain: &str| format!("name: orchestrator\nversion: 2.0.0\n{drain}");
@@ -355,19 +355,19 @@ fn start_writes_the_installed_modules_routes_and_removes_the_others() {
     let r = root("routes");
     let c = compose(&r, Fake::default());
     c.put_version("1.3.0", &modules("1.3.0", 'a'), &[]).unwrap();
-    let current = r.join("opt/quality-data/lake-rustfs/current");
+    let current = r.join("opt/government-data/lake-rustfs/current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(
         current.join("module.yaml"),
         "name: lake-rustfs\nversion: 1.3.0\nroute: { path: /lake, service: console, port: 9001 }\n",
     )
     .unwrap();
-    let routes = r.join("opt/quality-data/core/internal");
+    let routes = r.join("opt/government-data/core/internal");
     std::fs::create_dir_all(&routes).unwrap();
     std::fs::write(routes.join("internal.yml"), "core's").unwrap();
     std::fs::write(routes.join("module-docs.yml"), "removed module").unwrap();
     std::fs::write(
-        r.join("opt/quality-data/core/.env"),
+        r.join("opt/government-data/core/.env"),
         "APP_DOMAIN=qd.example.test\n",
     )
     .unwrap();
@@ -387,7 +387,7 @@ fn start_writes_the_installed_modules_routes_and_removes_the_others() {
 fn a_one_shot_service_s_container_that_exited_with_code_0_is_healthy() {
     use crate::host::Compose;
     let r = root("oneshot");
-    let current = r.join("opt/quality-data/core/current");
+    let current = r.join("opt/government-data/core/current");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(
         current.join("module.yaml"),
@@ -430,7 +430,7 @@ fn every_module_s_env_gets_the_group_of_the_journal_after_docker_s() {
     let journal = r.join("var/log/journal");
     std::fs::create_dir_all(&journal).unwrap();
     let gid = std::fs::metadata(&journal).unwrap().gid();
-    let env = r.join("opt/quality-data/core/.env");
+    let env = r.join("opt/government-data/core/.env");
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
     std::fs::write(&env, "QD_JOURNAL_GID=1\nQD_JOURNAL_GIDX=2\n").unwrap();
     c.put_version("1.4.0", &modules("1.4.0", 'a'), &[]).unwrap();
@@ -534,7 +534,7 @@ fn a_start_recreates_only_the_modules_whose_inputs_changed() {
 fn a_settings_sync_moves_the_kept_fingerprint_so_the_next_start_keeps_the_module() {
     let r = root("follow");
     let c = compose(&r, Fake::default());
-    let m = r.join("opt/quality-data/observability");
+    let m = r.join("opt/government-data/observability");
     std::fs::create_dir_all(m.join("1.0.0")).unwrap();
     std::os::unix::fs::symlink("1.0.0", m.join("current")).unwrap();
     std::fs::write(m.join("1.0.0/compose.yml"), "services: {}\n").unwrap();
@@ -567,7 +567,7 @@ fn a_settings_sync_moves_the_kept_fingerprint_so_the_next_start_keeps_the_module
 #[test]
 fn an_unchanged_module_started_again_is_recreated_when_its_containers_have_old_names() {
     let r = root("old-names");
-    let m = r.join("opt/quality-data/observability");
+    let m = r.join("opt/government-data/observability");
     std::fs::create_dir_all(m.join("1.0.0")).unwrap();
     std::os::unix::fs::symlink("1.0.0", m.join("current")).unwrap();
     std::fs::write(

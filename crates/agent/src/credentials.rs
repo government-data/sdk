@@ -1,7 +1,7 @@
 //! `qd credentials sync` (decision 0013, ruling C1): what each installed
 //! module's containers read, brought up to date now, for a person on the
 //! server. For each module the agent provisions: its copy of the master's
-//! machine certificate (`/opt/quality-data/<module>/machine/`) from the
+//! machine certificate (`/opt/government-data/<module>/machine/`) from the
 //! core's, and its secret files given to its `secrets.uid`, `0400`, again.
 //! The service brings the copies up to date before every round by itself.
 

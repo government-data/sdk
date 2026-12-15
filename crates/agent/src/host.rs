@@ -8,10 +8,10 @@
 //! | [`Compose`] (Docker Compose) | `put_version`, `start`, `installed`, the module health of `healthy` |
 //! | [`Database`] (PostgreSQL) | `back_up`, `restore_database` |
 //! | [`Packages`] (package files) | `free_space`, `save_package`, `manifest`, `put_package`, `install_commands` |
-//! | [`Api`] (quality-data's `updater/v1`) | telling `save`, `orders`, `maintenance`, `drain`, the version of `healthy`, `replicas` (with [`Compose`]'s manifests) |
+//! | [`Api`] (government-data's `updater/v1`) | telling `save`, `orders`, `maintenance`, `drain`, the version of `healthy`, `replicas` (with [`Compose`]'s manifests) |
 //! | [`crate::modules::Provision`] (secrets, PostgreSQL, `updater/v1`) | `provision` (decision 0009) |
 //!
-//! The host also tells quality-data which modules are installed
+//! The host also tells government-data which modules are installed
 //! ([`AgentHost::tell_modules`]) after every version it starts and when the
 //! agent starts, so the core knows them (decision 0003).
 //!
@@ -61,10 +61,10 @@ pub struct AgentHost {
     /// in that order: the engine puts them a module after those it
     /// requires.
     put_order: RefCell<Vec<String>>,
-    /// quality-data has not been told the installed modules since the agent
+    /// government-data has not been told the installed modules since the agent
     /// started or a version was put.
     modules_untold: Cell<bool>,
-    /// quality-data was told the installed modules since
+    /// government-data was told the installed modules since
     /// [`AgentHost::take_told`] last asked.
     told_anew: Cell<bool>,
     /// The clusters' registry token and where it is handed (the service
@@ -137,7 +137,7 @@ impl AgentHost {
         self
     }
 
-    /// Tell quality-data the installed modules until it has heard them, and
+    /// Tell government-data the installed modules until it has heard them, and
     /// hand the registry's token when due: at once after it was told the
     /// modules anew (decision 0013), and when it lost the one handed (its
     /// API restarted: then the modules are told again too, decision 0021).
@@ -156,7 +156,7 @@ impl AgentHost {
         crate::service::supply_registry(&r.supply, &r.pair, now);
     }
 
-    /// Tell quality-data every installed module (`PUT /updater/v1/modules`,
+    /// Tell government-data every installed module (`PUT /updater/v1/modules`,
     /// the whole list, so telling it twice changes nothing). A failure is
     /// logged and told again by [`AgentHost::tell_modules_if_untold`].
     pub fn tell_modules(&self) {
@@ -167,7 +167,7 @@ impl AgentHost {
             }
             Err(err) => {
                 self.modules_untold.set(true);
-                tracing::warn!("quality-data was not told the installed modules: {err}");
+                tracing::warn!("government-data was not told the installed modules: {err}");
             }
         }
     }
@@ -185,7 +185,7 @@ impl AgentHost {
             .adapters
             .api
             .features()
-            .map_err(|err| format!("quality-data's features are not known: {err}"))?;
+            .map_err(|err| format!("government-data's features are not known: {err}"))?;
         let i = compose.installed()?;
         let mut manifests = Vec::new();
         let modules = i
@@ -234,7 +234,7 @@ impl AgentHost {
         Ok(())
     }
 
-    /// [`AgentHost::tell_modules`] when quality-data has not been told them
+    /// [`AgentHost::tell_modules`] when government-data has not been told them
     /// since the agent started or the last version was put (or telling it
     /// failed): the service does it before each round.
     /// `qd doctor`'s checks of the core and the modules: the core answers
@@ -279,7 +279,7 @@ impl AgentHost {
             (Err(e), _) => out.push(one(
                 "core",
                 Outcome::Fail,
-                format!("does not answer: {e} (docker compose -p quality-data ps, its logs)"),
+                format!("does not answer: {e} (docker compose -p government-data ps, its logs)"),
             )),
         }
         match self.adapters.compose.modules_healthy() {
@@ -314,14 +314,14 @@ impl AgentHost {
         }
     }
 
-    /// Tell quality-data the installed modules again at the next
+    /// Tell government-data the installed modules again at the next
     /// [`AgentHost::tell_modules_if_untold`]: its API restarted and forgot
     /// what it keeps in memory (decision 0021).
     pub fn tell_again(&self) {
         self.modules_untold.set(true);
     }
 
-    /// Whether quality-data was told the installed modules since the last
+    /// Whether government-data was told the installed modules since the last
     /// call (at start, or after a version was put: its API may have
     /// restarted and forgotten what it keeps in memory).
     pub fn take_told(&self) -> bool {
@@ -532,14 +532,14 @@ impl Host for AgentHost {
         let consumed = crate::modules::endpoints::consumed(&m, &manifests);
         provision::provision(p, &m, &audiences, &consumed, &mut |_| Ok(()))
     }
-    /// The installed version's modules started, then quality-data told
+    /// The installed version's modules started, then government-data told
     /// which they are (after an install and after going back alike).
     fn start(&self) -> Result<(), String> {
         let started = self.adapters.compose.start();
         self.tell_modules();
         started
     }
-    /// quality-data answers (the expected version, if one is given), then
+    /// government-data answers (the expected version, if one is given), then
     /// every module is healthy.
     fn healthy(&self, version: Option<&str>) -> Result<(), String> {
         let answering = self.adapters.api.version()?;

@@ -1,4 +1,4 @@
-//! `quality-data-agent`: the installation's update agent. `install.sh`
+//! `government-data-agent`: the installation's update agent. `install.sh`
 //! links it as `qd`, the short name a person types on the server.
 
 use std::path::PathBuf;
@@ -472,14 +472,14 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     tracing::info!(
         version = %agent::self_update::version(),
         every_secs = every.as_secs(),
-        "quality-data-agent runs"
+        "government-data-agent runs"
     );
     let rounds = once.then_some(1);
     // Before each round: renew the internal certificate when due, and tell
-    // quality-data the installed modules until it has heard them (at start,
+    // government-data the installed modules until it has heard them (at start,
     // and again after a failure), and send the audit events it has not
     // taken yet; hand the clusters' registry token when due, and at once
-    // after quality-data was told the modules anew (decision 0013); when it
+    // after government-data was told the modules anew (decision 0013); when it
     // lost the token handed (its API restarted), tell the modules and hand
     // the token again in this round (decision 0021).
     // The host keeps the token (it also hands it while an update waits for
@@ -515,7 +515,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// "Update now" from the server: the request filed through quality-data;
+/// "Update now" from the server: the request filed through government-data;
 /// with `wait`, followed in the state file until it ended.
 fn update(paths: &Paths, wait: bool) -> ExitCode {
     use agent::update;
@@ -524,7 +524,7 @@ fn update(paths: &Paths, wait: bool) -> ExitCode {
     let id = match filed {
         Ok(id) => id,
         Err(err) if err.contains("answered 404") => {
-            eprintln!("error: this quality-data does not take requests from the server ({err})");
+            eprintln!("error: this government-data does not take requests from the server ({err})");
             return ExitCode::FAILURE;
         }
         Err(err) => {
@@ -573,7 +573,7 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
     };
     logs();
     let done = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|lock| {
             let backup = agent::restore::backup(paths, arg)?;
             let host = agent::service::assemble(paths)?;
@@ -594,7 +594,7 @@ fn restore(paths: &Paths, rest: &[String]) -> ExitCode {
     match done {
         Ok(o) if o.kind == updater::state::OutcomeKind::Restored => {
             println!("restored: {}", o.detail);
-            println!("start the service again: systemctl start quality-data-agent");
+            println!("start the service again: systemctl start government-data-agent");
             ExitCode::SUCCESS
         }
         Ok(o) => {
@@ -642,7 +642,7 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
     let name = name.unwrap_or_default();
     logs();
     let done = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|lock| {
             let lines = match step.as_deref() {
                 Some("--stage") => remote_restore::stage(paths, &name, from),
@@ -660,7 +660,9 @@ fn restore_from_remote(paths: &Paths, rest: &[String]) -> ExitCode {
                 println!("{l}");
             }
             if step.is_none() {
-                println!("restored: start the service again: systemctl start quality-data-agent");
+                println!(
+                    "restored: start the service again: systemctl start government-data-agent"
+                );
             }
             ExitCode::SUCCESS
         }
@@ -731,7 +733,7 @@ fn module(paths: &Paths, rest: &[String]) -> ExitCode {
     };
     logs();
     let done = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|_lock| act(&Adapters::new(paths)?, name));
     match done {
         Ok(warnings) => {
@@ -848,7 +850,7 @@ impl agent::renew_all::OwnCertificate for OwnCertificate<'_> {
 fn renew_agent(paths: &Paths, force: bool) -> ExitCode {
     use agent::api::renew::Renewal;
     let renewed = agent::service::lock(paths)
-        .map_err(|e| format!("{e}: stop the service first (systemctl stop quality-data-agent)"))
+        .map_err(|e| format!("{e}: stop the service first (systemctl stop government-data-agent)"))
         .and_then(|lock| {
             agent::origin::refuse_during_update(paths)?;
             Ok((lock, agent::service::renewer(paths)?))

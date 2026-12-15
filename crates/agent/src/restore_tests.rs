@@ -46,14 +46,14 @@ fn status_names_the_command_only_when_critical() {
         "phase": "critical",
         "target": { "version": "1.3.0", "modules": {}, "packages": [] },
         "previous": { "version": "1.2.0", "modules": {}, "packages": [] },
-        "backup": "/var/lib/quality-data/backups/20261209T032257456Z",
+        "backup": "/var/lib/government-data/backups/20261209T032257456Z",
         "reason": "pg_restore failed",
         "installed_version": "1.2.0"
     }))
     .unwrap();
     let lines = status_lines(&critical);
     assert!(
-        lines.contains("backup:   /var/lib/quality-data/backups/20261209T032257456Z\n"),
+        lines.contains("backup:   /var/lib/government-data/backups/20261209T032257456Z\n"),
         "{lines}"
     );
     assert!(lines.contains(HOW), "{lines}");

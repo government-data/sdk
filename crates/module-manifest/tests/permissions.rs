@@ -173,7 +173,7 @@ fn each_action_and_policy_once_described_and_allowing_something() {
 fn todays_manifests_parse_unchanged() {
     for text in [
         include_str!("fixtures/docs.yaml"),
-        include_str!("fixtures/quality-data.yaml"),
+        include_str!("fixtures/government-data.yaml"),
         include_str!("fixtures/lake-rustfs.yaml"),
     ] {
         let m = Manifest::parse(text).unwrap();

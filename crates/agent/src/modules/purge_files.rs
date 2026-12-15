@@ -2,7 +2,7 @@
 //! 8): what [`super::provisioner::Provisioner`] does for `purge_backup` and
 //! `purge_files`.
 //!
-//! The backup folder `/var/lib/quality-data/backups/purge/<module>-<time>/`
+//! The backup folder `/var/lib/government-data/backups/purge/<module>-<time>/`
 //! (`0700`) holds each database the agent created (`<db>.dump`, read back
 //! whole as an update's backup is), each volume (`modules/<module>/volumes/
 //! <name>.tar`, through a container created for it, the module being

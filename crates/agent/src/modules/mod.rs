@@ -6,12 +6,12 @@
 //! - **add** takes the module at the installed platform version from the
 //!   signed index, refuses it when a capability it requires is not met (an
 //!   optional one warns), puts its package and images, brings it up, writes
-//!   its route, waits for its health and tells quality-data.
+//!   its route, waits for its health and tells government-data.
 //! - **remove** refuses while an installed module requires a capability
 //!   only this one provides (naming both), or while an installed module
 //!   refuses it ([`removal`], decision 0015); otherwise it brings it down
 //!   (its volumes kept), takes it out of what is installed, removes its
-//!   route and tells quality-data. Its package, `.env` and data stay.
+//!   route and tells government-data. Its package, `.env` and data stay.
 //!
 //! What a module gets (decision 0009, [`provision`]): at `add`, its secret
 //! files, its role and databases and its OIDC clients, each step written
@@ -66,7 +66,7 @@ pub trait ModuleHost {
     fn healthy(&self, module: &str) -> Result<(), String>;
     /// Every installed module's route written, the others' removed.
     fn routes(&self) -> Result<(), String>;
-    /// Tell quality-data the installed modules.
+    /// Tell government-data the installed modules.
     fn tell_core(&self) -> Result<(), String>;
     /// What a module gets: secrets, database, clients (decision 0009).
     fn provision(&self) -> &dyn Provision;
@@ -347,11 +347,11 @@ fn manifests<'a>(
     Ok(all)
 }
 
-/// Telling quality-data may fail (the service tells it when it starts).
+/// Telling government-data may fail (the service tells it when it starts).
 fn tell(host: &dyn ModuleHost, warnings: &mut Warnings) {
     if let Err(err) = host.tell_core() {
         warnings.push(format!(
-            "quality-data was not told the modules ({err}); the service tells it when it starts"
+            "government-data was not told the modules ({err}); the service tells it when it starts"
         ));
     }
 }

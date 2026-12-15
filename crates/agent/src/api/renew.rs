@@ -87,7 +87,7 @@ impl Renewer {
         Ok(Renewal::Renewed { not_after })
     }
 
-    /// Renew now, however much is left (`quality-data-agent renew --force`,
+    /// Renew now, however much is left (`government-data-agent renew --force`,
     /// decision 0007): a test of the renewal, or a key that may have been
     /// exposed. The new certificate's end.
     pub fn renew_now(&self) -> Result<DateTime<Utc>, String> {
@@ -128,7 +128,7 @@ impl Renewer {
         let r = self
             .transport
             .send(request)
-            .map_err(|e| format!("{what}: quality-data does not answer: {e}"))?;
+            .map_err(|e| format!("{what}: government-data does not answer: {e}"))?;
         if !(200..300).contains(&r.status) {
             let answer: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
             let why: String = answer["error"]
@@ -137,9 +137,11 @@ impl Renewer {
                 .chars()
                 .take(300)
                 .collect();
-            return Err(format!("{what}: quality-data answered {} {why}", r.status)
-                .trim_end()
-                .to_string());
+            return Err(
+                format!("{what}: government-data answered {} {why}", r.status)
+                    .trim_end()
+                    .to_string(),
+            );
         }
         let renewed: Renewed = serde_json::from_slice(&r.body)
             .map_err(|e| format!("{what}: an answer that does not read: {e}"))?;

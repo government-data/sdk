@@ -38,7 +38,7 @@ fn read_own(name: &str) -> Result<Secret, String> {
         "big" => Ok(Secret::new("x".repeat(MAX_VALUE + 1))),
         "nul" => Ok(Secret::new("a\0b".into())),
         _ => Err(format!(
-            "/opt/quality-data/engine-trino/secrets/{name}: not found"
+            "/opt/government-data/engine-trino/secrets/{name}: not found"
         )),
     }
 }

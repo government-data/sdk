@@ -64,7 +64,7 @@ pub fn render(
     let (domain, resolver) = (&site.domain, site.resolver);
     let s3 = s3_router(&name, route, site);
     format!(
-        r#"# Written by quality-data-agent from the module {module:?}'s manifest
+        r#"# Written by government-data-agent from the module {module:?}'s manifest
 # (module.yaml); rewritten after every start, removed with the module.
 http:
   routers:
@@ -176,7 +176,7 @@ pub fn tcp_part(module: &str, hosts: &[InternalHost], site: &Site) -> String {
 /// The file of a module with internal hosts and no route.
 fn tcp_only(module: &str, hosts: &[InternalHost], site: &Site) -> String {
     format!(
-        "# Written by quality-data-agent from the module {module:?}'s manifest\n\
+        "# Written by government-data-agent from the module {module:?}'s manifest\n\
          # (module.yaml); rewritten after every start, removed with the module.\n{}",
         tcp_part(module, hosts, site)
     )

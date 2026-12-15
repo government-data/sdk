@@ -10,7 +10,7 @@ use super::target_file;
 use crate::paths::Paths;
 
 fn default_prefix() -> String {
-    "quality-data".into()
+    "government-data".into()
 }
 fn default_region() -> String {
     "us-east-1".into()
@@ -56,7 +56,7 @@ pub struct Target {
     /// A folder with `ca.pem`, `certificate.pem` and `private-key.pem`:
     /// the server is checked against that CA alone and the certificate is
     /// presented (the lake's gate, decision 0034). The agent's own
-    /// `/etc/quality-data/internal`, or a recovery kit's copy.
+    /// `/etc/government-data/internal`, or a recovery kit's copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_dir: Option<PathBuf>,
 }

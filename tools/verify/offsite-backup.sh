@@ -27,10 +27,10 @@
 # Containers, network, volumes and the root are removed on exit, also on
 # failure. Refuses to run when a Compose project `core` already exists.
 #
-#   cargo build --bin quality-data-agent && tools/verify/offsite-backup.sh
+#   cargo build --bin government-data-agent && tools/verify/offsite-backup.sh
 #
 # Environment:
-#   QD_AGENT_BIN       the agent (default target/debug/quality-data-agent)
+#   QD_AGENT_BIN       the agent (default target/debug/government-data-agent)
 #   QD_POSTGRES_IMAGE  default postgres:16-alpine (the core's)
 #   QD_S3_IMAGE        default rustfs/rustfs:1.0.7 (the lake's)
 #
@@ -39,14 +39,14 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
-QD_BIN="${QD_AGENT_BIN:-$HERE/target/debug/quality-data-agent}"
+QD_BIN="${QD_AGENT_BIN:-$HERE/target/debug/government-data-agent}"
 PG_IMAGE="${QD_POSTGRES_IMAGE:-postgres:16-alpine}"
 S3_IMAGE="${QD_S3_IMAGE:-docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c}"
 P="qs-verify-offsite-$$"
 WORK="$(mktemp -d)"
 chmod 700 "$WORK"
 R="$WORK/root"
-MOD="$R/opt/quality-data/core"
+MOD="$R/opt/government-data/core"
 BUCKET=qd-offsite-verify
 FAILED=0
 
@@ -76,7 +76,7 @@ cleanup() {
   exit "$rc"
 }
 
-[[ -x "$QD_BIN" ]] || die "$QD_BIN: build it first (cargo build --bin quality-data-agent)"
+[[ -x "$QD_BIN" ]] || die "$QD_BIN: build it first (cargo build --bin government-data-agent)"
 if [[ -n "$(docker ps -aq --filter label=com.docker.compose.project=core)" ]]; then
   die "a Compose project named core exists on this machine: not touching it"
 fi
@@ -99,8 +99,8 @@ curl -sf -o /dev/null -K "$WORK/s3.cfg" -X PUT "$S3_URL/$BUCKET" || die "the buc
 ok "target: RustFS at $S3_URL, bucket $BUCKET"
 
 mkdir -p "$MOD/current/infra/postgres" "$MOD/ca" "$MOD/machine" "$MOD/internal" \
-  "$R/etc/quality-data" "$R/var/lib/quality-data/updater"
-cat >"$R/etc/quality-data/agent.toml" <<EOF
+  "$R/etc/government-data" "$R/var/lib/government-data/updater"
+cat >"$R/etc/government-data/agent.toml" <<EOF
 installation = "inst-verify"
 channel = "stable"
 helper_image = "$(docker image inspect busybox:1.37 -f '{{index .RepoDigests 0}}')"
@@ -112,7 +112,7 @@ trust_anchor_arn = "arn:aws:rolesanywhere:us-east-1:000000000000:trust-anchor/x"
 profile_arn = "arn:aws:rolesanywhere:us-east-1:000000000000:profile/x"
 role_arn = "arn:aws:iam::000000000000:role/x"
 EOF
-cat >"$R/var/lib/quality-data/updater/installed.json" <<'EOF'
+cat >"$R/var/lib/government-data/updater/installed.json" <<'EOF'
 {"version":"1.4.0","modules":{"core":{"version":"1.4.0","images":{}}},"order":["core"]}
 EOF
 cat >"$MOD/current/module.yaml" <<'EOF'
@@ -120,7 +120,7 @@ name: core
 version: 1.4.0
 data:
   databases:
-    - { name: quality_data }
+    - { name: government_data }
   keys:
     - { path: .env }
     - { path: ca/ca.crt }
@@ -132,9 +132,9 @@ services:
     environment:
       POSTGRES_USER: qd
       POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:?}
-      POSTGRES_DB: quality_data
+      POSTGRES_DB: government_data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "qd", "-d", "quality_data"]
+      test: ["CMD", "pg_isready", "-U", "qd", "-d", "government_data"]
       interval: 1s
       retries: 60
 EOF
@@ -165,17 +165,17 @@ printf 'old CA\n' >"$MOD/ca/ca.crt"
 core up -d --wait postgres >/dev/null 2>&1 || die "PostgreSQL did not start"
 psql_() { core exec -T postgres psql -v ON_ERROR_STOP=1 -U qd -Atq "$@"; }
 OLD_APP="$(envv APP_PASSWORD)"
-psql_ -d quality_data -c "create role app login password '$OLD_APP';
+psql_ -d government_data -c "create role app login password '$OLD_APP';
   create table items (id int primary key, name text);
   insert into items select g, 'item ' || g from generate_series(1, 5000) g;
   alter table items owner to app;"
 psql_ -d postgres -c "create database orchestrator owner app"
 psql_ -d orchestrator -c "create table runs (id int); insert into runs values (1), (2), (3)"
 fingerprint() {
-  echo "$(psql_ -d quality_data -c 'select count(*), sum(id) from items')/$(psql_ -d orchestrator -c 'select count(*) from runs')"
+  echo "$(psql_ -d government_data -c 'select count(*), sum(id) from items')/$(psql_ -d orchestrator -c 'select count(*) from runs')"
 }
 BEFORE="$(fingerprint)"
-ok "scratch installation: quality_data and orchestrator ($BEFORE)"
+ok "scratch installation: government_data and orchestrator ($BEFORE)"
 
 # --- 2. Target, backup, copy -------------------------------------------------
 
@@ -188,7 +188,7 @@ if set_target && grep -q "probe written, read back and deleted" "$WORK/out"; the
 else
   ko "remote set: $(cat "$WORK/out")"
 fi
-mode="$(stat -c %a "$R/etc/quality-data/offsite/target.toml") $(stat -c %a "$R/etc/quality-data/offsite/backup.key")"
+mode="$(stat -c %a "$R/etc/government-data/offsite/target.toml") $(stat -c %a "$R/etc/government-data/offsite/backup.key")"
 [[ "$mode" == "600 600" ]] && ok "target and key are 0600" || ko "modes: $mode"
 grep -q "$S3_SECRET" "$WORK/out" && ko "the secret was printed" || ok "the secret is not printed"
 
@@ -197,7 +197,7 @@ if qd backup >"$WORK/out" 2>&1 && grep -q "^copied " "$WORK/out"; then
 else
   ko "backup: $(cat "$WORK/out")"
 fi
-NAME="$(ls "$R/var/lib/quality-data/backups" | sort | tail -1)"
+NAME="$(ls "$R/var/lib/government-data/backups" | sort | tail -1)"
 # Every object as the target serves it: no clear byte, no file name.
 keys() { # keys PREFIX: the bucket's keys under it
   curl -sf -K "$WORK/s3.cfg" "$S3_URL/$BUCKET?list-type=2&prefix=$1" |
@@ -233,16 +233,16 @@ whole="$(qd backup list 2>/dev/null | grep -c ' whole ' || true)"
 NAME="$(qd backup list 2>/dev/null | awk '/ whole /{n=$1} END{print n}')"
 
 # A table made after the backup, to be gone after the restore.
-psql_ -d quality_data -c "create table after_backup (x int)"
+psql_ -d government_data -c "create table after_backup (x int)"
 
 # --- 4. A new server ---------------------------------------------------------
 
 core down -v >/dev/null 2>&1
-rm -rf "$R/var/lib/quality-data/backups" "$R/var/lib/quality-data/offsite" "$R/etc/quality-data/offsite"
+rm -rf "$R/var/lib/government-data/backups" "$R/var/lib/government-data/offsite" "$R/etc/government-data/offsite"
 new_env
 printf 'new CA\n' >"$MOD/ca/ca.crt"
 core up -d --wait postgres >/dev/null 2>&1 || die "the new PostgreSQL did not start"
-psql_ -d quality_data -c "create role app login password '$(envv APP_PASSWORD)';
+psql_ -d government_data -c "create role app login password '$(envv APP_PASSWORD)';
   create table after_backup (x int)"
 [[ "$(envv APP_PASSWORD)" != "$OLD_APP" ]] || die "the new .env kept the old password"
 
@@ -251,8 +251,8 @@ WRONG_ID="$(qd backup status 2>/dev/null | sed -n 's/^key: *\([0-9a-f]*\).*/\1/p
 if qd restore --from-remote "$NAME" >"$WORK/out" 2>&1; then
   ko "restore with another key went through"
 elif grep -q "sealed with the backup key" "$WORK/out" && grep -q "qd backup key import" "$WORK/out" &&
-  [[ ! -e "$R/var/lib/quality-data/backups/$NAME" ]] &&
-  psql_ -d quality_data -c "select 1 from after_backup" >/dev/null 2>&1; then
+  [[ ! -e "$R/var/lib/government-data/backups/$NAME" ]] &&
+  psql_ -d government_data -c "select 1 from after_backup" >/dev/null 2>&1; then
   ok "another key ($WRONG_ID) refused before anything: $(grep -o 'sealed with the backup key [0-9a-f]*' "$WORK/out")"
 else
   ko "wrong key: $(cat "$WORK/out")"
@@ -265,7 +265,7 @@ else
   ko "import: $(cat "$WORK/out")"
 fi
 qd backup key import --replace <"$WORK/key" >"$WORK/out" 2>&1 || ko "import: $(cat "$WORK/out")"
-ls "$R/etc/quality-data/offsite/backup.key.$WRONG_ID" >/dev/null 2>&1 && ok "the replaced key is kept beside" ||
+ls "$R/etc/government-data/offsite/backup.key.$WRONG_ID" >/dev/null 2>&1 && ok "the replaced key is kept beside" ||
   ko "the replaced key is not kept"
 
 qd restore --from-remote "$NAME" >"$WORK/out" 2>&1 && rc=0 || rc=$?
@@ -284,11 +284,11 @@ fi
 core up -d --wait postgres >/dev/null 2>&1 || ko "PostgreSQL after the restore"
 AFTER="$(fingerprint)"
 [[ "$AFTER" == "$BEFORE" ]] && ok "rows are the backup's ($AFTER)" || ko "rows: $AFTER, wanted $BEFORE"
-psql_ -d quality_data -c "select 1 from after_backup" >/dev/null 2>&1 &&
+psql_ -d government_data -c "select 1 from after_backup" >/dev/null 2>&1 &&
   ko "a table newer than the backup survived" || ok "the table newer than the backup is gone"
 [[ "$(envv APP_PASSWORD)" == "$OLD_APP" ]] && ok "the old .env is back" || ko ".env not restored"
 [[ "$(cat "$MOD/ca/ca.crt")" == "old CA" ]] && ok "the old CA file is back" || ko "CA not restored"
-if core exec -T -e PGPASSWORD="$OLD_APP" postgres psql -h 127.0.0.1 -U app -d quality_data -Atc \
+if core exec -T -e PGPASSWORD="$OLD_APP" postgres psql -h 127.0.0.1 -U app -d government_data -Atc \
   "select count(*) from items" >/dev/null 2>&1; then
   ok "the role's password is the backup's again (TCP, scram)"
 else

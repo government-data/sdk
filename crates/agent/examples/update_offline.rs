@@ -1,8 +1,8 @@
 //! Development only, for `tools/verify/module.sh`: one module's new package
-//! applied by the update engine as `quality-data-agent update` does (decision
+//! applied by the update engine as `government-data-agent update` does (decision
 //! 0003: drain, back up, put the package and the version, provision, start,
 //! check, recover), with the installation's real Docker Compose, package
-//! files, PostgreSQL and quality-data's `updater/v1`, and the signed index
+//! files, PostgreSQL and government-data's `updater/v1`, and the signed index
 //! replaced by a local package and its local images (no AWS). Never shipped:
 //! the agent takes a version only from the signed index.
 //!

@@ -1,8 +1,8 @@
-# A copy of quality-data's module.yaml at commit c4e3115 (a test fixture: it must parse unchanged).
+# A copy of government-data's module.yaml at commit c4e3115 (a test fixture: it must parse unchanged).
 # The core's manifest for quality-sdk (decision 0080, point 1): the module
-# `quality-data`. tools/package.sh copies it into the package with
+# `government-data`. tools/package.sh copies it into the package with
 # `version` from version.txt; the 0.0.0 here is never published.
-name: quality-data
+name: government-data
 version: 0.0.0
 
 # Each must have a running container, besides their Compose healthchecks.
@@ -14,13 +14,13 @@ health:
 data:
   databases:
     # POSTGRES_DB in the .env (infra/package/env.example).
-    - name: quality_data
+    - name: government_data
       critical: true
   volumes:
     # The key of the Settings secrets (LDAP, mail, OAuth).
     - name: settings-key
       service: api
-      path: /var/lib/quality-data/settings
+      path: /var/lib/government-data/settings
       critical: true
     - name: letsencrypt
       service: traefik
@@ -30,7 +30,7 @@ data:
       service: api
       path: /run/qd-metrics
       critical: false
-  # Under /opt/quality-data/quality-data/: the installation's .env (its
+  # Under /opt/government-data/government-data/: the installation's .env (its
   # passwords, names and image digests; restored with the database it
   # matches), its CA and the secrets (infra/package/compose.yml).
   keys:

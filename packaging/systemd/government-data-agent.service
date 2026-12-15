@@ -1,37 +1,37 @@
 # The installation's update agent as a service (decision 0003 step 11):
-# `quality-data-agent run` pulls and applies platform versions in rounds,
+# `government-data-agent run` pulls and applies platform versions in rounds,
 # a minute apart; it asks the AWS side once an hour. It opens no port.
 #
-# Installed as /etc/systemd/system/quality-data-agent.service, with the
-# binary at /var/lib/quality-data/agent/quality-data-agent (linked from
-# /usr/local/bin/quality-data-agent, the command a person types; the agent
+# Installed as /etc/systemd/system/government-data-agent.service, with the
+# binary at /var/lib/government-data/agent/government-data-agent (linked from
+# /usr/local/bin/government-data-agent, the command a person types; the agent
 # replaces it with the agent a platform version ships, gap 6), its guard at
-# /usr/local/lib/quality-data/quality-data-agent-guard, aws_signing_helper at
+# /usr/local/lib/government-data/government-data-agent-guard, aws_signing_helper at
 # /usr/local/bin/aws_signing_helper and the settings at
-# /etc/quality-data/agent.toml (with [api]); then
+# /etc/government-data/agent.toml (with [api]); then
 #
 #   systemctl daemon-reload
-#   systemctl enable --now quality-data-agent
-#   journalctl -u quality-data-agent -f
+#   systemctl enable --now government-data-agent
+#   journalctl -u government-data-agent -f
 #
 # It runs as root, and stays root (decision 0003): it drives Docker, and
 # a user in the `docker` group can do anything root can, so a dedicated
-# user would protect nothing; it also writes /opt/quality-data and
-# /var/lib/quality-data and reads the enrolment key. An update interrupted
+# user would protect nothing; it also writes /opt/government-data and
+# /var/lib/government-data and reads the enrolment key. An update interrupted
 # by a stop or a crash goes on from its state file at the next start.
 #
 # Sandboxed (decision 0003 point 6; tools/verify/agent-unit.sh checks that
 # the Docker CLI, `docker compose` and these paths work inside it): the
 # file system is read-only but for the three directories it writes, which
-# the installer creates first (/etc/quality-data: the certificate for
-# quality-data's internal entry point under internal/, which the agent
+# the installer creates first (/etc/government-data: the certificate for
+# government-data's internal entry point under internal/, which the agent
 # renews, and the release origin it follows, decision 0032). Home directories are hidden, so the Compose plugin
 # must be installed system-wide (/usr/libexec/docker/cli-plugins or
 # /usr/lib/docker/cli-plugins), not under /root/.docker. It keeps root's
 # capabilities: a module's key files may belong to another user.
 
 [Unit]
-Description=Quality Data update agent
+Description=Government Data update agent
 Documentation=https://github.com/government-data/sdk
 Wants=network-online.target
 After=network-online.target docker.service
@@ -44,11 +44,11 @@ Type=notify
 NotifyAccess=main
 TimeoutStartSec=300
 # The binary the agent can replace (install.sh links /usr/local/bin's to it).
-ExecStart=/var/lib/quality-data/agent/quality-data-agent run
+ExecStart=/var/lib/government-data/agent/government-data-agent run
 # The fall back to the previous agent when a release's agent does not start
-# (quality-data-agent-guard); a guard that fails never stops the start.
-ExecStartPre=-/usr/local/lib/quality-data/quality-data-agent-guard start
-ExecStopPost=-/usr/local/lib/quality-data/quality-data-agent-guard stop
+# (government-data-agent-guard); a guard that fails never stops the start.
+ExecStartPre=-/usr/local/lib/government-data/government-data-agent-guard start
+ExecStopPost=-/usr/local/lib/government-data/government-data-agent-guard stop
 Restart=on-failure
 RestartSec=20
 # 75: it put a release's agent in its place and stops to be started again
@@ -63,9 +63,9 @@ NoNewPrivileges=yes
 # The image puller's temporary Docker configuration is in /tmp.
 PrivateTmp=yes
 ProtectSystem=strict
-# /etc/quality-data whole: a move of the release origin (decision 0032)
+# /etc/government-data whole: a move of the release origin (decision 0032)
 # rewrites agent.toml and index-key.pem and keeps origin/ beside them.
-ReadWritePaths=/var/lib/quality-data /opt/quality-data -/etc/quality-data
+ReadWritePaths=/var/lib/government-data /opt/government-data -/etc/government-data
 ProtectHome=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
@@ -79,7 +79,7 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-# Docker's socket, AWS and quality-data over IP; netlink for Go's resolver.
+# Docker's socket, AWS and government-data over IP; netlink for Go's resolver.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]

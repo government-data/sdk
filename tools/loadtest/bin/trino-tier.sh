@@ -3,7 +3,7 @@
 # (backup /root/engine-trino.env.orig) and its services brought up again. Test only.
 . "$(dirname "$0")/env.sh"
 tier=$1 run=${2:-1}
-D=/opt/quality-data/engine-trino
+D=/opt/government-data/engine-trino
 add="printf 'TRINO_TIER=$tier\nRUNNER_CONCURRENCY=$run\n' >> $D/.env;"
 [ "$tier" = default ] && add=""
 s qd-master "sudo bash -c \"cp -n $D/.env /root/engine-trino.env.orig; sed -i '/^TRINO_TIER=/d; /^RUNNER_CONCURRENCY=/d' $D/.env; $add

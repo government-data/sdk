@@ -62,7 +62,7 @@ pub fn render(module: &str, route: &Route, gate: &Gate, site: &Site) -> Option<S
     let (domain, resolver) = (&site.domain, site.resolver);
     let s3 = crate::routes::s3_router(&name, route, site);
     Some(format!(
-        r#"# Written by quality-data-agent from the module {module:?}'s manifest
+        r#"# Written by government-data-agent from the module {module:?}'s manifest
 # (module.yaml, its route via the gate of its role's machine {server_name});
 # rewritten before each round, removed with the module or the machine.
 http:

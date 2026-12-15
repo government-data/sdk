@@ -1,4 +1,4 @@
-//! `/var/lib/quality-data/updater/postgres.json`: which Docker volume holds
+//! `/var/lib/government-data/updater/postgres.json`: which Docker volume holds
 //! the data of which PostgreSQL major, which one is in use, the ones kept
 //! to go back to, and how the last upgrade ended (sdk decision 0030).
 //!

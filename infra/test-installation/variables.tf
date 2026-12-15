@@ -7,7 +7,7 @@ variable "region" {
 variable "project" {
   description = "Prefix of every name and the Project tag."
   type        = string
-  default     = "quality-data-test-installation"
+  default     = "government-data-test-installation"
 }
 
 variable "ssh_cidr" {

@@ -20,7 +20,7 @@ use crate::Origin;
 
 /// The store's authentication kinds.
 pub const AUTH_ROLES_ANYWHERE: &str = "roles-anywhere";
-/// An S3 access key kept on the server (`/etc/quality-data/origin/access-key`).
+/// An S3 access key kept on the server (`/etc/government-data/origin/access-key`).
 pub const AUTH_ACCESS_KEY: &str = "access-key";
 /// The machine's enrolment certificate presented to an HTTPS server.
 pub const AUTH_MTLS: &str = "mtls";
@@ -30,7 +30,7 @@ pub const AUTH_NONE: &str = "none";
 /// The registry's authentication kinds.
 pub const REGISTRY_ECR: &str = "ecr";
 /// A user and a password kept on the server
-/// (`/etc/quality-data/origin/registry-password`).
+/// (`/etc/government-data/origin/registry-password`).
 pub const REGISTRY_BASIC: &str = "basic";
 pub const REGISTRY_MTLS: &str = "mtls";
 pub const REGISTRY_NONE: &str = "none";

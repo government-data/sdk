@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks how pg_dump and pg_restore behave on the PostgreSQL that
-# quality-data ships (decision 0003, step 8), before the agent's PostgreSQL
+# government-data ships (decision 0003, step 8), before the agent's PostgreSQL
 # adapter builds on it. Local only: one throwaway container, no account.
 #
 #   1. A `qs-verify-…` container of the shipped image, with two databases

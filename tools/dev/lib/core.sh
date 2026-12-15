@@ -65,7 +65,7 @@ FROM $DISTROLESS
 WORKDIR /app
 COPY server qd-node /usr/local/bin/
 COPY lake-kit /usr/share/qd/lake-kit
-COPY --chown=65532:65532 settings /var/lib/quality-data/settings
+COPY --chown=65532:65532 settings /var/lib/government-data/settings
 EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/server"]

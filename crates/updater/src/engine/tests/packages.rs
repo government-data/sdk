@@ -4,7 +4,7 @@
 use super::*;
 use crate::engine::order::apply_order;
 
-/// The offer, with quality-data providing `lake` and the orchestrator
+/// The offer, with government-data providing `lake` and the orchestrator
 /// requiring it: the name order is the wrong one.
 fn offer_with_requires(version: &str) -> Offer {
     let mut o = offer(version);

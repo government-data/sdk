@@ -50,7 +50,7 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
         }
         "set" => {
             let _lock = crate::service::lock(paths).map_err(|e| {
-                format!("{e}: stop the service first (systemctl stop quality-data-agent)")
+                format!("{e}: stop the service first (systemctl stop government-data-agent)")
             })?;
             super::refuse_during_update(paths)?;
             let (target, given) = target(paths, args)?;
@@ -70,21 +70,21 @@ pub fn run(paths: &Paths, rest: &[String]) -> Result<String, String> {
                 }
             }
             out.push_str(
-                "kept      the previous origin in /etc/quality-data/origin/previous/ \
+                "kept      the previous origin in /etc/government-data/origin/previous/ \
                  (`qd origin revert` goes back)\nnext      start the service \
-                 (systemctl start quality-data-agent)\n",
+                 (systemctl start government-data-agent)\n",
             );
             Ok(out)
         }
         "revert" if args.is_empty() => {
             let _lock = crate::service::lock(paths).map_err(|e| {
-                format!("{e}: stop the service first (systemctl stop quality-data-agent)")
+                format!("{e}: stop the service first (systemctl stop government-data-agent)")
             })?;
             super::refuse_during_update(paths)?;
             let moved = revert(paths)?;
             Ok(format!(
                 "origin    {} (back from {})\nnext      start the service \
-                 (systemctl start quality-data-agent)\n",
+                 (systemctl start government-data-agent)\n",
                 describe(&moved.to),
                 describe(&moved.from)
             ))

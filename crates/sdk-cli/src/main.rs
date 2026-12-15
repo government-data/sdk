@@ -330,7 +330,7 @@ fn new_installation(args: &Args) -> Result<(), String> {
     println!("{}", code.encode()?);
     eprintln!("installation {}", code.installation);
     eprintln!(
-        "On the server, as root: packaging/install.sh --code <the code> --agent quality-data-agent \\\n  \
+        "On the server, as root: packaging/install.sh --code <the code> --agent government-data-agent \\\n  \
          --index-key index-key.pem --machine-name NAME [install.sh's other options]"
     );
     Ok(())

@@ -5,22 +5,22 @@
 # still gets the previous one back.
 #
 # When the agent puts a release's agent in its place it keeps the running
-# binary as quality-data-agent.prev and writes `pending` (key=value lines,
+# binary as government-data-agent.prev and writes `pending` (key=value lines,
 # starts=0), then exits for systemd to start the new one. The new binary
 # removes `pending` once its start went well (and says READY=1). Meanwhile:
 #
 #   start  counts the trial's starts; at the third start of a binary that
-#          never said it was ready, puts quality-data-agent.prev back and
+#          never said it was ready, puts government-data-agent.prev back and
 #          writes rolled-back.new (the pending record, why, when), which
 #          the previous agent logs and turns into the update's failure;
 #   stop   records how a trial's start ended (systemd's SERVICE_RESULT,
 #          EXIT_CODE and EXIT_STATUS) for that reason.
 #
-# Installed by install.sh as /usr/local/lib/quality-data/quality-data-agent-guard.
+# Installed by install.sh as /usr/local/lib/government-data/government-data-agent-guard.
 # It always exits 0: a guard that fails never keeps the agent from starting.
 set -u
-HOME_DIR=${QD_AGENT_HOME:-/var/lib/quality-data/agent}
-BIN=$HOME_DIR/quality-data-agent
+HOME_DIR=${QD_AGENT_HOME:-/var/lib/government-data/agent}
+BIN=$HOME_DIR/government-data-agent
 PENDING=$HOME_DIR/pending
 # The starts a trial gets before the previous agent is put back.
 TRIES=2
@@ -40,11 +40,11 @@ case "${1:-}" in
 start)
   if [ "$starts" -ge "$TRIES" ]; then
     if [ ! -f "$BIN.prev" ]; then
-      echo "quality-data-agent-guard: the new agent did not start and there is no previous one to put back" >&2
+      echo "government-data-agent-guard: the new agent did not start and there is no previous one to put back" >&2
       exit 0
     fi
     cp -p "$BIN.prev" "$BIN.back" && mv -f "$BIN.back" "$BIN" || {
-      echo "quality-data-agent-guard: could not put the previous agent back" >&2
+      echo "government-data-agent-guard: could not put the previous agent back" >&2
       exit 0
     }
     {
@@ -52,7 +52,7 @@ start)
       printf 'reason=it started %s times without saying it was ready\n' "$starts"
       printf 'back_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } >"$HOME_DIR/rolled-back.tmp" && mv -f "$HOME_DIR/rolled-back.tmp" "$HOME_DIR/rolled-back.new"
-    echo "quality-data-agent-guard: the release's agent $(val to_version) did not start $starts times: the previous agent is back" >&2
+    echo "government-data-agent-guard: the release's agent $(val to_version) did not start $starts times: the previous agent is back" >&2
     rm -f "$PENDING"
     exit 0
   fi

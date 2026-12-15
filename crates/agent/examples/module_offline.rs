@@ -10,10 +10,10 @@
 //! module_offline --root DIR [--api URL [--connect IP:PORT]] purge NAME --confirm NAME
 //! ```
 //!
-//! Without `--api`, telling quality-data prints the list `PUT
+//! Without `--api`, telling government-data prints the list `PUT
 //! /updater/v1/modules` would carry, as one JSON line on standard output,
 //! and a module that needs the core (its OIDC clients, a purge) is
-//! refused. With it (decision 0009, V3 and V4), quality-data's
+//! refused. With it (decision 0009, V3 and V4), government-data's
 //! `updater/v1` at URL is called with the agent's certificate for the
 //! internal entry point under DIR, as `[api] url` and `connect` would: the
 //! modules are put, and the clients, the purge and the audit go to it.
@@ -54,7 +54,7 @@ struct Offline {
     compose: DockerCompose,
     packages: PackageFiles,
     provisioner: Provisioner,
-    /// quality-data's `updater/v1`, with `--api`.
+    /// government-data's `updater/v1`, with `--api`.
     api: Option<UpdaterApi>,
     /// The module's package and its images, for `add`.
     package: PathBuf,

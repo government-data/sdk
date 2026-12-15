@@ -3,7 +3,7 @@
 //! restore all failed leaves every module stopped and the engine critical;
 //! the service does nothing more by itself. Once the cause is fixed, this
 //! puts the previous version back and restores the recorded backup (or
-//! `BACKUP`, a backup's name under `/var/lib/quality-data/backups/` or its
+//! `BACKUP`, a backup's name under `/var/lib/government-data/backups/` or its
 //! path there) as the engine restores it, under the agent's lock (the
 //! service stopped), ending restored or critical again with why.
 
@@ -14,8 +14,8 @@ use updater::state::{Outcome, Phase, State};
 use crate::paths::Paths;
 
 /// What a person runs to leave critical, for `qd status` and the logs.
-pub const HOW: &str = "systemctl stop quality-data-agent && qd restore && \
-    systemctl start quality-data-agent";
+pub const HOW: &str = "systemctl stop government-data-agent && qd restore && \
+    systemctl start government-data-agent";
 
 /// The backup `arg` names, a whole one under the installation's backups:
 /// its name (`20261209T032257456Z`) or its path there. `None`: the one

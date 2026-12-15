@@ -1,4 +1,4 @@
-//! What the administrator decided (quality-data's API stores it and the
+//! What the administrator decided (government-data's API stores it and the
 //! daemon reads it from `GET /internal/orders`): when to update, and whether
 //! there is an "Update now" request.
 

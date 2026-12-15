@@ -11,7 +11,7 @@ use updater::engine::OfferedPackage;
 use crate::source::store::OriginStore;
 
 /// Where a module's package at `version` is kept under `dir`
-/// (`/var/lib/quality-data/updater/packages`).
+/// (`/var/lib/government-data/updater/packages`).
 pub fn package_path(dir: &Path, module: &str, version: &str) -> Result<PathBuf, String> {
     let safe = |s: &str| {
         !s.is_empty()

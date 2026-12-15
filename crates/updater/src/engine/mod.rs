@@ -248,7 +248,7 @@ pub trait Host {
     /// it twice changes nothing.
     fn provision(&self, module: &str) -> Result<(), String>;
     fn start(&self) -> Result<(), String>;
-    /// That it answers; with `version`, that quality-data answers that
+    /// That it answers; with `version`, that government-data answers that
     /// version (its own module's, decision 0014).
     fn healthy(&self, version: Option<&str>) -> Result<(), String>;
     /// Where each joined machine of a role an installed module declares

@@ -21,7 +21,7 @@ fn if_the_new_one_does_not_answer_it_goes_back_and_is_not_retried_by_itself() {
         )));
     }
     assert!(
-        !f.did("restore:/backups/quality-data-1"),
+        !f.did("restore:/backups/government-data-1"),
         "no restore was needed"
     );
     assert!(f.did("report_to_cloud:RolledBack"));
@@ -86,7 +86,7 @@ fn if_the_previous_one_does_not_answer_either_the_backup_is_restored() {
     run(&f, &mut s, Who::Person);
     assert_eq!(s.phase, Phase::Idle);
     assert_eq!(s.last.as_ref().unwrap().kind, OutcomeKind::Restored);
-    assert!(f.did("restore:/backups/quality-data-1"));
+    assert!(f.did("restore:/backups/government-data-1"));
     assert_eq!(s.failed, vec!["1.3.0".to_string()]);
     assert!(!f.maintenance.get());
 }
@@ -119,7 +119,7 @@ fn a_restore_that_fails_starts_nothing_and_is_reported() {
     let calls = f.calls.borrow().clone();
     let restore = calls
         .iter()
-        .position(|c| c == "restore:/backups/quality-data-1")
+        .position(|c| c == "restore:/backups/government-data-1")
         .unwrap();
     // No module is started in a mixed state: a person intervenes.
     assert!(
@@ -206,7 +206,7 @@ fn an_update_the_older_engine_left_halfway_goes_on() {
             "package": "/releases/1.2.0.tar",
             "manifest": ["compose.yml", "assets/app-1.2.0.js"]
         },
-        "backup": "/backups/quality-data-1",
+        "backup": "/backups/government-data-1",
         "installed_version": "1.2.0"
     });
     let legacy = |version: &str, api: &str, web: &str| {
@@ -276,7 +276,7 @@ fn a_person_retries_the_restore_and_gets_out_of_critical() {
         .unwrap();
     let restore = calls
         .iter()
-        .position(|c| c == "restore:/backups/quality-data-1")
+        .position(|c| c == "restore:/backups/government-data-1")
         .unwrap();
     let start = calls.iter().position(|c| c == "start:1.2.0").unwrap();
     assert!(put < restore && restore < start, "{calls:#?}");

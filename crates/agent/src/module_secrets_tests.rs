@@ -14,14 +14,14 @@ impl Root {
             std::process::id(),
             rand_core::OsRng.next_u32()
         ));
-        std::fs::create_dir_all(dir.join("opt/quality-data/bi")).unwrap();
+        std::fs::create_dir_all(dir.join("opt/government-data/bi")).unwrap();
         Self(dir)
     }
     fn secrets(&self) -> ModuleSecrets {
         ModuleSecrets::new(&Paths::under(&self.0))
     }
     fn module(&self) -> PathBuf {
-        self.0.join("opt/quality-data/bi")
+        self.0.join("opt/government-data/bi")
     }
 }
 
@@ -151,14 +151,17 @@ fn the_env_gets_the_agents_keys_and_keeps_every_other_line() {
     )
     .unwrap();
     let vars = [
-        ("QD_SECRETS_DIR", "/opt/quality-data/bi/secrets".to_string()),
+        (
+            "QD_SECRETS_DIR",
+            "/opt/government-data/bi/secrets".to_string(),
+        ),
         ("QD_DB_NAME", "bi".to_string()),
     ];
     s.write_env("bi", &vars).unwrap();
     assert_eq!(
         std::fs::read_to_string(&env).unwrap(),
         "# the module's\nIMAGE_WEB=r/web@sha256:00\nMY_SETTING=1\n\
-         QD_SECRETS_DIR=/opt/quality-data/bi/secrets\nQD_DB_NAME=bi\n"
+         QD_SECRETS_DIR=/opt/government-data/bi/secrets\nQD_DB_NAME=bi\n"
     );
     assert_eq!(mode(&env), 0o600);
     s.write_env("bi", &vars).unwrap();

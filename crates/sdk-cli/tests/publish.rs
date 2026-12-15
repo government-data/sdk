@@ -163,7 +163,7 @@ pilots = ["inst-0001"]
 version = "{version}"
 package = "qd.tar.gz"
 [modules.core.images]
-api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
+api = "1.dkr.ecr.us-east-1.amazonaws.com/government-data/core/api@sha256:{DIGEST}"
 "#
     );
     let r = parse(&text, &d).unwrap();
@@ -347,7 +347,7 @@ fn a_published_index_that_does_not_verify_or_an_invalid_version_is_refused() {
     let module = r.version.modules.get_mut("core").unwrap();
     module
         .images
-        .insert("web".into(), "quality-data/web:latest".into());
+        .insert("web".into(), "government-data/web:latest".into());
     let err = publish(
         &m,
         &signer(1),
@@ -417,7 +417,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
         ecr.asked.borrow()[0],
         (
             "1".to_string(),
-            "quality-data/core/api".to_string(),
+            "government-data/core/api".to_string(),
             format!("sha256:{DIGEST}")
         )
     );
@@ -451,7 +451,7 @@ fn every_image_must_be_in_the_installations_registry_before_anything_is_written(
     let api = r.version.modules.get_mut("core").unwrap();
     api.images.insert(
         "web".into(),
-        format!("2.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/web@sha256:{DIGEST}"),
+        format!("2.dkr.ecr.us-east-1.amazonaws.com/government-data/core/web@sha256:{DIGEST}"),
     );
     let err = publish(
         &m,
@@ -574,13 +574,13 @@ version = "0.1.0"
 package = "e.tar.gz"
 provides = ["trino-cluster"]
 [modules.engine-trino.images]
-trino = "{REGISTRY}/quality-data/engine-trino/trino@sha256:{}"
+trino = "{REGISTRY}/government-data/engine-trino/trino@sha256:{}"
 [modules.query-trino]
 version = "0.1.0"
 package = "q.tar.gz"
 requires = ["trino-cluster"]
 [modules.query-trino.images]
-trino = "{REGISTRY}/quality-data/query-trino/trino@sha256:{}"
+trino = "{REGISTRY}/government-data/query-trino/trino@sha256:{}"
 "#,
         digest(engine),
         digest(worker)
@@ -725,12 +725,12 @@ percent = 100
 version = "{version}"
 package = "core.tar.gz"
 [modules.core.images]
-api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
+api = "1.dkr.ecr.us-east-1.amazonaws.com/government-data/core/api@sha256:{DIGEST}"
 [modules.docs]
 version = "{docs}"
 package = "docs.tar.gz"
 [modules.docs.images]
-web = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/docs/web@sha256:{DIGEST}"
+web = "1.dkr.ecr.us-east-1.amazonaws.com/government-data/docs/web@sha256:{DIGEST}"
 "#
     );
     let r = parse(&text, &d).unwrap();
@@ -945,7 +945,7 @@ percent = 100
 version = "1.4.0"
 package = "qd.tar.gz"
 [modules.core.images]
-api = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data/core/api@sha256:{DIGEST}"
+api = "1.dkr.ecr.us-east-1.amazonaws.com/government-data/core/api@sha256:{DIGEST}"
 [agent]
 version = "0.26.0"
 [agent.binaries]

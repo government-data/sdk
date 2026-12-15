@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the agent's systemd sandbox (decision 0003 point 6) still lets
 # it do its work: the sandbox lines of
-# packaging/systemd/quality-data-agent.service are applied to a transient
+# packaging/systemd/government-data-agent.service are applied to a transient
 # system service (`systemd-run`, as root, as the agent runs) that runs, from
 # inside the sandbox, what the agent runs. Local only: no account.
 #
@@ -10,14 +10,14 @@
 #   2. Inside: no new privileges; Docker's socket answers (`docker version`)
 #      and `docker compose version` finds the plugin; a `docker --config` in
 #      a private /tmp works (the image puller's login).
-#   3. Inside: a throwaway module under /opt/quality-data runs as the agent
+#   3. Inside: a throwaway module under /opt/government-data runs as the agent
 #      runs it (`up --detach --no-build --wait`, `exec -T`, `ps --all
-#      --format json`, `cp <service>:<path> -` into /var/lib/quality-data,
+#      --format json`, `cp <service>:<path> -` into /var/lib/government-data,
 #      `stop`, the volume emptied with `docker run --volumes-from`, `cp -`
 #      back, `down`), and `timeout` and `df -Pk` work.
-#   4. Inside: files are written, renamed and removed in /var/lib/quality-data,
-#      /opt/quality-data, /etc/quality-data (a moved release origin, decision
-#      0032) and /etc/quality-data/internal, and a file in /etc/quality-data
+#   4. Inside: files are written, renamed and removed in /var/lib/government-data,
+#      /opt/government-data, /etc/government-data (a moved release origin, decision
+#      0032) and /etc/government-data/internal, and a file in /etc/government-data
 #      is read; writing anywhere else (/etc, /usr, /var/lib) fails; /home is
 #      empty; the host's /tmp is not seen.
 #
@@ -39,10 +39,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-UNIT_FILE="$ROOT/packaging/systemd/quality-data-agent.service"
+UNIT_FILE="$ROOT/packaging/systemd/government-data-agent.service"
 TAG="${QD_IMAGE:-alpine:3}"
 RUN="qs-verify-unit-$(date -u +%Y%m%dt%H%M%Sz)-$RANDOM"
-MODULE="/opt/quality-data/$RUN"
+MODULE="/opt/government-data/$RUN"
 WORK="$(mktemp -d)"
 MARK="/tmp/$RUN.host"
 CREATED=()
@@ -71,8 +71,8 @@ cleanup() {
   docker ps -aq --filter "label=com.docker.compose.project=$RUN" | xargs -r docker rm -f -v >/dev/null
   docker volume ls -q --filter "label=com.docker.compose.project=$RUN" | xargs -r docker volume rm >/dev/null
   docker network ls -q --filter "label=com.docker.compose.project=$RUN" | xargs -r docker network rm >/dev/null
-  sudo -n rm -rf "$MODULE" "/var/lib/quality-data/$RUN" "/etc/quality-data/internal/$RUN" \
-    "/etc/quality-data/$RUN.read" "$MARK"
+  sudo -n rm -rf "$MODULE" "/var/lib/government-data/$RUN" "/etc/government-data/internal/$RUN" \
+    "/etc/government-data/$RUN.read" "$MARK"
   local i
   for ((i = ${#CREATED[@]} - 1; i >= 0; i--)); do sudo -n rmdir "${CREATED[i]}"; done
   if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$RUN")" ]]; then
@@ -92,13 +92,13 @@ IMAGE="$(docker image inspect "$TAG" --format '{{index .RepoDigests 0}}' 2>/dev/
 
 # --- 1. the unit file -----------------------------------------------------------
 
-sed "s#^ExecStart=.*#ExecStart=$(type -P true)#" "$UNIT_FILE" >"$WORK/quality-data-agent.service"
-if systemd-analyze verify "$WORK/quality-data-agent.service" >"$WORK/verify.log" 2>&1; then
+sed "s#^ExecStart=.*#ExecStart=$(type -P true)#" "$UNIT_FILE" >"$WORK/government-data-agent.service"
+if systemd-analyze verify "$WORK/government-data-agent.service" >"$WORK/verify.log" 2>&1; then
   record PASS "the unit passes systemd-analyze verify"
 else
   record FAIL "the unit passes systemd-analyze verify" "$(tail -1 "$WORK/verify.log")"
 fi
-EXPOSURE="$(systemd-analyze security --offline=true "$WORK/quality-data-agent.service" 2>/dev/null |
+EXPOSURE="$(systemd-analyze security --offline=true "$WORK/government-data-agent.service" 2>/dev/null |
   tail -1 | LC_ALL=C tr -cd '[:print:]' | sed 's/^ *//; s/ *$//')" || EXPOSURE="not available"
 
 # The sandbox: every [Service] line but what starts and restarts it.
@@ -109,13 +109,13 @@ done < <(awk '/^\[/{s=($0=="[Service]")} s && /^[A-Z][A-Za-z]*=/' "$UNIT_FILE" |
   grep -Ev '^(Type|ExecStart|Restart|RestartSec|TimeoutStopSec)=')
 
 # The directories the agent writes, created by the installer.
-for d in /var/lib/quality-data /opt/quality-data /etc/quality-data /etc/quality-data/internal; do
+for d in /var/lib/government-data /opt/government-data /etc/government-data /etc/government-data/internal; do
   if [[ ! -d "$d" ]]; then
     sudo -n mkdir -m 0755 "$d"
     CREATED+=("$d")
   fi
 done
-sudo -n mkdir -p "$MODULE/1.0.0" "/var/lib/quality-data/$RUN"
+sudo -n mkdir -p "$MODULE/1.0.0" "/var/lib/government-data/$RUN"
 sudo -n tee "$MODULE/1.0.0/compose.yml" >/dev/null <<'EOF'
 services:
   app:
@@ -129,7 +129,7 @@ volumes:
 EOF
 printf 'IMAGE_APP=%s\n' "$IMAGE" | sudo -n tee "$MODULE/.env" >/dev/null
 sudo -n ln -s 1.0.0 "$MODULE/current"
-echo "read me" | sudo -n tee "/etc/quality-data/$RUN.read" >/dev/null
+echo "read me" | sudo -n tee "/etc/government-data/$RUN.read" >/dev/null
 touch "$MARK"
 
 # --- 2 to 4. inside the sandbox -------------------------------------------------
@@ -149,19 +149,19 @@ say "docker --config in a private /tmp" 'c=$(mktemp -d) && docker --config "$c" 
 say "compose up --detach --no-build --wait" 'compose up --detach --no-build --remove-orphans --wait --wait-timeout 60'
 say "compose exec -T" 'compose exec -T app true'
 say "compose ps --all --format json" 'compose ps --all --format json | grep -q "\"Service\":\"app\""'
-say "compose cp app:/data - into /var/lib/quality-data" \
-  'compose exec -T app sh -c "echo one > /data/a" && compose cp app:/data - > "/var/lib/quality-data/$RUN/v.tar" && [ -s "/var/lib/quality-data/$RUN/v.tar" ]'
+say "compose cp app:/data - into /var/lib/government-data" \
+  'compose exec -T app sh -c "echo one > /data/a" && compose cp app:/data - > "/var/lib/government-data/$RUN/v.tar" && [ -s "/var/lib/government-data/$RUN/v.tar" ]'
 say "compose stop" 'compose stop'
 say "docker run --volumes-from empties the stopped container's volume" \
   'id=$(compose ps --all --quiet app) && docker run --rm --name "$RUN-empty" --network none --user 0:0 --volumes-from "$id" --entrypoint find "$(docker inspect --format "{{.Image}}" "$id")" /data -mindepth 1 -delete'
-say "compose cp - app:/ from /var/lib/quality-data" 'compose cp - app:/ < "/var/lib/quality-data/$RUN/v.tar"'
+say "compose cp - app:/ from /var/lib/government-data" 'compose cp - app:/ < "/var/lib/government-data/$RUN/v.tar"'
 say "compose down" 'compose down --remove-orphans --timeout 1'
-say "timeout and df -Pk" 'timeout 5 true && df -Pk /opt/quality-data /var/lib/quality-data'
-for d in /var/lib/quality-data "$MODULE" /etc/quality-data /etc/quality-data/internal; do
+say "timeout and df -Pk" 'timeout 5 true && df -Pk /opt/government-data /var/lib/government-data'
+for d in /var/lib/government-data "$MODULE" /etc/government-data /etc/government-data/internal; do
   say "write, rename and remove in $d" \
     "mkdir -p '$d/$RUN.d' && echo x > '$d/$RUN.d/f.partial' && mv '$d/$RUN.d/f.partial' '$d/$RUN.d/f' && rm -r '$d/$RUN.d'"
 done
-say "a file in /etc/quality-data is read" 'grep -qx "read me" "/etc/quality-data/$RUN.read"'
+say "a file in /etc/government-data is read" 'grep -qx "read me" "/etc/government-data/$RUN.read"'
 for d in /etc /usr /var/lib; do
   say "writing in $d is refused" "not 'touch $d/$RUN.denied'"
 done

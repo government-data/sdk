@@ -39,7 +39,7 @@ set -euo pipefail
 TAG="${QD_IMAGE:-alpine:3}"
 PROJECT="qs-verify-secrets-$(date -u +%Y%m%dt%H%M%Sz)-$RANDOM"
 WORK="$(mktemp -d)"
-MODULE="$WORK/opt/quality-data/qs-verify"
+MODULE="$WORK/opt/government-data/qs-verify"
 SECRETS="$MODULE/secrets"
 FAILED=0
 RESULTS=()

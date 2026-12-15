@@ -1,5 +1,5 @@
-//! quality-data's API as the engine asks it: the `updater/v1` protocol
-//! (decision 0003), served by quality-data on its `internal` entry point
+//! government-data's API as the engine asks it: the `updater/v1` protocol
+//! (decision 0003), served by government-data on its `internal` entry point
 //! with mTLS. The agent holds a client only, behind the [`Transport`] port:
 //! the real one is HTTPS with the agent's certificate ([`tls`]), the tests use a local
 //! fake server.
@@ -42,11 +42,11 @@ pub mod tls;
 /// The protocol's prefix.
 pub const PREFIX: &str = "/updater/v1";
 
-/// What a call's error says when quality-data did not answer it: the
+/// What a call's error says when government-data did not answer it: the
 /// connection or its TLS failed (not an HTTP error answer).
-const NO_ANSWER: &str = "quality-data does not answer";
+const NO_ANSWER: &str = "government-data does not answer";
 
-/// Whether `err`, from a call of [`UpdaterApi`], is one quality-data did
+/// Whether `err`, from a call of [`UpdaterApi`], is one government-data did
 /// not answer (no connection, or a TLS handshake that failed).
 pub fn no_answer(err: &str) -> bool {
     err.contains(NO_ANSWER)
@@ -79,7 +79,7 @@ pub struct ModuleAt {
 }
 
 impl UpdaterApi {
-    /// `base`: quality-data's internal entry point (`https://host:port`,
+    /// `base`: government-data's internal entry point (`https://host:port`,
     /// with the path its API is served under, `/api` behind Traefik).
     pub fn new(base: &str, transport: Box<dyn Transport>) -> Self {
         Self {
@@ -104,9 +104,9 @@ impl UpdaterApi {
     }
 
     /// `POST /updater/v1/request`: "Update now" for a person on the server
-    /// (decision 0007); the request's id. quality-data answers 409 while an
+    /// (decision 0007); the request's id. government-data answers 409 while an
     /// update is under way. The body is an empty object, so the request
-    /// has a length: quality-data reads none.
+    /// has a length: government-data reads none.
     pub fn request_update(&self) -> Result<String, String> {
         let v = self.call("POST", "/request", Some(&json!({})))?;
         v["id"]
@@ -127,7 +127,7 @@ impl UpdaterApi {
         if (200..300).contains(&r.status) {
             Ok(r.body)
         } else {
-            Err(format!("GET {path}: quality-data answered {}", r.status))
+            Err(format!("GET {path}: government-data answered {}", r.status))
         }
     }
 
@@ -180,9 +180,11 @@ impl UpdaterApi {
         }
         let why = answer["error"].as_str().unwrap_or_default();
         let why: String = why.chars().take(300).collect();
-        Err(format!("{what}: quality-data answered {} {why}", r.status)
-            .trim_end()
-            .to_string())
+        Err(
+            format!("{what}: government-data answered {} {why}", r.status)
+                .trim_end()
+                .to_string(),
+        )
     }
 }
 
@@ -224,7 +226,7 @@ impl crate::registry::TokenSink for UpdaterApi {
     }
 
     /// The body holds the password: it is sent, never logged, and an
-    /// error says only the call and quality-data's answer.
+    /// error says only the call and government-data's answer.
     fn put_registry(&self, t: &crate::registry::RegistryToken) -> Result<(), String> {
         let body = json!({
             "host": t.host,
@@ -325,7 +327,7 @@ impl Api for UpdaterApi {
     }
 
     /// The body holds the secrets' values: sent, never logged, and an
-    /// error says only the call and quality-data's answer.
+    /// error says only the call and government-data's answer.
     fn put_role_secrets(
         &self,
         module: &str,

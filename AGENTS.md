@@ -1,13 +1,13 @@
 # AGENTS.md
 
 Instructions for coding agents working in this repository. Adapted from
-the `quality-data` repository's `AGENTS.md` on 2026-11-20: the same way of
+the `government-data` repository's `AGENTS.md` on 2026-11-20: the same way of
 working, for this repo.
 
 ## What this is
 
-quality-sdk: the core that installs, configures and updates Quality Data
-(`quality-data`) and its modules (orchestrator, Grafana, RustFS, Trino) on local
+quality-sdk: the core that installs, configures and updates Government Data
+(`government-data`) and its modules (orchestrator, Grafana, RustFS, Trino) on local
 installations, from versions published in AWS. One installation is one
 organisation (no tenants) and there are no licenses: an installation may
 update while its SDK enrolment is valid.
@@ -73,13 +73,13 @@ update while its SDK enrolment is valid.
 **English only. Nothing in Spanish**, with the one exception at the end:
 
 - Code, identifiers, file and directory names, commands and their flags
-  (`quality-data install`, not `quality-data instalar`), configuration keys
+  (`government-data install`, not `government-data instalar`), configuration keys
   and paths.
 - Comments, documentation, decisions, READMEs and Terraform descriptions.
 - Every text a person reads: CLI messages, errors, logs, notices and reports.
 - Commit messages, branch names, pull requests and issues.
 
-Product and module names are English too (`quality-data`, `orchestrator`).
+Product and module names are English too (`government-data`, `orchestrator`).
 The only Spanish allowed is an identifier that already exists outside this
 repository and cannot be renamed from here, quoted literally: the AWS
 profile `orquestador`, the legacy `orquestador-*` AWS resources, the

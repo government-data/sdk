@@ -91,7 +91,7 @@ pub fn open(origin: &OriginSettings, paths: &Paths, secrets: &Secrets) -> Result
         kind => {
             let login = if kind == index_model::REGISTRY_BASIC {
                 let password = secrets.registry_password.clone().ok_or(
-                    "registry_auth basic: /etc/quality-data/origin/registry-password is missing \
+                    "registry_auth basic: /etc/government-data/origin/registry-password is missing \
                      (qd origin set --registry-password-file FILE puts it)",
                 )?;
                 Some((origin.registry_username.clone(), password))
@@ -164,7 +164,7 @@ fn s3_store(
         }
         AUTH_ACCESS_KEY => {
             let (id, secret) = secrets.access_key.clone().ok_or(
-                "auth access-key: /etc/quality-data/origin/access-key is missing \
+                "auth access-key: /etc/government-data/origin/access-key is missing \
                  (qd origin set --access-key-file FILE puts it)",
             )?;
             let credentials = Static(Credentials {

@@ -6,7 +6,7 @@
 //! - a **volume**: `docker compose cp <service>:<path> -` into
 //!   `modules/<module>/volumes/<name>.tar`, read back whole to its
 //!   end-of-archive marker (an archive cut short lists without an error);
-//! - a **key**: the file under `/opt/quality-data/<module>/` copied into
+//! - a **key**: the file under `/opt/government-data/<module>/` copied into
 //!   `modules/<module>/keys/<path>` and compared.
 //!
 //! `modules.json` lists what was backed up, so a restore puts it back: a
@@ -65,9 +65,9 @@ pub enum Piece {
 
 /// The modules' data adapter.
 pub struct ModuleData {
-    /// `/opt/quality-data`.
+    /// `/opt/government-data`.
     pub install: PathBuf,
-    /// `/var/lib/quality-data/updater/installed.json`: which modules.
+    /// `/var/lib/government-data/updater/installed.json`: which modules.
     pub record: PathBuf,
     pub runner: Box<dyn Runner>,
     /// The image that empties a volume (`<repo>@sha256:<digest>`).

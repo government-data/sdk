@@ -117,7 +117,7 @@ pub trait Database {
     }
 }
 
-/// The package files under `/opt/quality-data` and `/var/lib/quality-data`.
+/// The package files under `/opt/government-data` and `/var/lib/government-data`.
 pub trait Packages {
     fn free_space(&self) -> Result<(), String>;
     fn save(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String>;
@@ -130,7 +130,7 @@ pub trait Packages {
     fn install_commands(&self) -> Result<(), String>;
 }
 
-/// quality-data's API, through `updater/v1`.
+/// government-data's API, through `updater/v1`.
 pub trait Api {
     /// `PUT /updater/v1/state`.
     fn put_state(&self, state: &State) -> Result<(), String>;
@@ -141,7 +141,7 @@ pub trait Api {
     fn maintenance(&self, reason: Option<&str>, lasts: Duration) -> Result<(), String>;
     /// `GET /updater/v1/drain`.
     fn drain(&self, horizon: Duration) -> Result<Drain, String>;
-    /// `GET /updater/v1/version`: the version of quality-data that answers.
+    /// `GET /updater/v1/version`: the version of government-data that answers.
     fn version(&self) -> Result<String, String>;
     /// `PUT /updater/v1/modules`: every installed module, the whole list.
     fn put_modules(&self, modules: &[InstalledModule]) -> Result<(), String>;

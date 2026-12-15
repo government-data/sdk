@@ -262,7 +262,7 @@ fn wait_all(
             "agent",
             &format!(
                 "not renewed within {minutes} min: the service renews it at its next round \
-                 (journalctl -u quality-data-agent)"
+                 (journalctl -u government-data-agent)"
             ),
         ));
     }

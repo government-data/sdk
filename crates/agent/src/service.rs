@@ -1,4 +1,4 @@
-//! `quality-data-agent run`: the agent as a service (decision 0003 step
+//! `government-data-agent run`: the agent as a service (decision 0003 step
 //! 11). It assembles the real host from the adapters, holds the agent's
 //! lock, and runs the engine in rounds: each round loads the state file
 //! (none: a new state at the installed version) and advances the engine
@@ -33,7 +33,7 @@ pub fn assemble(paths: &Paths) -> Result<AgentHost, String> {
     let config = Config::load(&paths.config_file())?;
     let api = config.api.as_ref().ok_or_else(|| {
         format!(
-            "{}: run needs [api] url, quality-data's updater/v1: without it no version \
+            "{}: run needs [api] url, government-data's updater/v1: without it no version \
              could be verified",
             paths.config_file().display()
         )
@@ -108,7 +108,7 @@ pub fn renew(renewer: &Renewer, now: chrono::DateTime<chrono::Utc>) {
     }
 }
 
-/// What hands the registry's token to quality-data (decision 0013): the
+/// What hands the registry's token to government-data (decision 0013): the
 /// origin's registry (ECR with the installation's credentials, or a
 /// generic registry's, decision 0033), and `updater/v1`.
 pub fn registry(paths: &Paths) -> Result<(crate::source::images::BoxedImages, UpdaterApi), String> {
@@ -135,7 +135,7 @@ pub fn supply_registry(
             tracing::info!(%expires_at, "the registry's token was handed to the core");
         }
         Supplied::NotOffered => {
-            tracing::debug!("quality-data takes no registry token yet");
+            tracing::debug!("government-data takes no registry token yet");
         }
         Supplied::Failed(err) => {
             tracing::warn!("the registry's token was not handed to the core: {err}");
@@ -143,7 +143,7 @@ pub fn supply_registry(
     }
 }
 
-/// Whether quality-data lost the registry's token handed while it was
+/// Whether government-data lost the registry's token handed while it was
 /// still valid (its API restarted outside an update, decision 0021): then
 /// the token is due at once and the caller tells the modules anew, so their
 /// roles' secrets, kept in memory too, are handed again.
@@ -155,7 +155,7 @@ pub fn registry_lost(
     let lost = supply.lost(now, &registry.1);
     if lost {
         tracing::info!(
-            "quality-data holds no registry token (its API restarted): \
+            "government-data holds no registry token (its API restarted): \
              the modules and the token are handed again"
         );
     }
@@ -182,7 +182,7 @@ pub fn flush_audit(paths: &Paths) {
     }
 }
 
-/// The clients of removed modules that quality-data did not disable when
+/// The clients of removed modules that government-data did not disable when
 /// it was told (a `removing` progress file, decision 0009 point 8):
 /// disabled now, before each round, until it answers.
 pub fn disable_left_clients(paths: &Paths) {
@@ -516,7 +516,7 @@ pub fn round(host: &dyn Host, state_file: &Path) -> Result<(), String> {
 }
 
 /// Whether a configuration release holds the engine: its state file beside
-/// the engine's (`/var/lib/quality-data/configuration/state.json`).
+/// the engine's (`/var/lib/government-data/configuration/state.json`).
 fn configuration_holds(state_file: &Path) -> bool {
     let Some(data) = state_file.parent().and_then(Path::parent) else {
         return false;

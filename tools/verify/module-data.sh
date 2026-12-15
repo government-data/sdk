@@ -64,7 +64,7 @@ TAG="${QD_IMAGE:-alpine:3}"
 HELPER="${QD_HELPER:-docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec}"
 PROJECT="qs-verify-data-$(date -u +%Y%m%dt%H%M%Sz)-$RANDOM"
 WORK="$(mktemp -d)"
-MODULE="$WORK/opt/quality-data/qs-verify"
+MODULE="$WORK/opt/government-data/qs-verify"
 FAILED=0
 RESULTS=()
 

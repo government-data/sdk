@@ -335,7 +335,7 @@ pub fn dashboards_after_add(
     })
 }
 
-/// [`dashboards_after_add`] with the real host (quality-data's API); a
+/// [`dashboards_after_add`] with the real host (government-data's API); a
 /// warning when it cannot be built.
 pub fn dashboards_after_add_here(
     paths: &crate::paths::Paths,

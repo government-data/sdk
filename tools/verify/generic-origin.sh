@@ -28,7 +28,7 @@
 #
 # Containers, network and files are removed on exit, also on failure.
 #
-#   cargo build --bin quality-data-agent --bin qsdk && tools/verify/generic-origin.sh
+#   cargo build --bin government-data-agent --bin qsdk && tools/verify/generic-origin.sh
 #
 # Environment:
 #   QD_AGENT_BIN, QD_QSDK_BIN  the binaries (default target/debug/…)
@@ -43,7 +43,7 @@
 set -euo pipefail
 
 SDK="$(cd "$(dirname "$0")/../.." && pwd)"
-AGENT_BIN="${QD_AGENT_BIN:-$SDK/target/debug/quality-data-agent}"
+AGENT_BIN="${QD_AGENT_BIN:-$SDK/target/debug/government-data-agent}"
 QSDK_BIN="${QD_QSDK_BIN:-$SDK/target/debug/qsdk}"
 PIN_RUSTFS="$(sed -n 's/^PIN_RUSTFS=\([^ ]*\).*/\1/p' "$SDK/tools/dev/lib/modules.sh")"
 S3_IMAGE="${QD_S3_IMAGE:-$PIN_RUSTFS}"
@@ -80,7 +80,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[[ -x "$AGENT_BIN" && -x "$QSDK_BIN" ]] || die "build first: cargo build --bin quality-data-agent --bin qsdk"
+[[ -x "$AGENT_BIN" && -x "$QSDK_BIN" ]] || die "build first: cargo build --bin government-data-agent --bin qsdk"
 for c in docker curl openssl mkpasswd; do command -v "$c" >/dev/null || die "needs $c"; done
 docker image inspect "$PUSH_IMAGE" >/dev/null 2>&1 || docker pull -q "$PUSH_IMAGE" >/dev/null
 
@@ -118,7 +118,7 @@ S3_SECRET="$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n')"
 REG_USER=puller
 REG_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n')"
 BUCKET=releases
-PREFIX=quality-data/stable
+PREFIX=government-data/stable
 
 docker run -d --name "$P-s3" -p 127.0.0.1::9000 -e RUSTFS_VOLUMES=/data \
   -e RUSTFS_ACCESS_KEY="$S3_KEY" -e RUSTFS_SECRET_KEY="$S3_SECRET" \
@@ -197,11 +197,11 @@ fi
 
 root() { # root NAME ORIGIN_TABLES: an installation's files under $W/NAME
   local r="$W/$1"
-  mkdir -p "$r/etc/quality-data/enrolment" "$r/etc/quality-data/origin" "$r/var/lib/quality-data"
-  cp "$W/pki/client.pem" "$r/etc/quality-data/enrolment/certificate.pem"
-  cp "$W/pki/client.key" "$r/etc/quality-data/enrolment/private-key.pem"
-  cp "$W/pki/index-key.pem" "$r/etc/quality-data/index-key.pem"
-  printf 'installation = "inst-verify"\nchannel = "stable"\n\n%s\n' "$2" >"$r/etc/quality-data/agent.toml"
+  mkdir -p "$r/etc/government-data/enrolment" "$r/etc/government-data/origin" "$r/var/lib/government-data"
+  cp "$W/pki/client.pem" "$r/etc/government-data/enrolment/certificate.pem"
+  cp "$W/pki/client.key" "$r/etc/government-data/enrolment/private-key.pem"
+  cp "$W/pki/index-key.pem" "$r/etc/government-data/index-key.pem"
+  printf 'installation = "inst-verify"\nchannel = "stable"\n\n%s\n' "$2" >"$r/etc/government-data/agent.toml"
   echo "$r"
 }
 qd() { # qd ROOT ARGS...: the agent under ROOT; check asks an offer from 1.3.0
@@ -217,9 +217,9 @@ endpoint = \"$S3_URL\"
 registry = \"$REGISTRY\"
 registry_auth = \"basic\"
 registry_username = \"$REG_USER\"")"
-printf 'access_key_id = "%s"\nsecret_access_key = "%s"\n' "$S3_KEY" "$S3_SECRET" >"$S3R/etc/quality-data/origin/access-key"
-printf '%s\n' "$REG_PASSWORD" >"$S3R/etc/quality-data/origin/registry-password"
-chmod 600 "$S3R/etc/quality-data/origin/"*
+printf 'access_key_id = "%s"\nsecret_access_key = "%s"\n' "$S3_KEY" "$S3_SECRET" >"$S3R/etc/government-data/origin/access-key"
+printf '%s\n' "$REG_PASSWORD" >"$S3R/etc/government-data/origin/registry-password"
+chmod 600 "$S3R/etc/government-data/origin/"*
 check "agent config: an s3 origin under a prefix, an access key, a registry with a login" qd "$S3R" config
 says "  config names it without a secret" "s3://$BUCKET/$PREFIX" "access-key"
 check "agent check --download from the S3-compatible bucket" qd "$S3R" check --download
@@ -234,9 +234,9 @@ ca_file = \"$W/pki/ca.pem\"")"
 check "agent check --download from the HTTPS origin, no credentials, anonymous registry" qd "$HR" check --download
 says "  index verified, package checked, no report (read-only)" \
   "signature verified with the pinned key" "SHA-256 verified" "anonymous" "the origin is read-only"
-sed -i '/^ca_file/d' "$HR/etc/quality-data/agent.toml"
+sed -i '/^ca_file/d' "$HR/etc/government-data/agent.toml"
 refused "  without the private CA its certificate is refused" "certificate" qd "$HR" check
-echo "ca_file = \"$W/pki/ca.pem\"" >>"$HR/etc/quality-data/agent.toml"
+echo "ca_file = \"$W/pki/ca.pem\"" >>"$HR/etc/government-data/agent.toml"
 
 MR="$(root mtls "[origin]
 url = \"$MTLS/qd\"
@@ -245,7 +245,7 @@ registry = \"$REGISTRY\"
 ca_file = \"$W/pki/ca.pem\"")"
 check "agent check --download over mTLS, the enrolment certificate presented" qd "$MR" check --download
 says "  index verified over mTLS" "signature verified with the pinned key" "SHA-256 verified"
-sed -i 's/^auth = "mtls"/auth = "none"/' "$MR/etc/quality-data/agent.toml"
+sed -i 's/^auth = "mtls"/auth = "none"/' "$MR/etc/government-data/agent.toml"
 refused "  the mTLS server without the certificate: refused" "index/stable.json" qd "$MR" check
 
 AR="$(root aws '[aws]
@@ -267,12 +267,12 @@ refused "a changed index served over HTTPS: refused" "signature" qd "$HR" check
 cp "$W/index.json" "$W/tree/qd/index/stable.json"
 cp "$W/tree/qd/packages/core/1.4.0.tar.gz" "$W/package"
 printf 'x' >>"$W/tree/qd/packages/core/1.4.0.tar.gz"
-rm -rf "$HR/var/lib/quality-data/updater/packages"
+rm -rf "$HR/var/lib/government-data/updater/packages"
 refused "a changed package served over HTTPS: refused" "sha" qd "$HR" check --download
 cp "$W/package" "$W/tree/qd/packages/core/1.4.0.tar.gz"
-cp "$W/pki/other-key.pem" "$HR/etc/quality-data/index-key.pem"
+cp "$W/pki/other-key.pem" "$HR/etc/government-data/index-key.pem"
 refused "another pinned index key: refused" "signature" qd "$HR" check
-cp "$W/pki/index-key.pem" "$HR/etc/quality-data/index-key.pem"
+cp "$W/pki/index-key.pem" "$HR/etc/government-data/index-key.pem"
 # The same in the bucket: a changed index there is refused too.
 curl -sf -K "$W/s3.cfg" "$S3_URL/$BUCKET/$PREFIX/index/stable.json" -o "$W/s3-index.json"
 sed 's/"sequence": \([0-9]*\)/"sequence": 9\1/' "$W/s3-index.json" >"$W/s3-index.bad"
@@ -284,28 +284,28 @@ curl -sf -K "$W/s3.cfg" -X PUT --data-binary "@$W/s3-index.json" "$S3_URL/$BUCKE
 
 TO=(--url "$WEB/qd" --auth none --registry "$REGISTRY" --registry-auth none --ca-file "$W/pki/ca.pem")
 check "qd origin check: the HTTPS origin probed from the bucket's installation" qd "$S3R" origin check "${TO[@]}"
-cp "$S3R/etc/quality-data/agent.toml" "$W/s3-agent.toml"
+cp "$S3R/etc/government-data/agent.toml" "$W/s3-agent.toml"
 check "qd origin set: switched to it" qd "$S3R" origin set "${TO[@]}"
-if grep -q "^url = \"$WEB/qd\"" "$S3R/etc/quality-data/agent.toml" && ! grep -q '^\[aws\]' "$S3R/etc/quality-data/agent.toml"; then
+if grep -q "^url = \"$WEB/qd\"" "$S3R/etc/government-data/agent.toml" && ! grep -q '^\[aws\]' "$S3R/etc/government-data/agent.toml"; then
   ok "  agent.toml's [origin] names the HTTPS origin"
 else
-  ko "  agent.toml after the switch"; sed 's/^/    | /' "$S3R/etc/quality-data/agent.toml"
+  ko "  agent.toml after the switch"; sed 's/^/    | /' "$S3R/etc/government-data/agent.toml"
 fi
 check "  agent check from there" qd "$S3R" check
 says "  read-only there" "the origin is read-only"
 check "  qd origin show" qd "$S3R" origin show
 says "  it names where it was" "$WEB/qd" "s3://$BUCKET/$PREFIX"
 check "qd origin revert: back to the bucket" qd "$S3R" origin revert
-if cmp -s "$W/s3-agent.toml" "$S3R/etc/quality-data/agent.toml"; then
+if cmp -s "$W/s3-agent.toml" "$S3R/etc/government-data/agent.toml"; then
   ok "  agent.toml as it was"
 else
-  ko "  agent.toml differs after revert"; diff "$W/s3-agent.toml" "$S3R/etc/quality-data/agent.toml" | sed 's/^/    | /'
+  ko "  agent.toml differs after revert"; diff "$W/s3-agent.toml" "$S3R/etc/government-data/agent.toml" | sed 's/^/    | /'
 fi
 check "  agent check in the bucket again (its access key back)" qd "$S3R" check
 says "  a report written again" "report          reports/inst-verify/"
 
 # No secret in any output or agent.toml.
-if grep -qF -e "$S3_SECRET" -e "$REG_PASSWORD" "$W"/*/etc/quality-data/agent.toml "$W/all.log"; then
+if grep -qF -e "$S3_SECRET" -e "$REG_PASSWORD" "$W"/*/etc/government-data/agent.toml "$W/all.log"; then
   ko "a secret in agent.toml or an output"
 else
   ok "no secret in any agent.toml or any output ($(grep -c . "$W/all.log") lines)"

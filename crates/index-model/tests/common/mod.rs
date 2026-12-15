@@ -36,7 +36,7 @@ pub(crate) const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcde
 pub(crate) fn module(name: &str, version: &str) -> Value {
     json!({
         "version": version,
-        "images": { "api": format!("123.dkr.ecr.us-east-1.amazonaws.com/quality-data/{name}/api@sha256:{DIGEST}") },
+        "images": { "api": format!("123.dkr.ecr.us-east-1.amazonaws.com/government-data/{name}/api@sha256:{DIGEST}") },
         "package": { "key": format!("packages/{name}/{version}.tar.gz"), "sha256": DIGEST },
     })
 }

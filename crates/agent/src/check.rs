@@ -1,4 +1,4 @@
-//! `quality-data-agent check`: the release origin end to end, as the
+//! `government-data-agent check`: the release origin end to end, as the
 //! installation sees it, changing nothing an update uses. It reaches the
 //! origin's store (the enrolment certificate traded or presented, an
 //! access key, or nothing), reads and verifies the signed index, says what

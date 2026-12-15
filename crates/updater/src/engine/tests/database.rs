@@ -56,7 +56,7 @@ fn a_failed_upgrade_goes_back_with_nothing_provisioned_or_started_on_the_new_ver
     );
     assert!(!last.detail.contains("nothing was lost"));
     assert!(
-        !f.did("restore:/backups/quality-data-1"),
+        !f.did("restore:/backups/government-data-1"),
         "no restore needed"
     );
     assert_eq!(s.failed, vec!["1.3.0".to_string()]);

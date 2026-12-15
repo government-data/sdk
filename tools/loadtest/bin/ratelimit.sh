@@ -6,6 +6,6 @@
 max=$1 win=${2:-60}
 add="echo -e 'LOGIN_RATE_LIMIT_MAX_REQUESTS=$max\nLOGIN_RATE_LIMIT_WINDOW_SECS=$win' | sudo tee -a .env >/dev/null &&"
 [ "$max" = default ] && add=""
-s qd-master "cd /opt/quality-data/core && sudo cp -n .env /root/core.env.orig && sudo sed -i '/^LOGIN_RATE_LIMIT_/d' .env && $add
+s qd-master "cd /opt/government-data/core && sudo cp -n .env /root/core.env.orig && sudo sed -i '/^LOGIN_RATE_LIMIT_/d' .env && $add
   sudo docker compose --project-name core --project-directory current --file current/compose.yml --env-file .env up -d --no-deps api 2>&1 | tail -2;
   sleep 5; docker exec core-api-1 env | grep LOGIN_RATE"

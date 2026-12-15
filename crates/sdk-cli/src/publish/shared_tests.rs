@@ -1,6 +1,6 @@
 use super::*;
 
-const HOST: &str = "1.dkr.ecr.us-east-1.amazonaws.com/quality-data";
+const HOST: &str = "1.dkr.ecr.us-east-1.amazonaws.com/government-data";
 
 fn image(module: &str, name: &str, c: char) -> String {
     format!(

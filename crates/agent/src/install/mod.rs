@@ -1,4 +1,4 @@
-//! `quality-data-agent install`: the first platform version of an
+//! `government-data-agent install`: the first platform version of an
 //! installation (decision 0004 point 2), as steps that survive a crash, its
 //! progress in `updater/install.json` ([`progress`]):
 //!
@@ -9,7 +9,7 @@
 //!    writes `installed.json`).
 //! 3. **Start**: the modules that need nothing from the core started, each
 //!    provisioned first when its manifest asks for secrets (decision 0009).
-//! 4. **Provision**: once the internal certificate exists, quality-data is
+//! 4. **Provision**: once the internal certificate exists, government-data is
 //!    told the installed modules and handed the registry's token, as the
 //!    service's round does (so the modules' roles can be joined, and the
 //!    joined machines can pull, while a module waits for one: decisions
@@ -19,10 +19,10 @@
 //! 5. **Verify**: every module's `hosts.yml` written from the core's
 //!    machines, as the service's round does (a lake machine approved while
 //!    a module waited for it is listed now; a module whose file changed is
-//!    brought up again: decision 0013, amendment of 2026-11-30); quality-data
-//!    answers the version, every module is healthy, quality-data is told
+//!    brought up again: decision 0013, amendment of 2026-11-30); government-data
+//!    answers the version, every module is healthy, government-data is told
 //!    the installed modules, and `install.json` is removed. A call that
-//!    quality-data does not answer (no connection, or a TLS handshake that
+//!    government-data does not answer (no connection, or a TLS handshake that
 //!    fails) is tried again for up to [`ANSWER_WITHIN`]: Traefik may not
 //!    have loaded the internal entry point's files the installer has just
 //!    written, and serves another certificate until it does. An answer that
@@ -74,7 +74,7 @@ pub trait Installer {
     /// Whether the agent's certificate for the `internal` entry point
     /// exists.
     fn internal_certificate(&self) -> bool;
-    /// quality-data answers `version`, then every module's health.
+    /// government-data answers `version`, then every module's health.
     fn healthy(&self, version: &str) -> Result<(), CallError>;
     /// `PUT /updater/v1/modules`.
     fn tell_modules(&self) -> Result<(), CallError>;
@@ -97,10 +97,10 @@ pub trait Installer {
     fn report(&self, version: &str, failed: Option<&str>);
 }
 
-/// Why a step that calls quality-data's `updater/v1` failed.
+/// Why a step that calls government-data's `updater/v1` failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallError {
-    /// quality-data did not answer: no connection, or its TLS handshake
+    /// government-data did not answer: no connection, or its TLS handshake
     /// failed. Tried again for up to [`ANSWER_WITHIN`].
     NoAnswer(String),
     /// Anything else: an HTTP error answer, another version, a module not
@@ -108,10 +108,10 @@ pub enum CallError {
     Failed(String),
 }
 
-/// How long the verify step tries again a call quality-data does not
+/// How long the verify step tries again a call government-data does not
 /// answer, [`ANSWER_EVERY`] apart, before it fails.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(60);
-/// The wait between two tries of a call quality-data did not answer.
+/// The wait between two tries of a call government-data did not answer.
 pub const ANSWER_EVERY: Duration = Duration::from_secs(5);
 
 /// How a run of `install` ended.
@@ -240,7 +240,7 @@ fn verify(i: &dyn Installer, version: &str) -> Result<(), String> {
     until_answered(i, &|| i.tell_modules())
 }
 
-/// `call`, tried again while quality-data does not answer it, for up to
+/// `call`, tried again while government-data does not answer it, for up to
 /// [`ANSWER_WITHIN`]; any other failure at once.
 fn until_answered(
     i: &dyn Installer,

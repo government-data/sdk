@@ -190,7 +190,7 @@ fn pending_security_upgrades() -> Option<usize> {
 /// Who keeps the server's operating system patched: never the platform
 /// (decision 0031 as amended on 2026-12-10, the user's ruling: "las
 /// actualizaciones de seguridad las administra TI").
-const IT_OWNS_IT: &str = "managed by your IT's process, not by Quality Data";
+const IT_OWNS_IT: &str = "managed by your IT's process, not by Government Data";
 
 /// The server's own patches under `root`, reported for its IT (decision
 /// 0031 as amended): a reboot an update asked for

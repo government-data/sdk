@@ -26,7 +26,7 @@ impl Root {
         MachineCopies::new(&Paths::under(&self.0))
     }
     fn source(&self) -> PathBuf {
-        self.0.join("opt/quality-data/core/machine")
+        self.0.join("opt/government-data/core/machine")
     }
     /// The core's `node` renewing: new files in the source.
     fn renew(&self, ca: &str, pem: &str) {
@@ -41,7 +41,7 @@ impl Root {
 impl Drop for Root {
     fn drop(&mut self) {
         // The copies' folders are 0500: opened again to be removed.
-        let opt = self.0.join("opt/quality-data");
+        let opt = self.0.join("opt/government-data");
         if let Ok(entries) = std::fs::read_dir(&opt) {
             for e in entries.flatten() {
                 let _ = std::fs::set_permissions(
@@ -74,7 +74,7 @@ fn a_copy_is_the_two_files_owned_by_the_uid_in_a_folder_0500() {
     let uid = root.me();
     assert!(c.copy(&root.source(), "engine-trino", uid).unwrap());
     let dir = c.dir("engine-trino");
-    assert!(dir.ends_with("opt/quality-data/engine-trino/machine"));
+    assert!(dir.ends_with("opt/government-data/engine-trino/machine"));
     assert_eq!(mode(&dir), 0o500);
     assert_eq!(names(&dir), ["ca.crt", "machine.pem"]);
     assert_eq!(mode(&dir.join("ca.crt")), 0o444);
@@ -95,7 +95,7 @@ fn a_renewed_certificate_reaches_every_copy_and_nothing_else() {
     c.copy(&root.source(), "engine-trino", uid).unwrap();
     c.copy(&root.source(), "orchestrator", uid).unwrap();
     // A module without a copy gets none.
-    std::fs::create_dir_all(root.0.join("opt/quality-data/docs")).unwrap();
+    std::fs::create_dir_all(root.0.join("opt/government-data/docs")).unwrap();
     assert_eq!(c.sync(&root.source()), (vec![], vec![]));
     root.renew("ca", "second");
     let (written, failed) = c.sync(&root.source());
@@ -108,7 +108,7 @@ fn a_renewed_certificate_reaches_every_copy_and_nothing_else() {
         assert_eq!(mode(&c.dir(m)), 0o500);
         assert_eq!(names(&c.dir(m)), ["ca.crt", "machine.pem"]);
     }
-    assert!(!root.0.join("opt/quality-data/docs/machine").exists());
+    assert!(!root.0.join("opt/government-data/docs/machine").exists());
     assert_eq!(names(&root.source()), ["ca.crt", "machine.pem"]);
 }
 

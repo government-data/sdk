@@ -35,11 +35,11 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${QD_TEST_PG_PASSWORD}
-      POSTGRES_DB: quality_data
+      POSTGRES_DB: government_data
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d quality_data"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d government_data"]
       interval: 1s
       timeout: 3s
       retries: 60
@@ -55,21 +55,21 @@ volumes:
 
 /// The installation's shape, with throwaway passwords.
 const SEED: &str = r#"
-CREATE ROLE quality_data_app LOGIN PASSWORD 'app-test-only';
+CREATE ROLE government_data_app LOGIN PASSWORD 'app-test-only';
 CREATE ROLE qd_queue LOGIN;
 CREATE ROLE qd_metrics LOGIN;
 GRANT pg_monitor TO qd_metrics;
-GRANT pg_read_all_stats, pg_signal_backend TO quality_data_app;
-ALTER ROLE quality_data_app SET statement_timeout = '5min';
+GRANT pg_read_all_stats, pg_signal_backend TO government_data_app;
+ALTER ROLE government_data_app SET statement_timeout = '5min';
 CREATE ROLE quality LOGIN PASSWORD 'quality-test-only';
 CREATE ROLE orchestrator LOGIN PASSWORD 'orch-test-only';
 CREATE ROLE bi_superset LOGIN PASSWORD 'bi-test-only';
 CREATE DATABASE quality OWNER quality;
 CREATE DATABASE orchestrator OWNER orchestrator;
 CREATE DATABASE bi_superset OWNER bi_superset;
-REVOKE CONNECT ON DATABASE quality_data, quality, orchestrator, bi_superset FROM PUBLIC;
-GRANT CONNECT ON DATABASE quality_data TO quality_data_app, qd_queue;
-GRANT CREATE ON DATABASE quality_data TO quality_data_app;
+REVOKE CONNECT ON DATABASE government_data, quality, orchestrator, bi_superset FROM PUBLIC;
+GRANT CONNECT ON DATABASE government_data TO government_data_app, qd_queue;
+GRANT CREATE ON DATABASE government_data TO government_data_app;
 GRANT CONNECT ON DATABASE quality TO quality;
 GRANT CONNECT ON DATABASE orchestrator TO orchestrator;
 GRANT CONNECT ON DATABASE bi_superset TO bi_superset;
@@ -81,9 +81,9 @@ ALTER DATABASE postgres SET idle_session_timeout = '1h';
 
 const CORE_DATA: &str = r#"
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-ALTER SCHEMA public OWNER TO quality_data_app;
+ALTER SCHEMA public OWNER TO government_data_app;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-SET ROLE quality_data_app;
+SET ROLE government_data_app;
 CREATE SCHEMA queue;
 CREATE TYPE queue.state AS ENUM ('queued', 'running', 'done', 'failed');
 CREATE DOMAIN queue.positive AS integer CHECK (VALUE > 0);
@@ -113,7 +113,7 @@ SELECT setval('queue.jobs_id_seq', 250000);
 RESET ROLE;
 GRANT USAGE ON SCHEMA queue TO qd_queue;
 GRANT SELECT, UPDATE ON queue.jobs TO qd_queue;
-ALTER DEFAULT PRIVILEGES FOR ROLE quality_data_app IN SCHEMA queue GRANT SELECT ON TABLES TO qd_queue;
+ALTER DEFAULT PRIVILEGES FOR ROLE government_data_app IN SCHEMA queue GRANT SELECT ON TABLES TO qd_queue;
 SELECT lo_from_bytea(0, 'a large object'::bytea);
 "#;
 
@@ -236,8 +236,8 @@ impl Lab {
 
     fn seed(&self) {
         self.up();
-        self.script("quality_data", SEED);
-        self.script("quality_data", CORE_DATA);
+        self.script("government_data", SEED);
+        self.script("government_data", CORE_DATA);
         for db in ["quality", "orchestrator", "bi_superset"] {
             self.script(db, &format!("SET ROLE {db};\n{MODULE_DATA}"));
         }
@@ -276,11 +276,14 @@ impl Lab {
     fn fingerprint(&self) -> String {
         [
             (
-                "quality_data",
+                "government_data",
                 "SELECT count(*) || ':' || sum(id) || ':' || sum(amount) FROM queue.jobs",
             ),
-            ("quality_data", "SELECT count(*) FROM public.audit"),
-            ("quality_data", "SELECT last_value FROM queue.jobs_id_seq"),
+            ("government_data", "SELECT count(*) FROM public.audit"),
+            (
+                "government_data",
+                "SELECT last_value FROM queue.jobs_id_seq",
+            ),
             (
                 "quality",
                 "SELECT count(*) || ':' || sum(length(body)) FROM runs",
@@ -362,14 +365,14 @@ fn pg_major_docker_upgrade_then_go_back_then_again() {
     assert_eq!(lab.fingerprint(), before);
     assert_eq!(
         lab.sql(
-            "quality_data",
+            "government_data",
             "SELECT count(*) FROM pg_largeobject_metadata"
         ),
         "1"
     );
     assert_eq!(
         lab.sql(
-            "quality_data",
+            "government_data",
             "SELECT extversion FROM pg_extension WHERE extname = 'pgcrypto'"
         ),
         "1.3"
@@ -384,7 +387,7 @@ fn pg_major_docker_upgrade_then_go_back_then_again() {
     assert_eq!(
         lab.sql(
             "postgres",
-            "SELECT pg_has_role('quality_data_app', 'pg_read_all_stats', 'MEMBER')"
+            "SELECT pg_has_role('government_data_app', 'pg_read_all_stats', 'MEMBER')"
         ),
         "t"
     );
@@ -416,7 +419,7 @@ fn pg_major_docker_upgrade_then_go_back_then_again() {
 
     // Again: the left volume is replaced by a fresh copy.
     lab.sql(
-        "quality_data",
+        "government_data",
         "INSERT INTO public.audit (what) VALUES ('on 16 again')",
     );
     let again = lab.fingerprint();
@@ -424,7 +427,7 @@ fn pg_major_docker_upgrade_then_go_back_then_again() {
     assert_eq!(lab.fingerprint(), again);
     assert_eq!(
         lab.sql(
-            "quality_data",
+            "government_data",
             "SELECT count(*) FROM public.audit WHERE what LIKE 'on %'"
         ),
         "1",
@@ -484,7 +487,7 @@ fn pg_major_docker_a_failed_load_or_check_leaves_the_old_volume_in_use() {
 /// Written on 17, then the update goes back: the old volume, as it was.
 fn go_back(lab: &Lab, before: &str) {
     lab.sql(
-        "quality_data",
+        "government_data",
         "INSERT INTO public.audit (what) VALUES ('on 17')",
     );
     lab.declare(16, OLD);

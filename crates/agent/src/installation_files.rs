@@ -9,8 +9,8 @@
 //! - the core's `ca/` (the machines' CA: the joined machines trust it and
 //!   the restored database names their certificates) and `certs/` (the
 //!   web's certificate that CA signed);
-//! - `/etc/quality-data/configuration.yaml` (`qd config init`);
-//! - `/var/lib/quality-data/configuration/`: the configuration releases
+//! - `/etc/government-data/configuration.yaml` (`qd config init`);
+//! - `/var/lib/government-data/configuration/`: the configuration releases
 //!   the agent applied, their archives and its state (`qd config status`,
 //!   and the release whose dashboards a module added again imports).
 //!
@@ -40,11 +40,11 @@ pub const VOLUMES: &str = "volumes.json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Root {
-    /// `/opt/quality-data`.
+    /// `/opt/government-data`.
     Install,
-    /// `/etc/quality-data`.
+    /// `/etc/government-data`.
     Config,
-    /// `/var/lib/quality-data`.
+    /// `/var/lib/government-data`.
     Data,
 }
 

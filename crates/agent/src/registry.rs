@@ -1,12 +1,12 @@
 //! The registry's credential for the installation's clusters (decision
 //! 0013): only the agent holds AWS credentials, so it asks ECR for an
-//! authorization token (12 hours) and hands it to quality-data
+//! authorization token (12 hours) and hands it to government-data
 //! (`PUT /updater/v1/registry`), which passes it over mTLS to the joined
 //! machines of a role that needs those images. Handed at start, every 6
-//! hours after a success, and again once quality-data was told the
+//! hours after a success, and again once government-data was told the
 //! installed modules anew (its API restarted, and it keeps the token in
-//! memory); 10 minutes after a failure, or while quality-data does not
-//! list the feature. Each round the agent also asks whether quality-data
+//! memory); 10 minutes after a failure, or while government-data does not
+//! list the feature. Each round the agent also asks whether government-data
 //! still holds one ([`Supply::lost`]): when it says no while the token last
 //! handed is still valid, its API restarted outside an update, and the
 //! modules, their roles' secrets and the token are handed again at once
@@ -26,7 +26,7 @@ pub const EVERY: Duration = Duration::hours(6);
 pub const RETRY: Duration = Duration::minutes(10);
 /// How long a token lasts when ECR does not say (its documented life).
 pub const LIFE: Duration = Duration::hours(12);
-/// A token handed that expires within this is not missed when quality-data
+/// A token handed that expires within this is not missed when government-data
 /// no longer holds it: it forgot it at its expiry, not by a restart.
 pub const MARGIN: Duration = Duration::minutes(5);
 
@@ -53,11 +53,11 @@ pub trait TokenSource {
     fn token(&self, now: DateTime<Utc>) -> Result<RegistryToken, String>;
 }
 
-/// Where it goes: quality-data's `updater/v1`.
+/// Where it goes: government-data's `updater/v1`.
 pub trait TokenSink {
     fn features(&self) -> Result<Features, String>;
     fn put_registry(&self, token: &RegistryToken) -> Result<(), String>;
-    /// Whether quality-data holds an unexpired token (`GET
+    /// Whether government-data holds an unexpired token (`GET
     /// /updater/v1/version`'s `registry_token`); `None` when it does not
     /// say.
     fn holds_token(&self) -> Result<Option<bool>, String>;
@@ -69,7 +69,7 @@ pub enum Supplied {
     NotDue,
     /// Handed; it expires then.
     Handed(DateTime<Utc>),
-    /// quality-data does not list [`Features::REGISTRY_CREDENTIALS`].
+    /// government-data does not list [`Features::REGISTRY_CREDENTIALS`].
     NotOffered,
     Failed(String),
 }
@@ -88,10 +88,10 @@ impl Supply {
         self.next.set(None);
     }
 
-    /// Whether quality-data lost the token handed: it says it holds none
+    /// Whether government-data lost the token handed: it says it holds none
     /// while the one last handed is valid for more than [`MARGIN`] (its API
     /// restarted). Then the token is due at once, and it is not missed
-    /// again before another is handed. A quality-data that does not answer
+    /// again before another is handed. A government-data that does not answer
     /// or does not say is not taken to have lost it.
     pub fn lost(&self, now: DateTime<Utc>, sink: &dyn TokenSink) -> bool {
         if !self.handed.get().is_some_and(|until| until > now + MARGIN) {

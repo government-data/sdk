@@ -103,7 +103,7 @@ node_place() {
     for f in $(yq -r '.topology.roles[].secrets[]?.name' "$d/module.yaml" 2>/dev/null ||
       yq -r '.topology.roles[].secrets[]?.name' "$DEV/packages/$module/module.yaml"); do
       # shellcheck disable=SC2024 # read as root, written as this user (chowned below)
-      sudo -n cat "$R/opt/quality-data/$SECRETS_FROM/secrets/$f" >"$d/secrets/$f"
+      sudo -n cat "$R/opt/government-data/$SECRETS_FROM/secrets/$f" >"$d/secrets/$f"
     done
   fi
   cp "$DEV/machines/$name/machine.pem" "$DEV/machines/$name/ca.crt" "$d/machine/"

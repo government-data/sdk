@@ -1,4 +1,4 @@
-//! The agent's settings: `/etc/quality-data/agent.toml` (decision 0003).
+//! The agent's settings: `/etc/government-data/agent.toml` (decision 0003).
 //!
 //! ```toml
 //! installation = "inst-0001"   # the enrolment certificate's CN
@@ -7,7 +7,7 @@
 //! # default: busybox mirrored in the origin's registry
 //! # (`<registry>/tools/busybox@sha256:...`; at ECR under the release's
 //! # project, the role's name without `-installation`)
-//! helper_image = "registry.example:5000/quality-data/tools/busybox@sha256:..."
+//! helper_image = "registry.example:5000/government-data/tools/busybox@sha256:..."
 //!
 //! [origin]                     # the release origin (decision 0033)
 //! url = "s3://bucket/prefix"   # or "https://host[:port]/path"
@@ -17,20 +17,20 @@
 //!                              # role's account's ECR in the region
 //! registry_auth = "basic"      # optional: ecr | basic | mtls | none
 //! registry_username = "puller" # basic only; its password in
-//!                              # /etc/quality-data/origin/registry-password
+//!                              # /etc/government-data/origin/registry-password
 //! region = "us-east-1"         # s3
 //! endpoint = "https://s3.example:9000"   # optional: S3-compatible, path style
-//! ca_file = "/etc/quality-data/origin/ca.pem"   # optional: a private CA the
+//! ca_file = "/etc/government-data/origin/ca.pem"   # optional: a private CA the
 //!                              # store's and the registry's TLS is checked with
 //! signing_helper = "/usr/local/bin/aws_signing_helper"   # optional
 //!
 //! [origin.roles_anywhere]      # auth = "roles-anywhere" only
 //! trust_anchor_arn = "arn:aws:rolesanywhere:us-east-1:123456789012:trust-anchor/..."
 //! profile_arn = "arn:aws:rolesanywhere:us-east-1:123456789012:profile/..."
-//! role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
+//! role_arn = "arn:aws:iam::123456789012:role/government-data-installation"
 //!
-//! [api]                        # optional: quality-data's `updater/v1`
-//! url = "https://quality-data.internal/api"   # its `internal` entry point, 443 by name
+//! [api]                        # optional: government-data's `updater/v1`
+//! url = "https://government-data.internal/api"   # its `internal` entry point, 443 by name
 //! connect = "127.0.0.1:443"   # optional: where to connect; the URL's host
 //!                              # stays the TLS name and the Host header
 //! ```
@@ -42,7 +42,7 @@
 //!
 //! It holds no secret: the credentials come from the enrolment certificate,
 //! whose key lives beside it ([`crate::paths::Paths`]), or from the 0600
-//! files of `/etc/quality-data/origin/` (an S3 access key, a registry's
+//! files of `/etc/government-data/origin/` (an S3 access key, a registry's
 //! password).
 
 use std::net::SocketAddr;
@@ -60,7 +60,7 @@ pub const SIGNING_HELPER: &str = "/usr/local/bin/aws_signing_helper";
 pub const HELPER_REPOSITORY: &str = "tools/busybox";
 /// The release's project when the role's name does not say it
 /// (Terraform's `project` default).
-pub const DEFAULT_PROJECT: &str = "quality-data";
+pub const DEFAULT_PROJECT: &str = "government-data";
 /// The helper image's digest: busybox 1.37.0's index, mirrored as it is
 /// (`tools/mirror-image.sh`).
 pub const HELPER_DIGEST: &str =
@@ -83,7 +83,7 @@ pub struct Config {
     /// The file named it as `[aws]` (decision 0003): kept so until a move
     /// or `qd origin set` rewrites it.
     pub legacy_aws: bool,
-    /// quality-data's `updater/v1`; without it the agent tells the API
+    /// government-data's `updater/v1`; without it the agent tells the API
     /// nothing (commands such as `check` do not need it).
     pub api: Option<ApiSettings>,
 }
@@ -104,7 +104,7 @@ struct File {
     api: Option<ApiSettings>,
 }
 
-/// Where quality-data serves `updater/v1`: its `internal` entry point, with
+/// Where government-data serves `updater/v1`: its `internal` entry point, with
 /// mTLS (the certificates are at [`crate::paths::Paths`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -535,10 +535,10 @@ channel = "stable"
 
 [aws]
 region = "us-east-1"
-bucket = "quality-data-releases-123456789012"
+bucket = "government-data-releases-123456789012"
 trust_anchor_arn = "arn:aws:rolesanywhere:us-east-1:123456789012:trust-anchor/a"
 profile_arn = "arn:aws:rolesanywhere:us-east-1:123456789012:profile/p"
-role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
+role_arn = "arn:aws:iam::123456789012:role/government-data-installation"
 "#;
 
     #[test]
@@ -547,7 +547,7 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
         assert_eq!(c.installation, "inst-0001");
         assert_eq!(c.channel, Channel::Stable);
         assert_eq!(c.origin.region.as_deref(), Some("us-east-1"));
-        assert_eq!(c.origin.url, "s3://quality-data-releases-123456789012");
+        assert_eq!(c.origin.url, "s3://government-data-releases-123456789012");
         assert_eq!(c.origin.auth, "roles-anywhere");
         assert!(c.legacy_aws);
         assert_eq!(c.origin.signing_helper, Path::new(SIGNING_HELPER));
@@ -570,7 +570,7 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
             ("\"inst-0001\"", "\"\"", "installation"),
             ("\"us-east-1\"", "\"us east\"", "aws.region"),
             (
-                "\"quality-data-releases-123456789012\"",
+                "\"government-data-releases-123456789012\"",
                 "\"Bucket\"",
                 "aws.bucket",
             ),
@@ -632,7 +632,7 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
         assert_eq!(
             Config::parse(EXAMPLE).unwrap().helper_image_in(None),
             format!(
-                "123456789012.dkr.ecr.us-east-1.amazonaws.com/quality-data/tools/busybox@{HELPER_DIGEST}"
+                "123456789012.dkr.ecr.us-east-1.amazonaws.com/government-data/tools/busybox@{HELPER_DIGEST}"
             )
         );
         // The development mode's registry is the emulator's (decision 0023).
@@ -640,13 +640,13 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
         assert_eq!(
             Config::parse(EXAMPLE).unwrap().helper_image_in(Some(&dev)),
             format!(
-                "123456789012.dkr.ecr.us-east-1.localhost:4566/quality-data/tools/busybox@{HELPER_DIGEST}"
+                "123456789012.dkr.ecr.us-east-1.localhost:4566/government-data/tools/busybox@{HELPER_DIGEST}"
             )
         );
         // Another release's project: its own repository (load test
         // 2026-12-09, finding 12).
         let other = EXAMPLE.replace(
-            "role/quality-data-installation",
+            "role/government-data-installation",
             "role/qd-loadtest-installation",
         );
         assert_eq!(
@@ -657,11 +657,11 @@ role_arn = "arn:aws:iam::123456789012:role/quality-data-installation"
         );
         for (role, project) in [
             ("role/path/qd-x-installation", "qd-x"),
-            ("role/someone-else", "quality-data"),
-            ("role/-installation", "quality-data"),
-            ("role/Bad Name-installation", "quality-data"),
+            ("role/someone-else", "government-data"),
+            ("role/-installation", "government-data"),
+            ("role/Bad Name-installation", "government-data"),
         ] {
-            let text = EXAMPLE.replace("role/quality-data-installation", role);
+            let text = EXAMPLE.replace("role/government-data-installation", role);
             assert_eq!(Config::parse(&text).unwrap().project(), project, "{role}");
         }
         let own = format!("r.example:5000/tools/bb@sha256:{}", "b".repeat(64));
@@ -684,12 +684,12 @@ installation = "inst-0001"
 channel = "stable"
 
 [origin]
-url = "https://releases.example.org/quality-data"
+url = "https://releases.example.org/government-data"
 auth = "mtls"
-registry = "registry.example.org:5000/quality-data"
+registry = "registry.example.org:5000/government-data"
 registry_auth = "basic"
 registry_username = "puller"
-ca_file = "/etc/quality-data/origin/ca.pem"
+ca_file = "/etc/government-data/origin/ca.pem"
 "#;
 
     #[test]
@@ -699,7 +699,7 @@ ca_file = "/etc/quality-data/origin/ca.pem"
         assert_eq!(c.origin.auth, "mtls");
         assert_eq!(
             c.helper_image_in(None),
-            format!("registry.example.org:5000/quality-data/tools/busybox@{HELPER_DIGEST}")
+            format!("registry.example.org:5000/government-data/tools/busybox@{HELPER_DIGEST}")
         );
         // [aws] and the [origin] it means are the same settings.
         let legacy = Config::parse(EXAMPLE).unwrap();
@@ -714,7 +714,7 @@ ca_file = "/etc/quality-data/origin/ca.pem"
         // S3 at an S3-compatible endpoint with a prefix, no credentials.
         let s3 = GENERIC
             .replace(
-                "https://releases.example.org/quality-data",
+                "https://releases.example.org/government-data",
                 "s3://releases/qd/stable",
             )
             .replace(
