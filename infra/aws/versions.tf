@@ -7,10 +7,17 @@ terraform {
       version = "~> 5.70"
     }
   }
-  # Remote state in S3 (decision 0001): the settings are in backend.hcl,
-  # `terraform init -backend-config=backend.hcl`. The bucket is made by hand
-  # once, before the first init (README, "The state").
-  backend "s3" {}
+  # Remote state in S3 (decision 0001). The bucket is made by hand once,
+  # before the first init (README, "The state"); its name carries the
+  # account id (S3 names are global). S3's own lock file (Terraform >= 1.10),
+  # no DynamoDB table. No secret here.
+  backend "s3" {
+    bucket       = "quality-data-terraform-state-917975306199"
+    key          = "updates/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
 }
 
 provider "aws" {
