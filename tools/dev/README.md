@@ -17,6 +17,9 @@ The guide has three parts:
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md): the warnings learned, the
   known open issues, and what to do when something is stuck.
 
+Synthetic rows for Confiar's source tables in a dev SQL Server (after
+Confiar's seed made them): [seed-data/README.md](seed-data/README.md).
+
 ## Quick start
 
 ```sh
