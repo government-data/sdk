@@ -68,8 +68,8 @@ run "second_phase_makes_the_service" {
     error_message = "the stage throttles at 5 per second, burst 10"
   }
   assert {
-    condition     = length(aws_apigatewayv2_route.enrolment) == 4
-    error_message = "register, verify, redeem, certificate"
+    condition     = length(aws_apigatewayv2_route.enrolment) == 5
+    error_message = "register, verify, redeem, certificate, renew"
   }
   assert {
     condition     = aws_cloudwatch_log_group.enrolment.retention_in_days == 365 && aws_cloudwatch_log_group.enrolment_api.retention_in_days == 365

@@ -453,7 +453,7 @@ resource "aws_apigatewayv2_integration" "enrolment" {
 }
 
 resource "aws_apigatewayv2_route" "enrolment" {
-  for_each  = local.enrolment_ready ? toset(["register", "verify", "redeem", "certificate"]) : toset([])
+  for_each  = local.enrolment_ready ? toset(["register", "verify", "redeem", "certificate", "renew"]) : toset([])
   api_id    = aws_apigatewayv2_api.enrolment[0].id
   route_key = "POST /v1/${each.key}"
   target    = "integrations/${aws_apigatewayv2_integration.enrolment[0].id}"

@@ -25,6 +25,24 @@ impl Issuer for FakeCa {
             not_after: 2_000_000_000,
         })
     }
+    /// A presented certificate is `held:<cn>:<serial>:<key>`; its "signature"
+    /// is the message itself.
+    fn presented(
+        &self,
+        pem: &str,
+        message: &[u8],
+        signature: &[u8],
+        _: i64,
+    ) -> Result<(String, String, String), String> {
+        let parts: Vec<&str> = pem.split(':').collect();
+        match parts.as_slice() {
+            ["held", cn, serial, key] if signature == message => {
+                Ok(((*cn).into(), (*serial).into(), (*key).into()))
+            }
+            ["held", ..] => Err("the proof's signature does not verify".into()),
+            _ => Err("not this CA's".into()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -394,5 +412,129 @@ fn only_post_and_known_routes() {
     assert_eq!(
         s.handle(&call, "POST", "/v1/redeem", b"not json").status,
         400
+    );
+}
+
+/// An issued installation (key1, serial 51) and a renewal request's body.
+fn issued(w: &World) -> String {
+    let (id, token) = verified(w);
+    let a = w.call(
+        "/v1/certificate",
+        json!({ "token": token, "csr": format!("csr:{id}:key1") }),
+        NOW + 130,
+        IP,
+    );
+    assert_eq!(a.status, 200, "{:?}", a.body);
+    id
+}
+
+fn renewal(id: &str, held: &str, new_key: &str, time: i64) -> Value {
+    use base64::Engine;
+    let csr = format!("csr:{id}:{new_key}");
+    let message = agent::enrol_renew::proof_message(id, time, &csr);
+    json!({
+        "certificate": held,
+        "csr": csr,
+        "time": time,
+        "signature": base64::engine::general_purpose::STANDARD.encode(message),
+    })
+}
+
+#[test]
+fn a_holder_renews_with_a_new_key_once() {
+    let w = World::new();
+    let id = issued(&w);
+    let later = NOW + 240 * 86_400;
+    let body = renewal(&id, &format!("held:{id}:51:key1"), "key2", later);
+    let a = w.call("/v1/renew", body.clone(), later + 10, "198.51.100.9");
+    assert_eq!(a.status, 200, "{:?}", a.body);
+    assert_eq!(a.body["certificate"], "cert:2");
+    assert_eq!(a.body["serial"], "52");
+    // The same new key again (the answer was lost): the same certificate.
+    let again = w.call("/v1/renew", body, later + 20, "198.51.100.9");
+    assert_eq!(again.body["serial"], "52");
+    assert_eq!(w.ca.issued.get(), 2);
+    let (i, _) = w.store.get(&id).unwrap().unwrap();
+    let c = i.current().unwrap();
+    assert_eq!(
+        (c.serial.as_str(), c.renewal_of.as_deref()),
+        ("52", Some("51"))
+    );
+    assert_eq!(c.from, "198.51.100.9");
+    assert_eq!(
+        w.store.by_serial("52").unwrap().as_deref(),
+        Some(id.as_str())
+    );
+    // The renewed certificate renews in its turn.
+    let next = renewal(&id, &format!("held:{id}:52:key2"), "key3", later + 100);
+    assert_eq!(w.call("/v1/renew", next, later + 100, IP).status, 200);
+}
+
+#[test]
+fn a_renewal_is_refused_without_a_good_proof() {
+    let w = World::new();
+    let id = issued(&w);
+    let t = NOW + 1000;
+    let refused = |body: Value, now: i64| {
+        let a = w.call("/v1/renew", body, now, IP);
+        (
+            a.status,
+            a.body["error"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    // Its clock five minutes off.
+    let body = renewal(&id, &format!("held:{id}:51:key1"), "key2", t);
+    assert_eq!(refused(body, t + 400), (400, "clock".into()));
+    // The signature over another request.
+    let mut body = renewal(&id, &format!("held:{id}:51:key1"), "key2", t);
+    body["csr"] = json!(format!("csr:{id}:key9"));
+    assert_eq!(refused(body, t), (403, "invalid_proof".into()));
+    // Not this CA's.
+    let mut body = renewal(&id, "held", "key2", t);
+    body["certificate"] = json!("other");
+    assert_eq!(refused(body, t), (403, "invalid_proof".into()));
+    // Another installation's request.
+    let body = renewal("qd-other", &format!("held:{id}:51:key1"), "key2", t);
+    assert_eq!(refused(body, t), (400, "invalid_csr".into()));
+    // The same key.
+    let body = renewal(&id, &format!("held:{id}:51:key1"), "key1", t);
+    assert_eq!(refused(body, t), (400, "same_key".into()));
+    // A serial the records do not have.
+    let body = renewal(&id, &format!("held:{id}:99:key1"), "key2", t);
+    assert_eq!(refused(body, t), (403, "certificate_unknown".into()));
+    // A certificate revoked alone.
+    modify(&w.store, &id, |i| {
+        i.certificates[0].revoked_at = Some(t);
+        Ok(true)
+    })
+    .unwrap();
+    let body = renewal(&id, &format!("held:{id}:51:key1"), "key2", t);
+    assert_eq!(refused(body, t), (403, "certificate_revoked".into()));
+    // The installation revoked.
+    modify(&w.store, &id, |i| {
+        i.certificates[0].revoked_at = None;
+        i.status = Status::Revoked;
+        Ok(true)
+    })
+    .unwrap();
+    let body = renewal(&id, &format!("held:{id}:51:key1"), "key2", t);
+    assert_eq!(refused(body, t), (403, "installation_revoked".into()));
+    assert_eq!(w.ca.issued.get(), 1, "nothing signed");
+}
+
+#[test]
+fn renewals_are_limited_per_month() {
+    let w = World::new();
+    let id = issued(&w);
+    let t = NOW + 1000;
+    for (n, key) in ["k2", "k3", "k4"].iter().enumerate() {
+        let body = renewal(&id, &format!("held:{id}:51:key1"), key, t + n as i64);
+        assert_eq!(w.call("/v1/renew", body, t + n as i64, IP).status, 200);
+    }
+    let body = renewal(&id, &format!("held:{id}:51:key1"), "k5", t + 10);
+    let a = w.call("/v1/renew", body, t + 10, IP);
+    assert_eq!(
+        (a.status, a.body["error"].as_str()),
+        (429, Some("too_many_renewals"))
     );
 }

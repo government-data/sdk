@@ -153,3 +153,66 @@ fn without_days_a_certificate_lasts_a_year_never_past_the_ca() {
     sign::sign(&short, &request("CN=inst-0001,OU=installation", &key), days).unwrap();
     std::fs::remove_dir_all(d).unwrap();
 }
+
+/// A renewal's proof: the CA's certificate, signed by its own key over the
+/// renewal message; anything else refused.
+#[test]
+fn a_presented_certificate_proves_its_holder() {
+    use p256::ecdsa::signature::Signer;
+    let d = dir("presented");
+    let paths = Paths::under(&d);
+    let request = enrol::run(&paths, "inst-0007").unwrap().request_pem;
+    let ca = ca(&d);
+    let signed = sign::sign(&ca, &request, 30).unwrap();
+    let key =
+        sdk_cli::pki::signing_key_from_pem(&std::fs::read_to_string(paths.private_key()).unwrap())
+            .unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let message = agent::enrol_renew::proof_message("inst-0007", now, &request);
+    let proof: DerSignature = key.sign(message.as_bytes());
+    let proof = proof.to_bytes();
+
+    let ok = sign::check_presented(
+        &ca,
+        &signed.certificate_pem,
+        message.as_bytes(),
+        &proof,
+        now,
+    )
+    .unwrap();
+    assert_eq!(ok.installation, "inst-0007");
+    assert_eq!(ok.serial, signed.serial);
+    assert_eq!(ok.key, *key.verifying_key());
+
+    // Another message, another CA, past its end, another key's signature.
+    assert!(sign::check_presented(&ca, &signed.certificate_pem, b"other", &proof, now).is_err());
+    let other_dir = dir("presented-other");
+    let (c, k) = common::test_ca_with(&other_dir, 3650, 9);
+    let other = Ca::load(&c, &k).unwrap();
+    assert!(sign::check_presented(
+        &other,
+        &signed.certificate_pem,
+        message.as_bytes(),
+        &proof,
+        now
+    )
+    .is_err());
+    assert!(sign::check_presented(
+        &ca,
+        &signed.certificate_pem,
+        message.as_bytes(),
+        &proof,
+        now + 31 * 86_400
+    )
+    .is_err());
+    let stranger = SigningKey::from_bytes(&[5u8; 32].into()).unwrap();
+    let theirs: DerSignature = stranger.sign(message.as_bytes());
+    assert!(sign::check_presented(
+        &ca,
+        &signed.certificate_pem,
+        message.as_bytes(),
+        &theirs.to_bytes(),
+        now
+    )
+    .is_err());
+}

@@ -29,6 +29,17 @@ impl Issuer for CaIssuer {
         Ok((installation, sdk_cli::sign::key_sha256(&key)?))
     }
 
+    fn presented(
+        &self,
+        certificate_pem: &str,
+        message: &[u8],
+        signature: &[u8],
+        now: i64,
+    ) -> Result<(String, String, String), String> {
+        let p = sdk_cli::sign::check_presented(&self.ca, certificate_pem, message, signature, now)?;
+        Ok((p.installation, p.serial, sdk_cli::sign::key_sha256(&p.key)?))
+    }
+
     fn issue(&self, csr: &str) -> Result<IssuedCert, String> {
         let days = sdk_cli::sign::days_or_default(&self.ca, self.days);
         let signed = sdk_cli::sign::sign(&self.ca, csr, days)?;

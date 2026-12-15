@@ -116,6 +116,49 @@ below), `400 invalid_csr`, `403 installation_revoked`, `404 token_unknown`,
 `409 token_used` (another key has the certificate), `410 token_expired`,
 `429 too_many_attempts` (20 refused tokens an hour per IP address).
 
+## POST /v1/renew
+
+The agent renews its own certificate at two thirds of its life (and on
+`qd renew --enrolment`), with a new key, proving it holds the current one:
+
+```json
+{"certificate": "-----BEGIN CERTIFICATE-----\n…", "csr": "-----BEGIN CERTIFICATE REQUEST-----\n…", "time": 1765792800, "signature": "MEUCIQ…"}
+```
+
+- `certificate`: the installation's current certificate (PEM).
+- `csr`: a request for the same installation (`OU = installation, CN =
+  <id>`) with a new P-256 key.
+- `time`: Unix seconds, within 5 minutes of the service's clock.
+- `signature`: base64 of the DER ECDSA-SHA256 signature, by the current
+  certificate's key, of the UTF-8 text
+
+  ```text
+  government-data enrolment renewal
+  <installation id>
+  <time>
+  <hex SHA-256 of the csr, trimmed>
+  ```
+
+  (lines joined by `\n`, no trailing newline), so a captured proof serves for
+  no other request.
+
+The service checks the certificate against the enrolment CA (its
+signature, issuer, validity, subject), the signature with the
+certificate's key, the serial in the installation's records (not
+revoked, nor the installation), and that the new key differs. `200` is
+`/v1/certificate`'s answer; the new certificate is recorded as a renewal of
+the presented serial (`qsdk installations show`). The same new key asks
+again → the same certificate (a retry). The old certificate stays valid
+until it ends or `qsdk revoke --serial` of it.
+
+Refusals: `400 invalid_request`, `400 clock`, `400 invalid_csr` (not a
+request, or for another installation), `400 same_key`, `403 invalid_proof`
+(not the CA's certificate, expired, or a signature that does not verify),
+`403 certificate_unknown`, `403 certificate_revoked`, `403
+installation_revoked`, `429 too_many_renewals` (3 in 30 days), `429
+too_many_attempts` (refused proofs count against the address as refused
+tokens do).
+
 ## The token's format
 
 `QDT-XXXX-XXXX-XXXX-XXXX-XXXX`: 20 characters of Crockford's base32 in
