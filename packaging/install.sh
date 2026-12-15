@@ -914,31 +914,41 @@ catch_up() {
 # The first administrator's link (step 9), before the agent's run that
 # provisions the modules: that run waits for a lake machine, which the
 # administrator joins and approves in Settings → Machines, so the link is
-# needed before it, not at the end. Only when the core runs (its internal
-# certificate issued, the next step provision or verify), once a run; a
-# failure here is not the install's: the end of the run asks again.
+# needed before it, not at the end. Only when the core runs, once a run; a
+# failure here is not the install's: the end of the run asks again. The
+# internal certificate issued and the next step provision or verify, the
+# core runs. A run resumed at prepared or start with the certificate already
+# issued (one cut during the start) goes through start, provision and the
+# lake wait in one agent run: the link is asked first when the core's API
+# already runs; when it does not, the agent's run starts it and step 9 at
+# the end of this run deals with the link. A fresh install reaches those steps before
+# the certificate, so its order is unchanged.
+# ADMIN_LINK_NOW: "printed" (a link shown above) or "chosen" (the
+# administrator had chosen the password: no link made).
 ADMIN_PRINTED="$VAR/updater/admin-link-printed"
 ADMIN_LINK_NOW=""
 early_admin_link() {
   [[ -n "${A[admin-email]:-}" && -z "$RESTORED" && -z "$ADMIN_LINK_NOW" ]] || return 0
+  [[ -s "$ETC/internal/certificate.pem" ]] || return 0
   case "$(install_step)" in
   provision | verify) ;;
+  prepared | start) [[ -n "$(pkg ps --status running --quiet api 2>/dev/null)" ]] || return 0 ;;
   *) return 0 ;;
   esac
-  [[ -s "$ETC/internal/certificate.pem" ]] || return 0
   local out
   # Held in this shell only, printed to this terminal: written to no file.
   if ! out="$(pkg exec -T api /usr/local/bin/server admin-access --email "${A[admin-email]}")"; then
     say "the administrator's link could not be made yet (see above): this run asks again once installed (or: sudo qd admin-link ${A[admin-email]})"
     return 0
   fi
-  ADMIN_LINK_NOW=yes
   : >"$ADMIN_PRINTED"
   say "the administrator's link to choose the password (core's server admin-access):"
   printf '%s\n' "$out"
   if [[ "$out" == *://* ]]; then
+    ADMIN_LINK_NOW=printed
     say "next: open that link and choose the password; sign in, open Settings → Machines, add a lake machine, run the join command it shows on that machine and approve the machine there. This install waits for it (up to 10 minutes) and goes on by itself; if the wait runs out, run this install again: it resumes, with a new link while the password is not chosen"
   else
+    ADMIN_LINK_NOW=chosen
     say "next: sign in, open Settings → Machines, add a lake machine, run the join command it shows on that machine and approve the machine there. This install waits for it (up to 10 minutes) and goes on by itself"
   fi
 }
@@ -1012,8 +1022,10 @@ fi
 
 if [[ -n "$RESTORED" ]]; then
   say "restored: the administrators are the copy's; no link made (qd admin-link ADDRESS makes one)"
-elif [[ -n "$ADMIN_LINK_NOW" ]]; then
+elif [[ "$ADMIN_LINK_NOW" == printed ]]; then
   say "the administrator's link was printed above, before the lake wait: none now (if it was lost, sudo qd admin-link ${A[admin-email]} --force makes a new one)"
+elif [[ "$ADMIN_LINK_NOW" == chosen ]]; then
+  say "the administrator already chose the password: no link now (if the password is lost, sudo qd admin-link ${A[admin-email]} --force makes a new link)"
 elif [[ -n "${A[admin-email]:-}" && -f "$ADMIN_PRINTED" && -z "${A[admin-link]:-}" ]]; then
   say "the administrator's link was printed by an earlier run: none now (--admin-link, or qd admin-link ${A[admin-email]}, prints a new one)"
 elif [[ -n "${A[admin-email]:-}" ]]; then

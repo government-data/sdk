@@ -54,6 +54,7 @@ case "$*" in
 *"--no-deps updater-certificate "*) echo pem >"$QD_TEST_ROOT/etc/quality-data/internal/certificate.pem" ;;
 *" exec -T api /usr/local/bin/server timezone set Not/AZone") echo "timezone: not a time zone" >&2; exit 1 ;;
 *" exec -T api /usr/local/bin/server timezone set "*) echo "${*##* }" ;;
+*" ps --status running --quiet api") [[ -n "${QD_TEST_API_DOWN:-}" ]] || echo 0123abcd ;;
 *" exec -T api /usr/local/bin/server admin-access "*)
   if [[ -n "${QD_TEST_CHOSEN:-}" ]]; then echo "the account already chose its password: --force issues a link to choose another"
   else printf 'choose the password at\nhttps://quality.example/activate#TOKEN\n'; fi ;;
@@ -473,6 +474,31 @@ QD_TEST_CHOSEN=1 run "${ARGS[@]}" --admin-email admin@example.com
 check "resumed after the password was chosen: no link, the next steps without it" bash -c \
   "test $rc = 0 && grep -q 'already chose its password' '$WORK/out' && ! grep -q 'activate#TOKEN' '$WORK/out' &&
    grep -q 'next: sign in, open Settings → Machines' '$WORK/out' && ! grep -q 'open that link' '$WORK/out'"
+check "  and the end says the password was chosen, not that a link was printed" bash -c \
+  "grep -q 'already chose the password: no link now.*sudo qd admin-link admin@example.com --force' '$WORK/out' &&
+   ! grep -q 'printed above' '$WORK/out'"
+
+# A run cut during the start, the internal certificate already issued: the
+# next agent run goes through start, provision and the lake wait at once.
+for at in start prepared; do
+  new_root "admin-cut-$at"
+  QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+  sed -i "s/\"provision\"/\"$at\"/" "$ROOT/var/lib/quality-data/updater/install.json"
+  : >"$WORK/log"
+  run "${ARGS[@]}" --admin-email admin@example.com
+  check "resumed at $at with the certificate and the core's API up: the link before the agent's run, once" bash -c \
+    "test $rc = 0 && test '$(with_link)' = 'server admin-access;agent --root $ROOT install;' &&
+     test \$(grep -c 'activate#TOKEN' '$WORK/out') = 1 && grep -q 'printed above' '$WORK/out'"
+done
+new_root admin-cut-down
+QD_TEST_PROVISION_FAIL=1 run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --admin-email admin@example.com
+sed -i 's/"provision"/"start"/' "$ROOT/var/lib/quality-data/updater/install.json"
+: >"$WORK/log"
+QD_TEST_API_DOWN=1 run "${ARGS[@]}" --admin-email admin@example.com
+check "resumed at start with the core's API down: no link asked, the end names the earlier run's" bash -c \
+  "test $rc = 0 && test '$(with_link)' = 'agent --root $ROOT install;' &&
+   ! grep -q 'activate#TOKEN' '$WORK/out' && ! grep -q 'printed above' '$WORK/out' &&
+   ! grep -q 'could not be made yet' '$WORK/out' && grep -q 'printed by an earlier run' '$WORK/out'"
 
 new_root admin-not-yet
 : >"$WORK/log"
