@@ -6,6 +6,7 @@
 //! qd config init OWNER/REPO [--replace]
 //! qd config apply ARCHIVE (--sha256 HEX | --sums SHA256SUMS) [--dry-run] [--yes]
 //! qd config status [--json]
+//! qd config seed --server SQLHOST [...]   (see [`super::seed`])
 //! ```
 
 use std::path::Path;
@@ -273,9 +274,12 @@ pub fn command(
     rest: &[String],
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Vec<String>, String> {
-    if let [action, ..] = rest {
+    if let [action, more @ ..] = rest {
         if action == "init" {
             return command_with(paths, None, rest, confirm);
+        }
+        if action == "seed" {
+            return super::seed::run(paths, more, confirm);
         }
     }
     let api = crate::update::client(paths)?;
@@ -324,7 +328,7 @@ pub fn command_with(
         }),
         _ => Err(
             "config needs init OWNER/REPO [--replace], apply ARCHIVE (--sha256 HEX | \
-                  --sums FILE) [--dry-run] [--yes], or status [--json]"
+                  --sums FILE) [--dry-run] [--yes], status [--json], or seed --server SQLHOST"
                 .into(),
         ),
     }

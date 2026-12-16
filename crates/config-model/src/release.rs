@@ -111,7 +111,8 @@ impl Release {
                 | Kind::Dashboards
                 | Kind::Source { .. }
                 | Kind::Campaign { .. }
-                | Kind::Schedule { .. } => {}
+                | Kind::Schedule { .. }
+                | Kind::Seed => {}
             }
         }
         for (dataset, file, body) in rules {
@@ -156,6 +157,16 @@ impl Release {
                 Ok(Kind::Schedule { name }) => Some((name, b.clone())),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// The seed's files (`seed/README.md`, `seed/steps/*.yaml`), by path:
+    /// carried for the config kit, never sent to the core.
+    pub fn seed(&self) -> Vec<(&str, &str)> {
+        self.files
+            .iter()
+            .filter(|(p, _)| matches!(classify(p), Ok(Kind::Seed)))
+            .map(|(p, b)| (p.as_str(), b.as_str()))
             .collect()
     }
 

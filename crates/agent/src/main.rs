@@ -48,7 +48,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
         enrol_url: None,
     };
     while let Some(arg) = args.next() {
-        // `config init|apply|status` take their own options.
+        // `config init|apply|status|seed` take their own options.
         if matches!(a.command.as_deref(), Some("config" | "backup" | "origin"))
             && !matches!(arg.as_str(), "-h" | "--help")
         {
@@ -438,7 +438,7 @@ fn enrol(paths: &Paths, installation: Option<&str>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `config init|apply|status`: an entity's configuration release
+/// `config init|apply|status|seed`: an entity's configuration release
 /// (decision 0024), applied by this agent.
 fn configuration(paths: &Paths, rest: &[String]) -> ExitCode {
     let mut confirm = |question: &str| {

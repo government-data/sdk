@@ -2,8 +2,10 @@
 //! configuration release, built by its CI on a tag, never by AWS.
 //!
 //! From a clean checkout whose `HEAD` is tagged `v<version.txt>`, the files
-//! git tracks under `catalog/` and the dashboards' export under
-//! `superset/export/` (packed as `dashboards/`) are checked (the allowlist,
+//! git tracks under `catalog/`, the dashboards' export under
+//! `superset/export/` (packed as `dashboards/`) and the seed's notes and
+//! steps (`seed/README.md`, `seed/steps/*.yaml`: what `gd-config seed
+//! --release` sows; anything else under `seed/` stays out) are checked (the allowlist,
 //! the sizes, the secret checks), described in `configuration.yaml` and
 //! written as `configuration-<version>.tar.gz`, deterministic: sorted
 //! entries, a fixed time, owner 0, mode 0644, no link. `SHA256SUMS` beside
@@ -28,6 +30,18 @@ pub const MTIME: u64 = 946_684_800;
 /// The folder of the dashboards' export in the repository, packed as
 /// `dashboards/`.
 pub const EXPORT: &str = "superset/export/";
+
+/// The seed's folder in the repository: only its notes and steps ship
+/// ([`is_seed`]); a generator or data beside them stays out.
+pub const SEED: &str = "seed";
+
+/// `seed/README.md` or `seed/steps/<step>.yaml`.
+fn is_seed(path: &str) -> bool {
+    path == "seed/README.md"
+        || path
+            .strip_prefix("seed/steps/")
+            .is_some_and(|f| !f.contains('/') && f.ends_with(".yaml"))
+}
 
 /// What to pack.
 #[derive(Debug, Clone)]
@@ -123,16 +137,20 @@ pub fn write(packed: &Packed, out: &Path) -> Result<(PathBuf, PathBuf), String> 
 }
 
 /// The release's files, by their path in the package: what git tracks
-/// (and, with `check`, would add) under `catalog/` and the export.
+/// (and, with `check`, would add) under `catalog/`, the export and the
+/// seed's notes and steps.
 fn collect(repo: &Path, check: bool) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut list = vec!["ls-files", "-z", "--cached"];
     if check {
         list.extend(["--others", "--exclude-standard"]);
     }
-    list.extend(["--", "catalog", EXPORT.trim_end_matches('/')]);
+    list.extend(["--", "catalog", EXPORT.trim_end_matches('/'), SEED]);
     let listed = git_raw(repo, &list)?;
     let mut files = BTreeMap::new();
     for path in listed.split('\0').filter(|p| !p.is_empty()) {
+        if path.starts_with("seed/") && !is_seed(path) {
+            continue;
+        }
         let source = repo.join(path);
         let meta =
             std::fs::symlink_metadata(&source).map_err(|e| format!("{}: {e}", source.display()))?;

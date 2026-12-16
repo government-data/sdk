@@ -49,13 +49,16 @@ variable "modules" {
 
 variable "tool_images" {
   description = <<-EOT
-    Third-party images the installation's agent itself runs, mirrored by
-    digest (decision 0003): one ECR repository each, named
-    <project>/tools/<image>. `busybox` empties a module's volume before its
-    backup is restored into it, whatever the module's own image holds.
+    The images the installation's agent itself runs, pinned by digest in
+    the agent (decision 0003): one ECR repository each, named
+    <project>/tools/<image>. `busybox` (third-party, mirrored with
+    tools/mirror-image.sh) empties a module's volume before its backup is
+    restored into it, whatever the module's own image holds. `config-kit`
+    (ours, pushed with tools/config-kit/image.sh push) is what `qd config
+    seed` runs on the master.
   EOT
   type        = list(string)
-  default     = ["busybox"]
+  default     = ["busybox", "config-kit"]
 }
 
 variable "versions_per_repository" {
