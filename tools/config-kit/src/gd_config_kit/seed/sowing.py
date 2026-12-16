@@ -49,6 +49,11 @@ def confirm(a, question: str) -> None:
     """Goes on with a yes (or --yes); else stops, nothing changed."""
     if a.yes:
         return
+    link = getattr(a, "link", None)
+    if link is not None:
+        if not link.ask(question):
+            sys.exit("sow: nothing changed")
+        return
     if not sys.stdin.isatty():
         sys.exit(f"sow: {question} Run it again with --yes to go on.")
     if input(f"{question} [y/N] ").strip().lower() not in ("y", "yes", "s", "si", "sí"):
@@ -76,10 +81,12 @@ def sow(a, steps: list[Step], server: mssql.Server, keys: dict, source: str, fie
     home = a.into or fields.get("database") or "master"
     if a.into:
         into(steps, a.into)
-    say(f"SQL Server {server.version()}; {len(steps)} step(s) in the repository, release {release}")
-    p = Platform(a.platform, a.ca_file or True)
+    where = "the release" if getattr(a, "release", None) else "the repository"
+    say(f"SQL Server {server.version()}; {len(steps)} step(s) in {where}, release {release}")
+    p = Platform(a.platform, a.ca_file or True, link=getattr(a, "link", None))
     try:
-        p.sign_in(a.email, keys["platform_password"])
+        if p.link is None:
+            p.sign_in(a.email, keys["platform_password"])
         current = p.source(source)
         history = p.seed(source)
     except PlatformError as e:

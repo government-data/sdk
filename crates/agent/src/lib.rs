@@ -13,6 +13,7 @@ pub mod code;
 pub mod command;
 pub mod compose;
 pub mod config;
+pub mod config_kit;
 pub mod configuration;
 pub mod credentials;
 pub mod doctor;

@@ -7,7 +7,7 @@ pack` packs and `qd config apply` applies), the same for every entity:
 | --- | --- | --- |
 | `gd-config key-fields` | `key-fields.yaml` | the governed roles (`drift`, `outlier_amount`, `dimension`, `document_type`, `document_number`, `display_name`) of the fields in `catalog/datasets/*.yaml`, line by line (comments, order and style kept) |
 | `gd-config sfc-matrix` | `sfc-matrix.yaml` | the `measures:` section of `catalog/rules/<dataset>/reglas_globales.yaml` of each dataset the matrix names (the rest of the file kept) |
-| `gd-config seed` | `seed/steps/NNNN-name.yaml`, `catalog/datasets/`, `catalog/sources/` | `--check`: nothing (the steps against the mappings, no server); otherwise sows the steps' structure (never rows) into a SQL Server and records each step in the platform (quality decision 0110) |
+| `gd-config seed` | `seed/steps/NNNN-name.yaml`, `catalog/datasets/`, `catalog/sources/` of the repository, or of a configuration release (`--release FILE --sums FILE`) | `--check`: nothing (the steps against the mappings, no server); otherwise sows the steps' structure (never rows) into a SQL Server and records each step in the platform (quality decision 0110) |
 
 The entity's files (its steps and YAMLs, its catalog) stay in its own
 repository; nothing here names an entity. Every command works on the
@@ -42,6 +42,8 @@ gd-config sfc-matrix [--check] [--repo DIR] [--written-by NAME]
 gd-config seed --check [--repo DIR] [--steps DIR] [--datasets DIR] [--source NAME]
 gd-config seed --server SQLHOST --platform https://DOMAIN --email ADMIN --reader qd_reader [--dry-run]
 gd-config seed --server SQLHOST --platform https://DOMAIN --email ADMIN --undo --to 1
+gd-config seed --release configuration-X.tar.gz --sums SHA256SUMS --check
+gd-config seed --release configuration-X.tar.gz --sums SHA256SUMS --server SQLHOST --platform https://DOMAIN --email ADMIN --reader qd_reader
 ```
 
 - `key-fields`: a dataset missing from `key-fields.yaml` is an error
@@ -54,11 +56,37 @@ gd-config seed --server SQLHOST --platform https://DOMAIN --email ADMIN --undo -
   first line says which tool wrote it (`--written-by`, default
   `gd-config sfc-matrix`).
 - `seed`: every option and the steps' format are in `gd-config seed
-  --help` and the entity template's `seed/README.md`. Passwords are asked
+  --help` and the entity template's `seed/README.md`. `--release` with
+  `--sums` sows from a configuration release (`qsdk config pack` packs
+  `seed/README.md` and `seed/steps/*.yaml` beside the catalog, from sdk
+  v1.4.4): the archive is checked against its line in `SHA256SUMS` and
+  every file against `configuration.yaml` before anything is read, then
+  unpacked into a private folder removed at the end; the platform's seed
+  history records the release's version and tag. Passwords are asked
   without showing them or read from `--credentials-file` (mode 0600). It
   prints step ids and tables, never a password or a session. Sow only into
   a server of its own (a demonstration or test installation, or an empty
   server the entity prepares), never a production server.
+
+## On an installation: `qd config seed`
+
+An installation does not need this kit, a clone or an account: on the
+master, `sudo qd config seed --server SQLHOST` sows the applied
+configuration release's seed. The agent runs this kit's image
+(`Dockerfile`, built reproducibly by `image.sh`; its digest is pinned in
+the agent, `crates/agent/src/config_kit.rs`, and CI checks it) as
+`gd-config seed --agent --release … --sums …`: the platform's calls come
+over the container's standard output and the agent makes them with its
+certificate (quality's `/updater/v1/seed` routes); the passwords it asked
+come on the first line of standard input. After a change to the kit's
+sources or `requirements.lock`, run `image.sh digest` and set
+`CONFIG_KIT_DIGEST`; at release, `image.sh push <registry>` puts the image
+in the origin's registry (`<project>/tools/config-kit`).
+
+`requirements.lock` (hashes, wheels only) is the image's; regenerate it
+with `uv pip compile pyproject.toml --generate-hashes --python-version
+3.12 --python-platform x86_64-manylinux_2_28 --no-header -o
+requirements.lock`.
 
 ## A new entity
 

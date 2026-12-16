@@ -77,7 +77,7 @@ jobs:
 
   config-kit:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,3 +92,10 @@ jobs:
           "$RUNNER_TEMP/kit/bin/pip" install --quiet .
           "$RUNNER_TEMP/kit/bin/gd-config" --help >/dev/null
           "$RUNNER_TEMP/kit/bin/python" -m unittest discover -s tests
+      - run: shellcheck tools/config-kit/image.sh
+      # The kit's image (`qd config seed` runs it) built reproducibly from
+      # this commit: its digest must be the one the agent pins
+      # (crates/agent/src/config_kit.rs). A change to the kit's sources or
+      # its lock changes it: run `tools/config-kit/image.sh digest` and
+      # set CONFIG_KIT_DIGEST.
+      - run: tools/config-kit/image.sh check

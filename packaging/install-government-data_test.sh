@@ -236,9 +236,12 @@ check "flags: waits for the code (exit 11)" test "$rc" = 11
 check "flags: says --verification-code" said "--verification-code"
 run --verification-code 111111
 check "flags: a wrong code (exit 11)" test "$rc" = 11
+check "flags: a wrong code says how to get a new one" said "--verification-code r for a new code"
+run --verification-code r
+check "flags: r sends a new code (exit 11)" test "$rc" = 11
+check "flags: r registers again" test "$(count '/v1/register' "$WORK/log")" = 2
 run --verification-code "222 222"
 check "flags: the right code installs" test "$rc" = 0
-check "flags: registered once" test "$(count '/v1/register' "$WORK/log")" = 1
 check "flags: Docker found, not installed" test "$(count '--install-docker' "$WORK/log")" = 0
 
 # --- the code path (an installer with no enrolment service) ---------------------------
