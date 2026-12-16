@@ -11,7 +11,13 @@
 //! catalog/schedules/<name>.yaml          (made once on main)
 //! dashboards/metadata.yaml
 //! dashboards/{dashboards,charts,datasets}/<file>.yaml
+//! seed/README.md                         (the seed's notes)
+//! seed/steps/<NNNN-name>.yaml            (the seed's steps)
 //! ```
+//!
+//! The seed (quality decision 0110) travels with the release so whoever
+//! has only the release files sows it (`gd-config seed --release`); the
+//! agent applies none of it.
 //!
 //! No `dashboards/databases/`: the entity's dashboards name the module's
 //! connection by its UUID, never a database of their own.
@@ -43,6 +49,9 @@ pub enum Kind {
     /// A schedule, `catalog/schedules/<name>.yaml`, made once the release is
     /// on `main` (decision 0025, point 5).
     Schedule { name: String },
+    /// The seed's notes or one of its steps, `seed/README.md` or
+    /// `seed/steps/<step>.yaml`: read by the config kit, never applied.
+    Seed,
 }
 
 /// What `path` is, or why it is not allowed.
@@ -56,6 +65,9 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
         return Err(refuse(
             "each part a name of letters, digits, '_', '-' or '.'",
         ));
+    }
+    if parts.as_slice() == ["seed", "README.md"] {
+        return Ok(Kind::Seed);
     }
     let last = parts[parts.len() - 1];
     let Some(stem) = last.strip_suffix(".yaml") else {
@@ -84,9 +96,10 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
             "a database definition: the dashboards use the module's connection",
         )),
         ["dashboards", "dashboards" | "charts" | "datasets", _] => Ok(Kind::Dashboards),
+        ["seed", "steps", _] => Ok(Kind::Seed),
         _ => Err(refuse(
             "outside catalog/datasets, catalog/rules/<dataset>, catalog/sources, catalog/campaigns, \
-             catalog/schedules and dashboards",
+             catalog/schedules, dashboards and seed/steps",
         )),
     }
 }

@@ -64,6 +64,9 @@ fn fixture(name: &str) -> PathBuf {
     put(&dir, "superset/export/datasets/a.yaml", "table_name: a\n");
     put(&dir, "superset/build_bundle.py", "print('a tool')\n");
     put(&dir, "seed/generate.py", "print('synthetic')\n");
+    put(&dir, "seed/README.md", "# Seed\n");
+    put(&dir, "seed/steps/0001-base.yaml", "description: tables\n");
+    put(&dir, "seed/steps/notes.txt", "not a step\n");
     put(&dir, "scripts/import_catalog.sh", "echo dev only\n");
     commit_and_tag(&dir, "v0.1.0");
     dir
@@ -103,7 +106,7 @@ fn members(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
-fn a_tag_packs_the_catalog_and_the_dashboards_only() {
+fn a_tag_packs_the_catalog_the_dashboards_and_the_seed_only() {
     let dir = fixture("whole");
     let packed = pack(&request(&dir)).unwrap();
     assert_eq!(packed.name, "configuration-0.1.0.tar.gz");
@@ -121,6 +124,8 @@ fn a_tag_packs_the_catalog_and_the_dashboards_only() {
             "dashboards/dashboards/a.yaml",
             "dashboards/datasets/a.yaml",
             "dashboards/metadata.yaml",
+            "seed/README.md",
+            "seed/steps/0001-base.yaml",
         ]
     );
     // What the agent checks verifies.
@@ -134,6 +139,14 @@ fn a_tag_packs_the_catalog_and_the_dashboards_only() {
     .unwrap();
     assert_eq!(release.manifest.source_tag, "v0.1.0");
     assert_eq!(release.manifest.source_commit.len(), 40);
+    // The seed is listed with its hash, and no part of what is applied.
+    assert!(release
+        .manifest
+        .files
+        .iter()
+        .any(|f| f.path == "seed/steps/0001-base.yaml"));
+    assert_eq!(release.seed().len(), 2);
+    assert_eq!(release.catalog().unwrap().len(), 2);
     let (archive, sums) = write(&packed, &dir.join("out")).unwrap();
     assert_eq!(std::fs::read(archive).unwrap(), packed.bytes);
     assert_eq!(

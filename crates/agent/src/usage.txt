@@ -46,6 +46,19 @@ commands:
             is, its tag and commit, who applied it, main's commit and how
             many dashboards' objects were imported into which module;
             --json prints the whole state as JSON
+  config seed --server SQLHOST [--port N] [--sql-user LOGIN] [--reader LOGIN]
+              [--source-host HOST] [--until NNNN] [--undo [--to NNNN]]
+              [--rebuild] [--dry-run] [--yes] [--credentials-file FILE]
+            sow the applied configuration release's seed (quality decision
+            0110) into a SQL Server of its own: the databases and empty
+            tables its mappings read, a read-only login (--reader, default
+            qd_reader) and the declared source saved with them; never rows.
+            Asks the SQL login's password (sa by default) and the reader's,
+            unechoed (or reads sql_password= and reader_password= from a
+            0600 --credentials-file). Runs the config kit's image on this
+            machine; the platform's calls are the agent's (no account).
+            --source-host: the address the platform's machines reach the
+            server at (default --server)
   admin-link EMAIL [--force]
             the administrator's one-time link to choose a password, from
             the running core (the first administrator, or a person locked

@@ -31,6 +31,28 @@ fn a_whole_release_verifies_and_groups_its_catalog() {
 }
 
 #[test]
+fn the_seed_travels_but_is_no_part_of_the_catalog() {
+    let mut files = common::files();
+    let with_seed = {
+        let mut f = files.clone();
+        f.insert("seed/README.md".into(), b"# Seed\n".to_vec());
+        f.insert(
+            "seed/steps/0001-base.yaml".into(),
+            b"description: tables\nsteps: []\n".to_vec(),
+        );
+        f
+    };
+    let release = verify(common::archive(with_seed)).unwrap();
+    let seed: Vec<&str> = release.seed().iter().map(|(p, _)| *p).collect();
+    assert_eq!(seed, ["seed/README.md", "seed/steps/0001-base.yaml"]);
+    let without = verify(common::archive(std::mem::take(&mut files))).unwrap();
+    assert_eq!(release.catalog().unwrap(), without.catalog().unwrap());
+    assert_eq!(release.sources(), without.sources());
+    assert_eq!(release.dashboards(), without.dashboards());
+    assert!(without.seed().is_empty());
+}
+
+#[test]
 fn a_release_from_another_repository_is_refused() {
     let e = Expected {
         repository: Some("example-org/other-config".into()),

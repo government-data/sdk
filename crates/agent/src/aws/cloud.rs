@@ -81,6 +81,21 @@ impl OriginCloud {
         })
     }
 
+    /// `image`, one the agent itself runs (the config kit's, for `qd config
+    /// seed`), pulled now with a credential asked now; it must be in the
+    /// origin's registry and pinned by digest, as a version's images.
+    pub fn pull_tool(&self, image: &str) -> Result<(), String> {
+        let auth = self.credential()?;
+        let ours = image
+            .strip_prefix(auth.registry.trim_end_matches('/'))
+            .is_some_and(|rest| rest.starts_with('/'));
+        if !ours {
+            return Err(format!("{image} is not in the installation's registry"));
+        }
+        crate::config::check_pinned(image).map_err(|why| format!("{image}: {why}"))?;
+        self.puller.pull(&auth, &[image.to_string()])
+    }
+
     /// The registry's credential as an offer carries it.
     fn registry_of(&self) -> Result<(String, String, String), CloudError> {
         let c = self.images.credential().map_err(registry)?;

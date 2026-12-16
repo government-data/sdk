@@ -55,6 +55,28 @@ fn the_catalog_and_the_dashboards_are_allowed() {
 }
 
 #[test]
+fn the_seed_steps_and_its_notes_are_allowed() {
+    for p in [
+        "seed/README.md",
+        "seed/steps/0001-base.yaml",
+        "seed/steps/0002_wider.yaml",
+    ] {
+        assert_eq!(classify(p).unwrap(), Kind::Seed, "{p}");
+    }
+    for p in [
+        "seed/generate.py",
+        "seed/steps/0001-base.sql",
+        "seed/steps/sub/0001-base.yaml",
+        "seed/README.yaml",
+        "seed/data.yaml",
+        "seed/steps/README.md",
+        "seed/steps/.hidden.yaml",
+    ] {
+        refused(p);
+    }
+}
+
+#[test]
 fn a_database_definition_is_refused() {
     assert!(refused("dashboards/databases/Quality_results.yaml").contains("database"));
 }

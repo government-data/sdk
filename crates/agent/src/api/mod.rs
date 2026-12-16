@@ -22,6 +22,7 @@
 //! | `PUT`/`GET /updater/v1/configuration…` | an entity's configuration release ([`configuration`], decision 0024) |
 //! | `GET`/`POST /updater/v1/machines/renew` | every machine's certificate renewed now ([`crate::renew_all`], `qd renew`) |
 //! | `GET /updater/v1/lake/drbd` | the master's part of the lake's DRBD ([`crate::lake_tiebreaker`], core decision 0109) |
+//! | `…/updater/v1/seed/quality/sources…` | the seed's calls of `qd config seed` ([`crate::configuration::seed`]), on the catalog's module |
 
 use std::time::Duration;
 
@@ -135,6 +136,42 @@ impl UpdaterApi {
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         let url = format!("{}{PREFIX}{path}", self.base);
         self.send_json(method, &url, &format!("{method} {PREFIX}{path}"), body)
+    }
+
+    /// One call to `rest` (path and query) under a module's `at`, its
+    /// status and JSON answer as they came, whatever the status: the
+    /// seed's calls, which the config kit reads by status. Neither body is
+    /// logged.
+    pub(crate) fn module_answer(
+        &self,
+        at: &ModuleAt,
+        method: &str,
+        rest: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        let root = self.base.strip_suffix("/api").unwrap_or(&self.base);
+        let url = format!("{root}/modules/{}{}{rest}", at.module, at.path);
+        let mut request = Request::new(method, &url);
+        request
+            .headers
+            .push(("accept".into(), "application/json".into()));
+        if let Some(body) = body {
+            request
+                .headers
+                .push(("content-type".into(), "application/json".into()));
+            request.body = body.to_string().into_bytes();
+        }
+        let r = self.transport.send(request).map_err(|e| {
+            let path = rest.split('?').next().unwrap_or(rest);
+            format!(
+                "{method} {}{path} of {}: {NO_ANSWER}: {e}",
+                at.path, at.module
+            )
+        })?;
+        Ok((
+            r.status,
+            serde_json::from_slice(&r.body).unwrap_or(Value::Null),
+        ))
     }
 
     /// One call to `rest` under a module's `at` on its internal route

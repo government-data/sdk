@@ -15,6 +15,15 @@ server come from the sdk's tools/dev/seed-data, not from here.
     gd-config seed --server HOST --platform https://DOMAIN --email ADMIN --reader qd_reader
     gd-config seed --server HOST --platform https://DOMAIN --email ADMIN --undo --to 1
     gd-config seed --check
+    gd-config seed --release configuration-X.tar.gz --sums SHA256SUMS --server HOST ...
+
+From a clone of the configuration repository (its authors), or from the
+configuration's release (--release with --sums: the archive and the
+SHA256SUMS whoever publishes the configuration hands, checked before
+anything is read; its seed/, catalog/datasets/ and catalog/sources/ are
+what is sown). On an installation, `sudo qd config seed --server HOST`
+runs this from the applied release, through the agent (--agent), with no
+platform account.
 
 Passwords are asked without showing them (the SQL login's, the reader's,
 the platform account's), or read from --credentials-file (KEY=value lines,
@@ -52,7 +61,6 @@ def stop(text: str) -> None:
 
 
 def args(argv: list[str] | None = None, prog: str | None = None) -> argparse.Namespace:
-    global ROOT
     p = argparse.ArgumentParser(prog=prog, description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--repo", type=Path, default=Path("."),
@@ -86,20 +94,46 @@ def args(argv: list[str] | None = None, prog: str | None = None) -> argparse.Nam
     p.add_argument("--datasets", type=Path,
                    help="the mappings --check compares the steps with (default catalog/datasets of "
                    "--repo)")
+    p.add_argument("--release", type=Path, metavar="FILE",
+                   help="sow from this configuration release (configuration-X.tar.gz), not a clone")
+    p.add_argument("--sums", type=Path, metavar="FILE",
+                   help="with --release: the SHA256SUMS that names it (checked before anything)")
+    p.add_argument("--agent", action="store_true",
+                   help="run by the installation's agent (qd config seed): the platform's calls and "
+                   "the passwords over standard input and output")
     p.add_argument("--yes", action="store_true", help="change a source that read another server")
     p.add_argument("--dry-run", action="store_true", help="say what it would do, change nothing")
     p.add_argument("--check", action="store_true",
                    help="check the steps against the mappings and print their hashes (no server)")
     a = p.parse_args(argv)
-    ROOT = a.repo
-    if a.steps is None:
-        a.steps = ROOT / "seed" / "steps"
-    if a.datasets is None:
-        a.datasets = ROOT / "catalog" / "datasets"
+    if a.release is not None or a.sums is not None:
+        if a.release is None or a.sums is None:
+            p.error("--release and --sums go together")
+        given = [o for o, v in (("--repo", a.repo != Path(".")), ("--steps", a.steps),
+                                ("--datasets", a.datasets)) if v]
+        if given:
+            p.error(f"{', '.join(given)}: the release has its own seed and mappings")
+    if a.agent and a.with_sqlserver:
+        p.error("--with-sqlserver: the agent sows into a server of its own, not a container")
+    a.link = None
+    use(a, a.repo)
     return a
 
 
+def use(a: argparse.Namespace, root: Path) -> None:
+    """Reads the seed, the mappings and the sources under `root`: the
+    repository, or the unpacked release."""
+    global ROOT
+    ROOT = root
+    if a.steps is None or a.release is not None:
+        a.steps = ROOT / "seed" / "steps"
+    if a.datasets is None or a.release is not None:
+        a.datasets = ROOT / "catalog" / "datasets"
+
+
 def secrets(a: argparse.Namespace) -> dict[str, str]:
+    if a.link is not None:
+        return agent_secrets(a)
     found: dict[str, str] = {}
     if a.credentials_file:
         path = Path(a.credentials_file).expanduser()
@@ -118,6 +152,21 @@ def secrets(a: argparse.Namespace) -> dict[str, str]:
             if not sys.stdin.isatty():
                 stop(f"no {key}: give it in --credentials-file")
             found[key] = getpass.getpass(prompt)
+    return found
+
+
+def agent_secrets(a: argparse.Namespace) -> dict[str, str]:
+    """The passwords the agent asked the person and handed first."""
+    from .platform_api import PlatformError  # noqa: PLC0415
+
+    try:
+        found = a.link.secrets()
+    except PlatformError as e:
+        stop(str(e))
+    needed = ["sql_password"] + (["reader_password"] if a.reader else [])
+    missing = [k for k in needed if not found.get(k)]
+    if missing:
+        stop(f"the agent handed no {', '.join(missing)}")
     return found
 
 
@@ -144,7 +193,9 @@ def declared(a: argparse.Namespace) -> tuple[str, dict]:
     return name, dict(decl.get("fields") or {})
 
 
-def release() -> str:
+def release(a: argparse.Namespace | None = None) -> str:
+    if a is not None and getattr(a, "opened", None) is not None:
+        return a.opened.label()
     version = (ROOT / "version.txt").read_text().strip() if (ROOT / "version.txt").exists() else "?"
     try:
         commit = subprocess.run(["git", "-C", str(ROOT), "describe", "--tags", "--always", "--dirty"],
@@ -185,6 +236,30 @@ def connect(a, host, port, password):
 
 def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     a = args(argv, prog)
+    if a.agent:
+        from .agent_link import AgentLink, protocol_streams  # noqa: PLC0415
+
+        a.link = AgentLink(*protocol_streams())
+    a.opened = None
+    if a.release is None:
+        return seed(a)
+    import tempfile  # noqa: PLC0415
+
+    from .release import ReleaseError, open_release  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory(prefix="gd-seed-") as tmp:
+        try:
+            a.opened = open_release(a.release, a.sums, Path(tmp))
+        except ReleaseError as e:
+            stop(str(e))
+        use(a, a.opened.root)
+        say(f"configuration {a.opened.version} ({a.opened.repository}, {a.opened.source_tag}): "
+            f"{a.release.name} checked against {a.sums.name}")
+        seed(a)
+
+
+def seed(a: argparse.Namespace) -> None:
+    """The seed of `a`'s repository or release: checked, or sown."""
     try:
         steps = load_steps(a.steps)
     except StepError as e:
@@ -203,7 +278,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     from .sowing import sow  # noqa: PLC0415
 
     for need in ("platform", "email"):
-        if not getattr(a, need):
+        if a.link is None and not getattr(a, need):
             stop(f"--{need} is needed: the platform keeps the seed's history")
     if not a.server and not a.with_sqlserver:
         stop("--server is needed (or --with-sqlserver)")
@@ -219,7 +294,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
         start_sqlserver(a, port, keys["sql_password"])
     server = connect(a, host, port, keys["sql_password"])
     try:
-        sow(a, steps, server, keys, source, fields, platform_host, port, release())
+        sow(a, steps, server, keys, source, fields, platform_host, port, release(a))
     except (PlanError, StepError, RuntimeError) as e:
         stop(str(e))
     except Exception as e:  # noqa: BLE001 (SQL Server's errors: their message names objects)

@@ -26,6 +26,8 @@ use crate::api::configuration::{Answer, DatasetBody, Overview, RulesFile, Submis
 pub mod archive;
 pub mod cli;
 pub mod files;
+pub mod seed;
+pub mod seed_link;
 pub mod state;
 
 use state::{ConfigPhase, ConfigState, Current, Dashboards};
