@@ -14,6 +14,8 @@ struct Fake {
     /// A package whose SHA-256 does not match.
     damaged: Option<&'static str>,
     rejected: bool,
+    /// The index read refused (403) this many times before it is let through.
+    denied: Cell<u32>,
     certificate: Cell<bool>,
     /// A `updater/v1` call government-data does not answer, and how many
     /// times before it answers.
@@ -70,6 +72,12 @@ impl Installer for Fake {
         self.call("choose", v).map_err(CloudError::Network)?;
         if self.rejected {
             return Err(CloudError::Rejected("the index does not verify".into()));
+        }
+        if self.denied.get() > 0 {
+            self.denied.set(self.denied.get() - 1);
+            return Err(CloudError::Rejected(
+                "GET s3://releases/index/stable.json: 403 AccessDenied".into(),
+            ));
         }
         let module = Module {
             version: v.into(),
@@ -362,6 +370,48 @@ fn an_index_that_does_not_verify_starts_nothing() {
         "{err}"
     );
     assert_eq!(fake.calls(), ["choose 1.0.0"]);
+    assert!(!files.progress.exists() && !files.installed.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_index_refused_right_after_enrolment_is_asked_again() {
+    let (fake, files, dir) = setup("denied-once");
+    fake.denied.set(2);
+    install(&fake, &files, None).unwrap();
+    let calls = fake.calls();
+    assert_eq!(
+        calls[..5],
+        [
+            "choose 1.0.0",
+            "wait 10",
+            "choose 1.0.0",
+            "wait 10",
+            "choose 1.0.0"
+        ]
+    );
+    assert!(files.installed.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_index_refused_for_good_stops_after_the_wait() {
+    let (fake, files, dir) = setup("denied");
+    fake.denied.set(u32::MAX);
+    let err = install(&fake, &files, None).unwrap_err();
+    assert!(
+        err.contains("the install stopped at choose") && err.contains("403"),
+        "{err}"
+    );
+    let waits = fake
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("wait"))
+        .count();
+    assert_eq!(
+        waits as u64,
+        DENIED_WITHIN.as_secs() / DENIED_EVERY.as_secs()
+    );
     assert!(!files.progress.exists() && !files.installed.exists());
     let _ = std::fs::remove_dir_all(dir);
 }

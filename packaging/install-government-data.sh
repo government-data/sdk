@@ -18,6 +18,7 @@
 #   --email ADDRESS           the contact e-mail the 6-digit code goes to
 #   --domain NAME             the address people type (data.entity.org)
 #   --verification-code N     the 6-digit code that e-mail carried
+#                             (r: a new code is sent, then it stops: exit 11)
 #   --admin-email ADDRESS     the first administrator (default: --email)
 #   --machine-name NAME       this server's machine name (default: hostname -f)
 #   --timezone ZONE           the platform's time zone (default: this server's)
@@ -316,7 +317,10 @@ enrol() { # the token for install.sh, from a registration and its e-mailed code
     if [[ "${verification,,}" == r ]]; then rm -f "$BASE/registration"; verification=""; continue; fi
     is_code6 "$verification" >/dev/null || die "--verification-code: the code is 6 digits"
     if ! enrol_verify "$verification"; then
-      [[ -n "$interactive" ]] || exit 11
+      [[ -n "$interactive" ]] || {
+        say "run again with --verification-code NNNNNN, or --verification-code r for a new code"
+        exit 11
+      }
       verification=""
     fi
   done
