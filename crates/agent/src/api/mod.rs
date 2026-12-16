@@ -190,6 +190,37 @@ impl UpdaterApi {
         self.send_json(method, &url, &what, body)
     }
 
+    /// As [`Self::call_module`], with any answer's status and JSON (`Null`
+    /// when it has none); `Err` only when the module did not answer.
+    pub(crate) fn call_module_answer(
+        &self,
+        at: &ModuleAt,
+        method: &str,
+        rest: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        let root = self.base.strip_suffix("/api").unwrap_or(&self.base);
+        let url = format!("{root}/modules/{}{}{rest}", at.module, at.path);
+        let mut request = Request::new(method, &url);
+        request
+            .headers
+            .push(("accept".into(), "application/json".into()));
+        if let Some(body) = body {
+            request
+                .headers
+                .push(("content-type".into(), "application/json".into()));
+            request.body = body.to_string().into_bytes();
+        }
+        let r = self.transport.send(request).map_err(|e| {
+            format!(
+                "{method} {}{rest} of {}: {NO_ANSWER}: {e}",
+                at.path, at.module
+            )
+        })?;
+        let answer: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+        Ok((r.status, answer))
+    }
+
     fn send_json(
         &self,
         method: &str,

@@ -25,6 +25,7 @@ use crate::api::configuration::{Answer, DatasetBody, Overview, RulesFile, Submis
 
 pub mod archive;
 pub mod cli;
+pub mod decide;
 pub mod files;
 pub mod seed;
 pub mod seed_link;

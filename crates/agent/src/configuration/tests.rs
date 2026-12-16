@@ -162,6 +162,7 @@ impl ConfigHost for Fake {
                     version: version.into(),
                     sha256: sha256.into(),
                     state: st.clone(),
+                    datasets: Vec::new(),
                     main_commit: (st == "applied").then(|| "c0ffee".into()),
                     reason: None,
                     conflicts: Vec::new(),
