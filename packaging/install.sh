@@ -930,7 +930,7 @@ first_start() {
     say "ca-init"
     docker run --rm --user "$APP_UID:$APP_UID" --network none -v "$MOD/ca:/run/qd-ca" \
       --entrypoint /usr/local/bin/server "$image" \
-      ca-init --name "${A[installation]}" --cert /run/qd-ca/ca.crt --key /run/qd-ca/ca.key
+      ca-init --name "${A[installation]}" --cert /run/qd-ca/ca.crt --key /run/qd-ca/ca.key >/dev/null
   fi
   web_certificate
   # Done once PostgreSQL's machine certificate is there.

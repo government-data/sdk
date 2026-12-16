@@ -120,6 +120,12 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 /// The wait between two tries of a call government-data did not answer.
 pub const ANSWER_EVERY: Duration = Duration::from_secs(5);
 
+/// How long the first index read is tried again while the release origin
+/// refuses it (403), [`DENIED_EVERY`] apart: see [`choose`].
+pub const DENIED_WITHIN: Duration = Duration::from_secs(120);
+/// See [`DENIED_WITHIN`].
+pub const DENIED_EVERY: Duration = Duration::from_secs(10);
+
 /// How long `install` waits for a lake machine to be approved before it
 /// pauses ([`Done::WaitingForLake`]).
 pub const LAKE_WAIT: Duration = Duration::from_secs(60 * 60);
@@ -172,9 +178,7 @@ pub fn install(i: &dyn Installer, files: &Files, version: Option<&str>) -> Resul
             ));
         }
         None => {
-            let o = i
-                .choose(version)
-                .map_err(|e| stopped("choose", &cloud(e)))?;
+            let o = choose(i, version).map_err(|e| stopped("choose", &cloud(e)))?;
             crate::progress!("platform {} chosen", o.version);
             let p = Progress::new(&o.version);
             p.save(&files.progress)?;
@@ -293,6 +297,30 @@ fn until_answered(
                 waited += ANSWER_EVERY;
             }
             Err(CallError::NoAnswer(e) | CallError::Failed(e)) => return Err(e),
+        }
+    }
+}
+
+/// The first index read, tried again while the release origin refuses it
+/// (HTTP 403) for up to [`DENIED_WITHIN`]: a server enrolled a moment ago
+/// reads with a certificate the enrolment service has just let through its
+/// download gate (a policy of the installation role), and AWS takes a few
+/// seconds to apply a changed policy. A refusal that lasts is reported as
+/// before, only later.
+fn choose(i: &dyn Installer, version: Option<&str>) -> Result<Offer, CloudError> {
+    let mut waited = Duration::ZERO;
+    loop {
+        match i.choose(version) {
+            Err(CloudError::Rejected(m)) if m.contains(": 403") && waited < DENIED_WITHIN => {
+                tracing::info!(
+                    "the release origin refused the index, trying again in {}s \
+                     (a new enrolment takes a moment to reach it): {m}",
+                    DENIED_EVERY.as_secs()
+                );
+                i.wait(DENIED_EVERY);
+                waited += DENIED_EVERY;
+            }
+            other => return other,
         }
     }
 }
