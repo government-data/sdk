@@ -1,0 +1,3 @@
+description: A new column.
+do:
+  - add_column: { table: SowTest.dbo.Personas, column: Segmento, type: nvarchar(20) }

@@ -135,6 +135,14 @@ fn key(content: SecretContent) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref()))
 }
 
+/// What a read of a secret file that does not exist says.
+pub const NOT_WRITTEN: &str = "not written yet";
+
+/// Whether `err` is a read of a secret file that does not exist.
+pub fn not_written(err: &str) -> bool {
+    err.contains(NOT_WRITTEN)
+}
+
 fn io<'a>(path: &'a Path, step: &'a str) -> impl FnOnce(std::io::Error) -> String + 'a {
     move |e| format!("{} ({step}): {e}", path.display())
 }
@@ -230,7 +238,13 @@ impl ModuleSecrets {
     }
 
     fn read_path(&self, path: &Path) -> Result<Secret, String> {
-        let text = std::fs::read_to_string(path).map_err(io(path, "read"))?;
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                format!("{} (read): {NOT_WRITTEN}", path.display())
+            } else {
+                io(path, "read")(e)
+            }
+        })?;
         Ok(Secret(text))
     }
 

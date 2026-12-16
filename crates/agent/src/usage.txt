@@ -79,7 +79,14 @@ commands:
             Exit status 4: prepared, nothing started; run the module's
             first-start commands, then install again. Exit status 3:
             started, the internal certificate is missing; run it again
-            once it is issued
+            once it is issued. Exit status 5: paused, no lake machine was
+            approved within 60 minutes (nothing failed); run it again once
+            one is. Under install.sh (QD_INSTALL_OUTPUT=human) or on a
+            terminal it shows short progress lines and logs JSON to
+            /var/lib/government-data/updater/install.log
+  lake-ready
+            whether the core has an approved lake machine (for
+            install.sh): exit status 0 yes, 1 no, 3 the core cannot tell
   run       the agent as a service: run the update engine with the real
             host in rounds, until stopped (needs [api] in agent.toml)
   renew [--timeout MINUTES]

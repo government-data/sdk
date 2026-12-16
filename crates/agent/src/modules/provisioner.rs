@@ -3,9 +3,34 @@
 //! module's progress file.
 
 /// How often, and how many times, `module add` asks for the lake's values
-/// while no lake machine is approved: ten minutes in all.
+/// while no lake machine is approved: ten minutes in all; `install` waits
+/// longer ([`wait_for_lake_up_to`]). A line says it every
+/// [`LAKE_WAIT_SAY_EVERY`] tries.
 const LAKE_WAIT_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 const LAKE_WAIT_TIMES: u32 = 30;
+const LAKE_WAIT_SAY_EVERY: u32 = 6;
+
+/// The tries for the lake's values in this process (0: [`LAKE_WAIT_TIMES`]).
+static LAKE_WAIT_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Wait up to `d` for a lake machine to be approved, in this process
+/// (`install`: a person joins it meanwhile).
+pub fn wait_for_lake_up_to(d: std::time::Duration) {
+    let tries = u32::try_from(d.as_secs() / LAKE_WAIT_EVERY.as_secs()).unwrap_or(u32::MAX);
+    LAKE_WAIT_TRIES.store(tries.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn lake_wait_tries() -> u32 {
+    match LAKE_WAIT_TRIES.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => LAKE_WAIT_TIMES,
+        n => n,
+    }
+}
+
+/// Minutes, rounded down.
+fn minutes(tries: u32) -> u64 {
+    (LAKE_WAIT_EVERY * tries).as_secs() / 60
+}
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -236,6 +261,7 @@ impl Provision for Provisioner {
                 break;
             }
             tracing::info!(%module, "the lake does not answer yet: its stores asked again");
+            crate::progress!("{module}: the lake machine is starting; asked again");
             std::thread::sleep(LAKE_WAIT_EVERY);
             crate::service::sync_module_hosts(&self.paths);
             answers = api.put_lake_stores(module, stores)?;
@@ -252,16 +278,31 @@ impl Provision for Provisioner {
     /// clean VM cycle: superset-init's Trino reads 502, the install stopped).
     fn lake_values(&self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
         let api = self.api()?;
-        for i in 0..LAKE_WAIT_TIMES {
+        let tries = lake_wait_tries();
+        for i in 0..tries {
             if let Some(values) = api.lake_values()? {
                 crate::service::sync_module_hosts(&self.paths);
+                if i > 0 {
+                    crate::progress!("a lake machine is approved: the install goes on");
+                }
                 return Ok(Some(values));
             }
             if i == 0 {
                 tracing::info!(
                     "waiting for a lake machine to be approved (up to {} minutes): join a lake \
                      machine in Settings → Machines and approve it; this goes on by itself",
-                    (LAKE_WAIT_EVERY * LAKE_WAIT_TIMES).as_secs() / 60
+                    minutes(tries)
+                );
+                crate::progress!(
+                    "waiting for a lake machine to be approved (up to {} minutes; Ctrl-C is safe: \
+                     run the install again to go on)",
+                    minutes(tries)
+                );
+            } else if i % LAKE_WAIT_SAY_EVERY == 0 {
+                crate::progress!(
+                    "still waiting for a lake machine: {} of {} minutes",
+                    minutes(i),
+                    minutes(tries)
                 );
             }
             std::thread::sleep(LAKE_WAIT_EVERY);

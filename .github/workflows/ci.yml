@@ -74,3 +74,21 @@ jobs:
       - run: packaging/install_test.sh
       # The one-command bootstrap, with fakes of GitHub and gpg.
       - run: packaging/install-government-data_test.sh
+
+  config-kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The entity configuration tools (tools/config-kit): installed as an
+      # entity repository's CI installs them, then their tests (no server).
+      - name: install and test the config kit
+        working-directory: tools/config-kit
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/kit"
+          "$RUNNER_TEMP/kit/bin/pip" install --quiet .
+          "$RUNNER_TEMP/kit/bin/gd-config" --help >/dev/null
+          "$RUNNER_TEMP/kit/bin/python" -m unittest discover -s tests

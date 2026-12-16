@@ -1,0 +1,7 @@
+description: A table in a schema of its own, made with it.
+do:
+  - create_table:
+      table: SowTest.ventas.Pedidos
+      columns:
+        - { name: Id, type: bigint }
+        - { name: Total, type: "decimal(12,2)" }

@@ -20,6 +20,8 @@ struct Fake {
     no_answer: Cell<Option<(&'static str, u32)>>,
     /// government-data answers another version.
     wrong_version: bool,
+    /// Provision ran out of waiting for a lake machine, this many times.
+    no_lake: Cell<u32>,
 }
 
 impl Fake {
@@ -117,7 +119,15 @@ impl Installer for Fake {
         self.call("start", "")
     }
     fn provision(&self) -> Result<(), CallError> {
-        self.api_call("provision", "")
+        self.api_call("provision", "")?;
+        if self.no_lake.get() > 0 {
+            self.no_lake.set(self.no_lake.get() - 1);
+            return Err(CallError::Failed(format!(
+                "lake-rustfs: observability requires the lake, and {}: join a lake machine",
+                crate::modules::lake::NO_LAKE_YET
+            )));
+        }
+        Ok(())
     }
     fn internal_certificate(&self) -> bool {
         self.certificate.get()
@@ -505,5 +515,32 @@ fn the_modules_hosts_are_written_after_provisioning_and_again_on_resume() {
     fake.no_answer.set(None);
     install(&fake, &files, None).unwrap();
     assert_eq!(fake.calls()[..2], ["hosts_synced ", "healthy 1.0.0"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn no_lake_machine_in_time_pauses_with_no_failure_report_and_resumes() {
+    // Waiting for a person to join and approve the lake machine is a step
+    // of the install, not a failure (manual install of 2026-12-15).
+    let (fake, files, dir) = at_verify("no-lake");
+    fake.no_lake.set(1);
+    let done = install(&fake, &files, None).unwrap();
+    assert_eq!(
+        done,
+        Done::WaitingForLake {
+            version: "1.0.0".into()
+        }
+    );
+    let calls = fake.calls();
+    assert!(!calls.iter().any(|c| c.starts_with("report")), "{calls:?}");
+    assert!(Progress::load(&files.progress)
+        .unwrap()
+        .is_some_and(|p| p.step == Step::Provision));
+    // Run again once one is approved: it resumes at provision, to the end.
+    assert!(matches!(
+        install(&fake, &files, None),
+        Ok(Done::Installed { .. })
+    ));
+    assert_eq!(fake.calls()[..3], PROVISION);
     std::fs::remove_dir_all(dir).unwrap();
 }

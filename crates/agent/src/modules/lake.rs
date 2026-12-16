@@ -54,6 +54,15 @@ pub fn store_key(name: &str) -> String {
     )
 }
 
+/// What a provision that ran out of waiting for a lake machine says.
+pub const NO_LAKE_YET: &str = "no lake machine is approved yet";
+
+/// Whether `err` is a provision that ran out of waiting for a lake machine
+/// (the install pauses on it: decision 0004, manual install of 2026-12-15).
+pub fn waits_for_lake(err: &str) -> bool {
+    err.contains(NO_LAKE_YET)
+}
+
 /// The lake's values and each store's bucket for `m`'s `.env`; none when
 /// it does not require the lake, or the core has no `lake-values`. The values are waited for
 /// ([`Provision::lake_values`]); a store the lake did not make fails it,
@@ -70,7 +79,7 @@ pub fn lake_env(p: &dyn Provision, m: &Manifest) -> Result<Vec<(String, String)>
     }
     let values = p.lake_values()?.ok_or_else(|| {
         format!(
-            "{} requires the lake, and no lake machine is approved yet: join a lake machine \
+            "{} requires the lake, and {NO_LAKE_YET}: join a lake machine \
              in Settings → Machines, approve it, then run the command again",
             m.name
         )

@@ -1,0 +1,11 @@
+# The test steps' structure as a mapping reads it (seed/tests).
+dataset: personas
+from: { source: sqlserver, table: SowTest.dbo.Personas }
+key: [Id]
+fields:
+  Id: { column: Id, type: text }
+  Nombre: { column: Nombre, type: text }
+  Email: { column: Email, type: text }
+  Fecha: { column: Fecha, type: date }
+  Valor: { column: Valor, type: number }
+  Segmento: { column: Segmento, type: text }

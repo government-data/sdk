@@ -141,6 +141,12 @@ impl Paths {
         self.data.join("updater/install.json")
     }
 
+    /// The first installation's log (`install.log`, JSON lines), while
+    /// `install` shows short lines on the installer's terminal.
+    pub fn install_log(&self) -> PathBuf {
+        self.data.join("updater/install.log")
+    }
+
     /// The last index sequence accepted per channel (no replay of an older
     /// index).
     pub fn index_seen(&self) -> PathBuf {
