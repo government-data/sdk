@@ -44,8 +44,22 @@ commands:
   config status [--json]
             the repository and the last configuration release: where it
             is, its tag and commit, who applied it, main's commit and how
-            many dashboards' objects were imported into which module;
+            many dashboards' objects were imported into which module; the
+            catalog's releases pending approval and their conflicts;
             --json prints the whole state as JSON
+  config approve VERSION [--yes]
+            approve a configuration release's draft onto main, as a
+            steward does in the catalog's web: shows its datasets and
+            conflicts and asks (--yes in scripts); refused while a conflict
+            is open, or when the catalog refuses it (not pending, main
+            changed meanwhile, the draft no longer compiles). Recorded as
+            this agent's machine and the user who ran it
+  config resolve VERSION DATASET/FILE --keep release|local
+            choose one conflict of a pending release: the release's file or
+            this installation's
+  config discard VERSION [--yes]
+            discard a pending release's draft (asks unless --yes); a
+            discarded version is not taken again, a new version is
   config seed --server SQLHOST [--port N] [--sql-user LOGIN] [--reader LOGIN]
               [--source-host HOST] [--until NNNN] [--undo [--to NNNN]]
               [--rebuild] [--dry-run] [--yes] [--credentials-file FILE]
