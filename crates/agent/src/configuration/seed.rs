@@ -418,10 +418,18 @@ pub fn run(
             current.version
         ));
     }
-    Ok(vec![format!(
-        "seed        configuration {} sown ({calls} platform call(s))",
-        current.version
-    )])
+    Ok(vec![ended(&a, &current.version, calls)])
+}
+
+/// The last line: what the run did, by its options (a dry run changed
+/// nothing, an undo sowed nothing).
+fn ended(a: &SeedArgs, version: &str, calls: usize) -> String {
+    let did = match (a.dry_run, a.undo) {
+        (true, _) => "checked, nothing changed",
+        (false, true) => "undone",
+        (false, false) => "sown",
+    };
+    format!("seed        configuration {version} {did} ({calls} platform call(s))")
 }
 
 /// The kept archive, read through the host's files alone.

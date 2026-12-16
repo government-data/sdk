@@ -1,5 +1,10 @@
+# The build context is the kit's lock and sources only. Hidden files and
+# folders anywhere under them (editors', tools' and caches' own, git-ignored
+# but present in a checkout) are left out too, so a checkout gives the same
+# image, the same digest, as the tag's files alone.
 *
 !requirements.lock
 !src/gd_config_kit/**
+**/.*
 **/__pycache__
 **/*.pyc

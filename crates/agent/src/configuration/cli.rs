@@ -178,7 +178,13 @@ fn missing(sources: &[String], declared: &[String]) -> Vec<String> {
 
 /// Where a release stopped, as a person reads it.
 pub fn phase(c: &Current) -> Vec<String> {
-    let mut out = vec![format!("release     {} {}", c.version, c.phase.name())];
+    // `approved` is the operator's approval (`qd config apply`); the
+    // steward's is still to come, so it is not said as "approved".
+    let phase = match c.phase {
+        ConfigPhase::Approved => "applied, waiting for a steward",
+        p => p.name(),
+    };
+    let mut out = vec![format!("release     {} {phase}", c.version)];
     match c.phase {
         ConfigPhase::Approved => out.push(
             "waiting     a draft of the whole release waits for a steward's approval in the \
