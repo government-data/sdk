@@ -6,6 +6,7 @@
 //! qd config init OWNER/REPO [--replace]
 //! qd config apply ARCHIVE (--sha256 HEX | --sums SHA256SUMS) [--dry-run] [--yes]
 //! qd config status [--json]
+//! qd config approve|resolve|discard VERSION …   (see [`super::decide`])
 //! qd config seed --server SQLHOST [...]   (see [`super::seed`])
 //! ```
 
@@ -178,13 +179,20 @@ fn missing(sources: &[String], declared: &[String]) -> Vec<String> {
 
 /// Where a release stopped, as a person reads it.
 pub fn phase(c: &Current) -> Vec<String> {
-    let mut out = vec![format!("release     {} {}", c.version, c.phase.name())];
+    // `approved` is the operator's approval (`qd config apply`); the
+    // steward's is still to come, so it is not said as "approved".
+    let phase = match c.phase {
+        ConfigPhase::Approved => "applied, waiting for a steward",
+        p => p.name(),
+    };
+    let mut out = vec![format!("release     {} {phase}", c.version)];
     match c.phase {
-        ConfigPhase::Approved => out.push(
+        ConfigPhase::Approved => out.push(format!(
             "waiting     a draft of the whole release waits for a steward's approval in the \
-             catalog; the agent goes on once it is approved"
-                .into(),
-        ),
+             catalog (or `sudo qd config approve {}` here); the agent goes on once it is \
+             approved",
+            c.version
+        )),
         ConfigPhase::Done => {
             if let Some(main) = &c.main_commit {
                 out.push(format!("main        {main}"));
@@ -238,6 +246,10 @@ pub fn status(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
         }
         None => out.push("release     none applied".into()),
     }
+    match host.overview() {
+        Ok(o) => out.extend(super::decide::pending_lines(&o)),
+        Err(e) => out.push(format!("pending     not known: {e}")),
+    }
     if !state.received.is_empty() {
         out.push(format!(
             "received    {} release(s): {}",
@@ -254,14 +266,26 @@ pub fn status(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
 }
 
 /// `qd config status --json`: the same, whole, as one JSON object
-/// (`repository`, `current`, `received`).
+/// (`repository`, `current`, `received`, `pending`: the catalog's releases
+/// waiting for approval, or `pending_error`).
 pub fn status_json(host: &dyn ConfigHost) -> Result<Vec<String>, String> {
     let state = host.load()?;
-    let v = serde_json::json!({
+    let mut v = serde_json::json!({
         "repository": host.repository()?,
         "current": state.current,
         "received": state.received,
     });
+    match host.overview() {
+        Ok(o) => {
+            let pending: Vec<_> = o
+                .releases
+                .iter()
+                .filter(|r| r.state == "pending_approval")
+                .collect();
+            v["pending"] = serde_json::json!(pending);
+        }
+        Err(e) => v["pending_error"] = serde_json::json!(e),
+    }
     Ok(vec![
         serde_json::to_string_pretty(&v).map_err(|e| format!("config status: {e}"))?
     ])
@@ -316,6 +340,19 @@ pub fn command_with(
             };
             with_api(paths, api()?, |host| run_apply(host, &args, confirm))
         }
+        [action, more @ ..] if matches!(action.as_str(), "approve" | "resolve" | "discard") => {
+            let decision = super::decide::parse(action, more)?;
+            let operator = operator();
+            let at = crate::compose::DockerCompose::new(paths)
+                .catalog_module()?
+                .ok_or("no installed module takes the configuration (the catalog's module)")?;
+            let host = super::decide::CatalogDecisions {
+                api: api()?,
+                at,
+                files: ConfigFiles::new(paths),
+            };
+            super::decide::run(&host, &decision, &operator, confirm)
+        }
         [action] if action == "status" => with_api(paths, api()?, status),
         [action, flag] if action == "status" && flag == "--json" => {
             with_api(paths, api()?, status_json)
@@ -328,7 +365,9 @@ pub fn command_with(
         }),
         _ => Err(
             "config needs init OWNER/REPO [--replace], apply ARCHIVE (--sha256 HEX | \
-                  --sums FILE) [--dry-run] [--yes], status [--json], or seed --server SQLHOST"
+                  --sums FILE) [--dry-run] [--yes], status [--json], approve VERSION [--yes], \
+                  resolve VERSION DATASET/FILE --keep release|local, discard VERSION [--yes], \
+                  or seed --server SQLHOST"
                 .into(),
         ),
     }

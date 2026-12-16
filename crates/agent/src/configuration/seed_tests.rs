@@ -183,3 +183,15 @@ fn the_mounted_folder_holds_the_archive_and_its_sums_and_goes() {
     drop(m);
     assert!(!dir.exists());
 }
+
+#[test]
+fn the_last_line_says_what_the_run_did() {
+    let line = |v: &[&str]| ended(&args(v).unwrap(), "0.1.2", 5);
+    assert_eq!(
+        line(&["--server", "s"]),
+        "seed        configuration 0.1.2 sown (5 platform call(s))"
+    );
+    assert!(line(&["--server", "s", "--dry-run"]).contains("0.1.2 checked, nothing changed"));
+    assert!(line(&["--server", "s", "--undo", "--to", "0", "--dry-run"]).contains("checked"));
+    assert!(line(&["--server", "s", "--undo", "--to", "0"]).contains("0.1.2 undone"));
+}

@@ -8,6 +8,7 @@
 //! | `PUT <path>/{version}` | [`UpdaterApi::put_configuration`] |
 //! | `GET <path>` | [`UpdaterApi::configuration`] |
 //! | `PUT <path>/{version}/dashboards` | [`UpdaterApi::put_configuration_dashboards`] |
+//! | `POST <path>/{version}/approve`, `PUT <path>/{version}/conflicts/{dataset}/{file}`, `DELETE <path>/{version}` | [`UpdaterApi::decide_configuration`] (`qd config approve\|resolve\|discard`) |
 //!
 //! The catalog's files travel in the body only; no body is logged.
 
@@ -101,11 +102,14 @@ pub struct Answer {
 }
 
 /// A release as `GET …/configuration` lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Listed {
     pub version: String,
     pub sha256: String,
     pub state: String,
+    /// Its datasets (a module that predates them says none).
+    #[serde(default)]
+    pub datasets: Vec<String>,
     #[serde(default)]
     pub main_commit: Option<String>,
     #[serde(default)]
@@ -159,5 +163,18 @@ impl UpdaterApi {
             .map_err(|e| e.to_string())?;
         let rest = format!("/{version}/dashboards");
         self.call_module(at, "PUT", &rest, Some(&body)).map(|_| ())
+    }
+
+    /// A decision on a draft (`rest` after the configuration's path):
+    /// the answer's status and JSON, a refusal included; `Err` only when
+    /// the module did not answer.
+    pub fn decide_configuration(
+        &self,
+        at: &ModuleAt,
+        method: &str,
+        rest: &str,
+        body: &serde_json::Value,
+    ) -> Result<(u16, serde_json::Value), String> {
+        self.call_module_answer(at, method, rest, Some(body))
     }
 }
