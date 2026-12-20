@@ -168,7 +168,33 @@ fn collect(repo: &Path, check: bool) -> Result<BTreeMap<String, Vec<u8>>, String
     if !files.keys().any(|p| p.starts_with("catalog/datasets/")) {
         return Err("no catalog/datasets/*.yaml: nothing to release".into());
     }
+    check_documents(&files)?;
     Ok(files)
+}
+
+/// `catalog/dimensions.yaml` and `catalog/governed.yaml`, if any, checked
+/// as the agent checks them before applying (quality decision 0111).
+fn check_documents(files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    use config_model::paths::{classify, Kind};
+    let datasets: Vec<String> = files
+        .keys()
+        .filter_map(|p| match classify(p) {
+            Ok(Kind::Mapping { dataset }) => Some(dataset),
+            _ => None,
+        })
+        .collect();
+    for (path, bytes) in files {
+        let text = || String::from_utf8_lossy(bytes).into_owned();
+        let why = match classify(path) {
+            Ok(Kind::Dimensions) => config_model::dimensions::check(&text()),
+            Ok(Kind::Governed) => config_model::governed::check(&text(), &datasets),
+            _ => continue,
+        };
+        if !why.is_empty() {
+            return Err(format!("{path}: {}", why.join("; ")));
+        }
+    }
+    Ok(())
 }
 
 /// The deterministic `tar.gz` of `files`.

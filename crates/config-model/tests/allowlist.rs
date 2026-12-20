@@ -143,3 +143,14 @@ fn ordinary_rules_and_dashboards_pass() {
                 note: AKIA is a prefix\n";
     secrets::check("catalog/rules/people/Email.yaml", text).unwrap();
 }
+
+#[test]
+fn the_map_forms_documents_are_allowed() {
+    use config_model::paths::{classify, Kind};
+    assert_eq!(
+        classify("catalog/dimensions.yaml").unwrap(),
+        Kind::Dimensions
+    );
+    assert_eq!(classify("catalog/governed.yaml").unwrap(), Kind::Governed);
+    assert!(classify("catalog/other.yaml").is_err());
+}

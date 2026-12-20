@@ -144,7 +144,7 @@ pub fn run(
         Decision::Approve { version, yes } => {
             let r = pending(host, version)?;
             let shown = shown(&r);
-            if !r.conflicts.is_empty() {
+            if !crate::api::configuration::open(&r.conflicts).is_empty() {
                 return Err(open_conflicts(&r));
             }
             if !yes
@@ -245,22 +245,20 @@ fn shown(r: &Listed) -> Vec<String> {
             r.datasets.join(", ")
         ));
     }
-    out.push(format!("conflicts   {}", r.conflicts.len()));
-    out.extend(
-        r.conflicts
-            .iter()
-            .map(|c| format!("conflict    {}/{}", c.dataset, c.file)),
-    );
+    let open = crate::api::configuration::open(&r.conflicts).len();
+    out.push(format!("conflicts   {open}"));
+    out.extend(r.conflicts.iter().map(|c| c.line(&r.version)));
     out
 }
 
 fn open_conflicts(r: &Listed) -> String {
+    let open = crate::api::configuration::open(&r.conflicts);
     let mut out = format!(
         "release {} has {} open conflict(s): choose each file, then approve:",
         r.version,
-        r.conflicts.len()
+        open.len()
     );
-    for c in &r.conflicts {
+    for c in open {
         out.push_str(&format!(
             "\n  sudo qd config resolve {} {}/{} --keep release|local",
             r.version, c.dataset, c.file
@@ -326,15 +324,14 @@ pub fn pending_lines(overview: &Overview) -> Vec<String> {
             "pending     {} ({} dataset(s), {} conflict(s))",
             r.version,
             r.datasets.len(),
-            r.conflicts.len()
+            crate::api::configuration::open(&r.conflicts).len()
         ));
         out.extend(r.conflicts.iter().map(|c| {
-            format!(
-                "conflict    {} {}/{} (sudo qd config resolve {} {}/{} --keep release|local)",
-                r.version, c.dataset, c.file, r.version, c.dataset, c.file
-            )
+            let line = c.line(&r.version);
+            let (kind, rest) = line.split_at(12);
+            format!("{kind}{} {rest}", r.version)
         }));
-        if r.conflicts.is_empty() {
+        if crate::api::configuration::open(&r.conflicts).is_empty() {
             out.push(format!("approve     sudo qd config approve {}", r.version));
         }
     }

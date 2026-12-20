@@ -37,6 +37,32 @@ pub struct Permissions {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub policies: Vec<Policy>,
+    /// The words its descriptions name as `{{word}}` / `{{Word}}`, with
+    /// their defaults (quality decision 0112). Needs a core with the
+    /// feature `module-labels`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<crate::labels::Labels>,
+}
+
+impl Permissions {
+    /// Its texts with the default words put in and no words left: for a
+    /// core that does not take them (quality decision 0112).
+    pub fn with_default_words(mut self) -> Self {
+        let Some(labels) = self.labels.take() else {
+            return self;
+        };
+        let both = |d: &mut InLanguages| {
+            d.en = crate::labels::render(&d.en, &labels.en);
+            d.es = crate::labels::render(&d.es, &labels.es);
+        };
+        self.actions
+            .iter_mut()
+            .for_each(|a| both(&mut a.description));
+        self.policies
+            .iter_mut()
+            .for_each(|p| both(&mut p.description));
+        self
+    }
 }
 
 /// An action, `<module>:<Verb>`.
@@ -126,8 +152,17 @@ pub(crate) fn validate<'a>(
     let Some(p) = permissions else {
         return Ok(declared);
     };
+    if let Some(labels) = &p.labels {
+        crate::labels::validate(labels)?;
+    }
+    let words = |name: &str, d: &InLanguages| {
+        [&d.en, &d.es]
+            .iter()
+            .try_for_each(|t| crate::labels::check_placeholders(name, t, p.labels.as_ref()))
+    };
     for a in &p.actions {
         check_own(module, "permissions.actions", &a.name, &a.description)?;
+        words(&a.name, &a.description)?;
         if a.resource.as_deref().is_some_and(|k| !resource_kind(k)) {
             return Err(invalid(format!(
                 "permissions.actions: {:?}: its resource is lower-case letters, digits and -, at most 32",
@@ -149,6 +184,7 @@ pub(crate) fn validate<'a>(
             &policy.name,
             &policy.description,
         )?;
+        words(&policy.name, &policy.description)?;
         if !policies.insert(policy.name.as_str()) {
             return Err(invalid(format!(
                 "permissions.policies: {:?} appears twice",

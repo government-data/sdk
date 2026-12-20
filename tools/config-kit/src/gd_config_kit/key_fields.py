@@ -5,7 +5,7 @@
 
 Only the roles key-fields.yaml governs (drift, outlier_amount, dimension,
 and who a client is: document_type, document_number, display_name) are
-written: a field keeps its other roles (entity, advisor, active, …).
+written: a field keeps its other roles (entity, owner_group, active, …).
 The mappings' files are edited line by line, so their comments, order and
 style stay as they are.
 """

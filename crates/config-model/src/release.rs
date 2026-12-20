@@ -88,7 +88,28 @@ impl Release {
             files: texts,
         };
         release.catalog()?;
+        release.documents()?;
         Ok(release)
+    }
+
+    /// `catalog/dimensions.yaml` and `catalog/governed.yaml`, if carried,
+    /// checked (quality decision 0111).
+    pub fn documents(&self) -> Result<(), Refusal> {
+        let datasets: Vec<String> = self.catalog()?.into_iter().map(|d| d.dataset).collect();
+        for (path, body) in &self.files {
+            let why = match classify(path)? {
+                Kind::Dimensions => crate::dimensions::check(body),
+                Kind::Governed => crate::governed::check(body, &datasets),
+                _ => continue,
+            };
+            if !why.is_empty() {
+                return Err(Refusal::Invalid {
+                    path: path.clone(),
+                    why: why.join("; "),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The catalog's datasets, by name, each with its mapping; a rules
@@ -112,6 +133,8 @@ impl Release {
                 | Kind::Source { .. }
                 | Kind::Campaign { .. }
                 | Kind::Schedule { .. }
+                | Kind::Dimensions
+                | Kind::Governed
                 | Kind::Seed => {}
             }
         }
@@ -157,6 +180,17 @@ impl Release {
                 Ok(Kind::Schedule { name }) => Some((name, b.clone())),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// The map form's documents (`catalog/dimensions.yaml`,
+    /// `catalog/governed.yaml`, quality decision 0111), by path with their
+    /// YAML: sent to the core with the release.
+    pub fn form_documents(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter(|(p, _)| matches!(classify(p), Ok(Kind::Dimensions | Kind::Governed)))
+            .map(|(p, b)| (p.clone(), b.clone()))
             .collect()
     }
 

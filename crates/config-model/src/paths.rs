@@ -9,6 +9,8 @@
 //! catalog/sources/<source>.yaml          (its driver and fields, never a secret)
 //! catalog/campaigns/<name>.yaml          (made as a draft once on main)
 //! catalog/schedules/<name>.yaml          (made once on main)
+//! catalog/dimensions.yaml               (the map form's defaults, quality 0111)
+//! catalog/governed.yaml                 (what the entity's scripts write, 0111)
 //! dashboards/metadata.yaml
 //! dashboards/{dashboards,charts,datasets}/<file>.yaml
 //! seed/README.md                         (the seed's notes)
@@ -49,6 +51,12 @@ pub enum Kind {
     /// A schedule, `catalog/schedules/<name>.yaml`, made once the release is
     /// on `main` (decision 0025, point 5).
     Schedule { name: String },
+    /// The entity's catalog of dimensions, `catalog/dimensions.yaml`: the
+    /// map form's defaults it overrides (quality decision 0111).
+    Dimensions,
+    /// `catalog/governed.yaml`: what the entity's scripts write, read-only
+    /// in the platform (quality decision 0111).
+    Governed,
     /// The seed's notes or one of its steps, `seed/README.md` or
     /// `seed/steps/<step>.yaml`: read by the config kit, never applied.
     Seed,
@@ -75,6 +83,8 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
     };
     match parts.as_slice() {
         ["configuration.yaml"] => Ok(Kind::Manifest),
+        ["catalog", "dimensions.yaml"] => Ok(Kind::Dimensions),
+        ["catalog", "governed.yaml"] => Ok(Kind::Governed),
         ["catalog", "datasets", _] => Ok(Kind::Mapping {
             dataset: stem.to_string(),
         }),
@@ -99,7 +109,8 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
         ["seed", "steps", _] => Ok(Kind::Seed),
         _ => Err(refuse(
             "outside catalog/datasets, catalog/rules/<dataset>, catalog/sources, catalog/campaigns, \
-             catalog/schedules, dashboards and seed/steps",
+             catalog/schedules, catalog/dimensions.yaml, catalog/governed.yaml, dashboards and \
+             seed/steps",
         )),
     }
 }

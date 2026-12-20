@@ -133,6 +133,11 @@ impl Manifest {
                 declared.check("menu.requires", action)?;
             }
         }
+        if let Some(landing) = self.menu.as_ref().and_then(|m| m.landing.as_ref()) {
+            for action in &landing.actions {
+                declared.check("menu.landing.actions", action)?;
+            }
+        }
         let required: Vec<&str> = self
             .requires
             .capabilities
