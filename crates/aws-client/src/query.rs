@@ -113,17 +113,24 @@ fn percent_decode(text: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&");
+    // On bytes: an escape is `%` and exactly two hex digits, a final one
+    // included; anything else after `%` (a sign, a character of several
+    // bytes) leaves the `%` as it is.
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                Ok(b) => {
-                    out.push(b);
+            b'%' => match (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            ) {
+                (Some(hi), Some(lo)) => {
+                    out.push((hi << 4) | lo);
                     i += 3;
                 }
-                Err(_) => {
+                _ => {
                     out.push(b'%');
                     i += 1;
                 }
@@ -220,6 +227,43 @@ impl Ses {
 mod tests {
     use super::*;
     use crate::fake::{account, FakeAws};
+
+    fn encode(s: &str) -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                b => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn percent_decoding_reads_a_final_escape_and_only_two_hex_digits() {
+        assert_eq!(percent_decode("a%7D"), "a}");
+        assert_eq!(percent_decode("%+5x"), "%+5x".replace('+', " "));
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%é1"), "%é1");
+        assert_eq!(percent_decode("%2"), "%2");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn percent_decoding_undoes_encoding(s in ".*") {
+            proptest::prop_assert_eq!(percent_decode(&encode(&s)), s);
+        }
+
+        #[test]
+        fn percent_decoding_never_panics(s in ".*") {
+            let _ = percent_decode(&s);
+        }
+
+        #[test]
+        fn percent_decoding_never_panics_near_escapes(s in "(%|[0-9a-fA-F+]|é|€|😀){0,8}") {
+            let _ = percent_decode(&s);
+        }
+    }
 
     #[test]
     fn a_role_policy_is_written_form_encoded_to_the_global_endpoint() {

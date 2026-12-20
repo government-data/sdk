@@ -35,6 +35,9 @@ pub fn members(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
             }
         }
         let path = parts.join("/");
+        if path.is_empty() {
+            return Err(format!("the archive has a path it may not have: {raw:?}"));
+        }
         if kind != EntryType::Regular {
             return Err(format!("{path}: not a regular file (a link?): refused"));
         }
@@ -54,5 +57,22 @@ pub fn members(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
             return Err(format!("{path}: twice in the archive"));
         }
     }
+    // `a` and `a/b`: a file where a directory goes, whatever their order.
+    for path in out.keys() {
+        let mut at = 0;
+        while let Some(i) = path[at..].find('/') {
+            let parent = &path[..at + i];
+            if out.contains_key(parent) {
+                return Err(format!(
+                    "{parent}: a file and a directory ({path}) in the archive: refused"
+                ));
+            }
+            at += i + 1;
+        }
+    }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "archive_tests.rs"]
+mod tests;
