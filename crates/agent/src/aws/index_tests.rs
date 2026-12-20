@@ -277,3 +277,29 @@ fn support_ends_and_an_urgent_version_is_offered_as_such() {
         None
     );
 }
+
+/// The published index's versions (1.4.0–1.4.3, plain `X.Y.Z`, 1.4.3's
+/// `upgrade_from` as published): each installed version is offered the
+/// newest, which the engine's downgrade guard takes; the newest is offered
+/// nothing.
+#[test]
+fn the_published_versions_are_offered_as_before() {
+    let mut newest = platform("1.4.3");
+    newest["upgrade_from"] = json!(">=1.4.0, <1.4.3");
+    let value = json!({
+        "format": 1,
+        "channel": "stable",
+        "sequence": 4,
+        "published_at": "2026-12-17T00:00:00Z",
+        "versions": [platform("1.4.0"), platform("1.4.1"), platform("1.4.2"), newest],
+    });
+    let index = Index::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
+    for installed in ["1.4.0", "1.4.1", "1.4.2"] {
+        let o = offer(&index, installed, "inst-0001", TODAY).unwrap();
+        assert_eq!(o.version, "1.4.3", "from {installed}");
+        assert!(updater::engine::is_newer(&o.version, installed));
+    }
+    let o = offer(&index, "1.4.3", "inst-0001", TODAY).unwrap();
+    assert_eq!(o.version, "1.4.3");
+    assert!(!updater::engine::is_newer(&o.version, "1.4.3"));
+}

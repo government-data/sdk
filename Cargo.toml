@@ -40,6 +40,8 @@ ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
 # Randomness from the operating system: keys and certificate serials.
 rand_core = { version = "0.6", features = ["getrandom"] }
 semver = { version = "1", features = ["serde"] }
+# Property tests (dev only).
+proptest = { version = "1", default-features = false, features = ["std"] }
 # Module manifests (`module.yaml`, decision 0002): YAML read only.
 serde-saphyr = { version = "2.0.0", default-features = false, features = ["deserialize"] }
 serde = { version = "1", features = ["derive"] }

@@ -21,6 +21,7 @@ mod replicas;
 mod role_backups;
 mod updating;
 mod urgent;
+mod versions;
 
 #[derive(Default)]
 struct Fake {
