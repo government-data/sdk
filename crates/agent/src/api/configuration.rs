@@ -55,6 +55,19 @@ pub struct Submission {
     /// The schedules it carries, made once on `main`; left out when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<SourceBody>,
+    /// The map form's documents (`catalog/dimensions.yaml`,
+    /// `catalog/governed.yaml`, quality decision 0111), by path; left out
+    /// when none, as a quality that knows none expects.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<DocumentBody>,
+}
+
+/// A document the release carries for quality's map form: its path in
+/// the repository and its YAML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentBody {
+    pub path: String,
+    pub yaml: String,
 }
 
 /// A named file the release carries besides its datasets (a source, a
@@ -70,6 +83,35 @@ pub struct SourceBody {
 pub struct Conflict {
     pub dataset: String,
     pub file: String,
+    /// Not a conflict to choose: an edit exported from the installation
+    /// that the release does not carry yet (quality decision 0111, point
+    /// 6); the installation's file is kept unless `--keep release`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exported: bool,
+}
+
+impl Conflict {
+    /// The line naming it, with what `qd config resolve` would do.
+    pub fn line(&self, version: &str) -> String {
+        if self.exported {
+            format!(
+                "exported    {}/{}: exported from here, not in the configuration yet; \
+                 the installation's file is kept (sudo qd config resolve {version} {}/{} \
+                 --keep release to take the release's)",
+                self.dataset, self.file, self.dataset, self.file
+            )
+        } else {
+            format!(
+                "conflict    {}/{} (sudo qd config resolve {version} {}/{} --keep release|local)",
+                self.dataset, self.file, self.dataset, self.file
+            )
+        }
+    }
+}
+
+/// The conflicts still to choose (an exported edit is not one).
+pub fn open(conflicts: &[Conflict]) -> Vec<&Conflict> {
+    conflicts.iter().filter(|c| !c.exported).collect()
 }
 
 /// What the core made of a release (and, in a dry run, would make).

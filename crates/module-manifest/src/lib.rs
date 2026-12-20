@@ -39,6 +39,7 @@ mod error;
 mod events;
 mod frame;
 mod internal_hosts;
+mod labels;
 mod model;
 mod oidc;
 mod permissions;
@@ -61,6 +62,7 @@ pub use events::{
 };
 pub use frame::{Follow, Frame, Method, Request, CORE_STORAGE_KEYS, MAX_FRAME_STORAGE};
 pub use internal_hosts::{InternalHost, MAX_INTERNAL_HOSTS};
+pub use labels::{Labels, Landing, MAX_LABELS, MAX_LANDING_ACTIONS, MAX_WORD};
 pub use model::{
     Backup, Check, ConsumerHold, Data, Database, Drain, Health, Key, Manifest, PostgresServer,
     ProvidedCapability, ProviderHold, Provides, Removal, RequiredCapability, Requires, Volume,

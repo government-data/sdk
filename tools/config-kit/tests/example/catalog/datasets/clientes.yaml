@@ -12,7 +12,7 @@ fields:
     description: "Número del documento del cliente."
   Nombre: { column: nombre, type: text }
   Apellido: { column: apellido, type: text }
-  Oficina: { column: oficina, type: text, roles: [advisor_office] }
+  Oficina: { column: oficina, type: text, roles: [owner_group] }
   Ingresos: { column: ingresos, type: number }
   Egresos: { column: egresos, type: number }
   Correo: { column: correo, type: text }

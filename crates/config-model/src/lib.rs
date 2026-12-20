@@ -14,7 +14,9 @@
 //!
 //! Pure: no file, no archive, no network.
 
+pub mod dimensions;
 mod error;
+pub mod governed;
 mod manifest;
 pub mod paths;
 mod release;

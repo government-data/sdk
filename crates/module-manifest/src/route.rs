@@ -134,6 +134,11 @@ pub struct Menu {
     /// of the core).
     #[serde(default)]
     pub frame: Option<crate::Frame>,
+    /// The page whoever holds none but these actions lands on instead of
+    /// the platform's home (quality decision 0112). Needs a core with the
+    /// feature `menu-landing`.
+    #[serde(default)]
+    pub landing: Option<crate::labels::Landing>,
 }
 
 impl Menu {
@@ -252,6 +257,9 @@ fn validate_menu(menu: &Menu, route: &Route) -> Result<(), ManifestError> {
     }
     if let Some(frame) = &menu.frame {
         crate::frame::validate(frame)?;
+    }
+    if let Some(landing) = &menu.landing {
+        crate::labels::validate_landing(landing, &route.path)?;
     }
     Ok(())
 }

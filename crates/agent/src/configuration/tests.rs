@@ -30,6 +30,7 @@ pub(super) fn archive(version: &str, rule: &str) -> Vec<u8> {
             "catalog/schedules/people-weekly.yaml",
             "cron: \"0 5 * * 1\"\n",
         ),
+        ("catalog/dimensions.yaml", "completeness: {}\n"),
         ("dashboards/metadata.yaml", "version: 1.0.0\n"),
     ]
     .into_iter()
@@ -224,6 +225,10 @@ fn an_empty_catalog_takes_the_release_and_its_dashboards() {
     assert_eq!(
         s.schedules[0].name, "people-weekly",
         "the schedule goes with it"
+    );
+    assert_eq!(
+        s.documents[0].path, "catalog/dimensions.yaml",
+        "the map form's documents go with it"
     );
     assert_eq!((host.imported.get(), host.reported.get()), (1, 1));
     assert!(!host.state.borrow().holds_engine());

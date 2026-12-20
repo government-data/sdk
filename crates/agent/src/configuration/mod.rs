@@ -196,6 +196,11 @@ fn submission(release: &Release, sha256: &str, operator: &str) -> Result<Submiss
         sources: named(release.sources()),
         campaigns: named(release.campaigns()),
         schedules: named(release.schedules()),
+        documents: release
+            .form_documents()
+            .into_iter()
+            .map(|(path, yaml)| crate::api::configuration::DocumentBody { path, yaml })
+            .collect(),
     })
 }
 

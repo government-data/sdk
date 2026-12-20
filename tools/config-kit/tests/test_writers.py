@@ -41,7 +41,7 @@ class KeyFields(unittest.TestCase):
             self.assertIn("differs: clientes.Ingresos: [] → ['outlier_amount', 'drift']", out)
             self.assertEqual(run("key-fields", "--repo", str(r))[0], 0)
             text = (r / "catalog/datasets/clientes.yaml").read_text()
-            self.assertIn("Oficina: { column: oficina, type: text, roles: [advisor_office, dimension] }",
+            self.assertIn("Oficina: { column: oficina, type: text, roles: [owner_group, dimension] }",
                           text)
             self.assertIn("    description: \"Número del documento del cliente.\"\n"
                           "    roles: [document_number]", text)

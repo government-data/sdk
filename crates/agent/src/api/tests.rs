@@ -319,6 +319,46 @@ fn a_menu_requiring_any_of_several_goes_only_to_a_core_that_reads_lists() {
 }
 
 #[test]
+fn words_and_a_landing_go_to_a_core_that_takes_them_and_the_defaults_to_one_that_does_not() {
+    let owned = BI
+        .replace(
+            "requires: 'bi:Author' }",
+            "requires: 'bi:Author', landing: { actions: ['bi:Author'], path: { en: /bi/own/, es: /bi/own/ } } }",
+        )
+        .replace(
+            "permissions:\n",
+            "permissions:\n  labels: { en: { owner: owner }, es: { owner: responsable } }\n",
+        )
+        .replace("{ en: Author, es: Autor }", "{ en: 'As {{owner}}', es: '{{Owner}}' }");
+    let owned = module_manifest::Manifest::parse(&owned).unwrap();
+    let base = ["menu-requires", "module-permissions"].map(String::from);
+    let older = InstalledModule::new("bi", "1.0.0", Some(&owned), &Features(base.clone().into()));
+    let body = serde_json::to_value(&older).unwrap();
+    assert!(body["menu"].get("landing").is_none(), "{body}");
+    assert!(body["permissions"].get("labels").is_none(), "{body}");
+    let said = &body["permissions"]["actions"][0]["description"];
+    assert_eq!(
+        (said["en"].as_str(), said["es"].as_str()),
+        (Some("As owner"), Some("Responsable"))
+    );
+    let mut all: Vec<String> = base.to_vec();
+    all.extend(["menu-landing", "module-labels"].map(String::from));
+    let newer = InstalledModule::new(
+        "bi",
+        "1.0.0",
+        Some(&owned),
+        &Features(all.into_iter().collect()),
+    );
+    let body = serde_json::to_value(&newer).unwrap();
+    assert_eq!(body["menu"]["landing"]["actions"], json!(["bi:Author"]));
+    assert_eq!(body["permissions"]["labels"]["es"]["owner"], "responsable");
+    assert_eq!(
+        body["permissions"]["actions"][0]["description"]["en"],
+        "As {{owner}}"
+    );
+}
+
+#[test]
 fn the_features_are_read_and_a_core_without_them_has_none() {
     let (base, _) = server(&[(
         "GET /updater/v1/version",
