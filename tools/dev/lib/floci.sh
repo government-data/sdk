@@ -235,7 +235,7 @@ floci_install() { # the master: install.sh with --code, the agent of this checko
     profile_arn: {value: "arn:aws:rolesanywhere:\($r):\($a):profile/qd-dev"},
     installation_role_arn: {value: "arn:aws:iam::\($a):role/government-data-installation"},
     index_public_key_pem: {value: $k}}' >"$outputs"
-  [ -s "$FD/code" ] || "$QSDK" new-installation --domain "$QS_VERIFY_DOMAIN" --outputs "$outputs" >"$FD/code" 2>>"$DEV/logs/floci" ||
+  [ -s "$FD/code" ] || "$QSDK" new-installation --domain "$QS_VERIFY_DOMAIN" --entity "${QD_DEV_ENTITY:-qd-dev}" --outputs "$outputs" >"$FD/code" 2>>"$DEV/logs/floci" ||
     die "qsdk new-installation failed"
   code="$(cat "$FD/code")"
   # Never run in the development mode (no Roles Anywhere): a stub, pinned by its own hash.

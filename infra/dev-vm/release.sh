@@ -142,7 +142,7 @@ cmd_master() {
     profile_arn: {value: "arn:aws:rolesanywhere:us-east-1:000000000000:profile/qd-dev"},
     installation_role_arn: {value: "arn:aws:iam::000000000000:role/government-data-installation"},
     index_public_key_pem: {value: $k}}' >"$out/outputs.json"
-  [ -s "$out/code" ] || "$QSDK" new-installation --domain "$DOMAIN" --outputs "$out/outputs.json" >"$out/code" ||
+  [ -s "$out/code" ] || "$QSDK" new-installation --domain "$DOMAIN" --entity "${QD_DEV_ENTITY:-qd-dev}" --outputs "$out/outputs.json" >"$out/code" ||
     die "qsdk new-installation failed"
   code="$(cat "$out/code")"
   # Never run in the development mode (no Roles Anywhere): a stub, pinned by its own hash.
