@@ -11,5 +11,5 @@ rm -rf $S/release/$VERSION && mkdir -p $S/release && cp -r "$MADE" $S/release/$V
 cd $S/tf/release
 terraform output -raw index_public_key_pem > $S/release/index-key.pem
 terraform output -json | jq 'with_entries(.value={value:.value.value})' > $S/release/outputs.json
-cd $S/release && (umask 077; "$G/sdk/target/debug/qsdk" new-installation --domain "$DOMAIN" --outputs outputs.json > code 2> code.err)
+cd $S/release && (umask 077; "$G/sdk/target/debug/qsdk" new-installation --domain "$DOMAIN" --entity "${QD_LOADTEST_ENTITY:-loadtest}" --outputs outputs.json > code 2> code.err)
 echo "code: $(wc -c < code) bytes"; ls $S/release/$VERSION
