@@ -170,7 +170,8 @@ src/sdk/packaging/install.sh --code '$code' --index-key qd-install/index-key.pem
         -subj "/CN=qd-dev floci CA" -addext "basicConstraints=critical,CA:TRUE" \
         -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$FD/ca/ca.key" -out "$FD/ca/ca.pem" 2>/dev/null
     fi
-    "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
+    # --outputs: this version's (no enrolment table), never ~/.config/qsdk/aws.json's.
+    "$QSDK" sign-enrolment --outputs "$out/outputs.json" --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
       --out "$out/certificate.pem" "$out/request.csr" || die "sign-enrolment failed"
     scp -q -F "$HERE/.ssh/config" "$out/certificate.pem" "$MASTER:qd-install/"
     rc=0; on "$MASTER" "$run --certificate qd-install/certificate.pem" >>"$out/install.log" 2>&1 || rc=$?
@@ -193,6 +194,7 @@ cmd_master_https() {
   [ -n "$version" ] || die "nothing published at the https origin: release.sh https-publish first"
   [ -x "$QSDK" ] || die "no qsdk at $QSDK"
   mkdir -p "$out"
+  echo '{}' >"$out/outputs.json"
   on "$MASTER" mkdir -p qd-install
   scp -q -F "$HERE/.ssh/config" "$FD/index-key.pem" "$MASTER:qd-install/"
   scp -q -F "$HERE/.ssh/config" "$FD/https/ca.pem" "$MASTER:qd-install/https-ca.pem"
@@ -205,7 +207,8 @@ cmd_master_https() {
   if [ "$rc" = 10 ]; then
     on "$MASTER" sudo cat /etc/government-data/enrolment/request.csr >"$out/request.csr"
     [ -s "$FD/ca/ca.pem" ] || die "no enrolment CA at $FD/ca: release.sh https-up makes it"
-    "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
+    # --outputs: this version's (no enrolment table), never ~/.config/qsdk/aws.json's.
+    "$QSDK" sign-enrolment --outputs "$out/outputs.json" --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
       --out "$out/certificate.pem" "$out/request.csr" || die "sign-enrolment failed"
     scp -q -F "$HERE/.ssh/config" "$out/certificate.pem" "$MASTER:qd-install/"
     rc=0; on "$MASTER" "$run --certificate qd-install/certificate.pem" >>"$out/install.log" 2>&1 || rc=$?
