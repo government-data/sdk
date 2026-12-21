@@ -166,9 +166,13 @@ core_source() { # REPO PACKAGE
 # staged SRC NAME: a copy of SRC to build from, under $DEV/build/src/NAME,
 # without the folders an editor session leaves (`.claude/`, which a
 # workspace's `crates/*` would take for a crate), targets or node_modules.
+# Compared by content, times not kept: a file whose content changed gets
+# the copy's time, so cargo's cached target (shared by every checkout or
+# worktree built under NAME, and judged by times) rebuilds it, even when
+# the checkout's file is older than the last build from another checkout.
 staged() {
   local out="$DEV/build/src/$2"
-  mkdir -p "$out" && rsync -a --delete --exclude .claude/ --exclude /target/ --exclude node_modules/ \
+  mkdir -p "$out" && rsync -rlpc --delete --exclude .claude/ --exclude /target/ --exclude node_modules/ \
     "$1/" "$out/" && echo "$out"
 }
 
