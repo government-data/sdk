@@ -248,7 +248,7 @@ floci_install() { # the master: install.sh with --code, the agent of this checko
   if [ "$rc" = 10 ]; then
     floci_ca
     sudo -n cat "$root/etc/government-data/enrolment/request.csr" >"$FD/request.csr"
-    "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
+    "$QSDK" sign-enrolment --outputs "$outputs" --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
       --out "$FD/certificate.pem" "$FD/request.csr" 2>>"$DEV/logs/floci" || die "sign-enrolment failed"
     rc=0; "${run[@]}" --certificate "$FD/certificate.pem" >>"$DEV/logs/floci" 2>&1 || rc=$?
   fi
