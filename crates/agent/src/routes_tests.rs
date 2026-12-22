@@ -203,6 +203,31 @@ fn a_module_the_core_calls_gets_a_router_on_the_internal_entry_point() {
     }
 }
 
+#[test]
+fn the_internal_router_waits_for_the_core_s_tls_options() {
+    let dir = root("tls-options");
+    let installed = vec![(
+        "orchestrator".to_string(),
+        manifest(
+            "orchestrator",
+            "route: { path: /orchestrator, service: server, port: 8080 }\nauth: forward\n\
+             drain: { path: /internal/drain }\n",
+        ),
+    )];
+    sync(&dir, &installed, &on_site()).unwrap();
+    let text = std::fs::read_to_string(dir.join("module-orchestrator.yml")).unwrap();
+    assert!(!text.contains("options: machines"), "{text}");
+    assert!(text.contains("    module-orchestrator:\n"), "{text}");
+    std::fs::write(dir.join("internal.yml"), "core's").unwrap();
+    sync(&dir, &installed, &on_site()).unwrap();
+    let text = std::fs::read_to_string(dir.join("module-orchestrator.yml")).unwrap();
+    assert!(
+        text.contains("    module-orchestrator-internal:\n"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 const HOSTS: &str = "internal_hosts:\n  - { prefix: mimir, service: gate, port: 8443 }\n  - { prefix: loki, service: gate, port: 8444 }\n";
 
 #[test]
