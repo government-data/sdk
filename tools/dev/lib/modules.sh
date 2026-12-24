@@ -54,7 +54,7 @@ module_spec() {
   M_DIR=. M_FILES=(module.yaml compose.yml) M_IMAGES=()
   case "$1" in
     lake-rustfs)
-      M_REPO="$SRC/rustfs" M_FILES=(module.yaml compose.yml compose)
+      M_REPO="$SRC/rustfs" M_FILES=(module.yaml compose.yml compose lake)
       M_IMAGES=("rustfs=pin:$PIN_RUSTFS" "gate=pin:$PIN_TRAEFIK" admin=lake-admin) ;;
     observability)
       M_REPO="$SRC/grafana" M_FILES=(module.yaml compose.yml config locales)
