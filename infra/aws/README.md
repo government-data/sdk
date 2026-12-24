@@ -65,9 +65,12 @@ repository that starts with the entry's `tag_prefix` (`v` by default); it may
 push only to those ECR repositories. One repository may hold several modules,
 each with its own role and prefix: `government-data/orchestrator` publishes
 `orchestrator` (image `orchestrator`) on `orchestrator-v*` tags and
-`engine-trino` (image `engine-trino`, not the mirrored `trino` and `proxy`) on
-`engine-trino-v*` tags. `query-trino` builds no image: its `trino` and `proxy`
-repositories hold mirrors only (`tools/mirror-image.sh`), so it has no role. After applying, a
+`engine-trino` (image `engine-trino`, not `trino` and the mirrored `proxy`) on
+`engine-trino-v*` tags. `query-trino` builds no image, so it has no role: its
+`proxy` repository holds a mirror (`tools/mirror-image.sh`), its `trino` the
+platform's Trino, which a person pushes into engine-trino's and
+query-trino's `trino` repositories with one digest (the orchestrator's
+`tools/push-trino-image.sh`: Trino 484 with the platform's plugins only). After applying, a
 person sets two repository variables (Settings → Secrets and variables →
 Actions → Variables; an ARN is not a secret) in each module repository:
 
