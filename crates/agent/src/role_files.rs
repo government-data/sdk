@@ -111,7 +111,10 @@ pub fn collect(
         (compose.as_bytes().to_vec(), false),
     );
     for path in paths {
-        for (path, bytes) in package.files_under(path)? {
+        let found = package.files_under(path).map_err(|e| {
+            format!("compose.yml mounts ./{path}, which the package lacks or cannot be read ({e})")
+        })?;
+        for (path, bytes) in found {
             let executable = package.executable(&path)?;
             files.insert(path, (bytes, executable));
         }

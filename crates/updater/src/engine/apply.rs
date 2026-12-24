@@ -139,6 +139,20 @@ pub(super) fn verify(
             );
         })
         .and_then(|()| {
+            // A role not told hands its machines nothing of the module:
+            // they would report healthy without it (2026-12-24, the lake
+            // removed from its machine while the update said Updated).
+            let untold = host.untold_roles();
+            if untold.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the joined machines cannot follow: the core was not told {}",
+                    untold.join("; ")
+                ))
+            }
+        })
+        .and_then(|()| {
             super::machines::wait_machines(host, s, since, machines_timeout(host))
                 .map_err(|e| format!("the joined machines did not follow: {e}"))
         });
