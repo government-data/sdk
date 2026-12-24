@@ -21,10 +21,12 @@ variable "modules" {
     catalog), lake-rustfs's rustfs and gate (Traefik in front of the lake;
     its own image is admin, the lake admin adapter), bi-superset's valkey
     (its cache and sessions; its own image is superset), engine-trino's
-    trino and proxy (Traefik in front of the coordinator; its own image is
-    engine-trino, the job runner and rules service) and query-trino's
-    trino and proxy (the workers; the same digests as engine-trino's,
-    decision 0011). The orchestrator's one image is orchestrator, its
+    proxy (Traefik in front of the coordinator; its own image is
+    engine-trino, the job runner and rules service) and query-trino's proxy
+    (the workers'; the same digest as engine-trino's, decision 0011).
+    engine-trino's and query-trino's trino hold the platform's Trino (484
+    with its plugins only), pushed by a person into both with one digest
+    (the orchestrator's tools/push-trino-image.sh). The orchestrator's one image is orchestrator, its
     server. observability builds no image: grafana, loki, mimir, alloy and
     gate (Traefik, the core's digest) are all mirrored (decision 0019), so
     it has no module_publishers entry.

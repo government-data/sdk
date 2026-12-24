@@ -28,7 +28,6 @@ PIN_LOKI=docker.io/grafana/loki@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839
 PIN_MIMIR=docker.io/grafana/mimir@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8 # 3.2.4
 PIN_ALLOY=docker.io/grafana/alloy@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4 # v1.21.3
 PIN_VALKEY=docker.io/valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a # 9.2.2-alpine
-PIN_TRINO=docker.io/trinodb/trino@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f # 484
 PIN_DOLT=docker.io/dolthub/dolt-sql-server@sha256:24bdcff7a90bef6d15e8825be502f1c057842d079411390448dc13398c8bf619 # 2.6.1
 PIN_BUSYBOX=docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec # 1.37
 # The core's own third-party images (floci_release.sh's [modules.core]).
@@ -49,7 +48,8 @@ modules_of() { # WITH_TRINO
 # module_spec NAME: M_REPO (the checkout), M_DIR (the module's folder in
 # it), M_FILES (the package's paths in that folder; `.` is all of it but
 # Dockerfile and crates/, as orchestrator's tools/package.sh) and M_IMAGES
-# (NAME=SOURCE: pin:REF, docker:DOCKERFILE, rust:PACKAGE:BIN[+BIN], lake-admin).
+# (NAME=SOURCE: pin:REF, docker:DOCKERFILE, rust:PACKAGE:BIN[+BIN], lake-admin,
+# same:MODULE:NAME: the image recorded for another module's NAME).
 module_spec() {
   M_DIR=. M_FILES=(module.yaml compose.yml) M_IMAGES=()
   case "$1" in
@@ -71,11 +71,13 @@ module_spec() {
       M_IMAGES=(orchestrator=rust:orchestrator-server:orchestrator:modules/orchestrator/web=/usr/share/orchestrator/web) ;;
     engine-trino)
       M_REPO="$SRC/orchestrator" M_DIR=modules/engine-trino M_FILES=(.)
-      M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK"
+      # Trino 484 with the platform's plugins only (images/trino at the
+      # repository's root), the very image query-trino's workers run.
+      M_IMAGES=(trino=docker:images/trino/Dockerfile "proxy=pin:$PIN_TRAEFIK"
         "engine-trino=rust:engine-trino-service:trino-job-runner+trino-rules") ;;
     query-trino)
       M_REPO="$SRC/trino" M_FILES=(module.yaml compose.yml proxy trino)
-      M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK") ;;
+      M_IMAGES=(trino=same:engine-trino:trino "proxy=pin:$PIN_TRAEFIK") ;;
     bi-superset)
       M_REPO="$SRC/superset" M_IMAGES=(superset=docker:image/Dockerfile "valkey=pin:$PIN_VALKEY") ;;
     qd-dev-sql) # a stand-in provider of sql-query without Trino
@@ -266,6 +268,14 @@ images() {
         ref="qd-dev/$m-$name:$stamp"
         rust_image "$ref" "$M_REPO" "${rest%%:*}" "$bins" "$web" || return 1 ;;
       lake-admin) ref="$(lake_admin_image)" || return 1 ;;
+      same:*) # another module's image as recorded (built when none is),
+        # tagged under this module's name: the other's next build removes
+        # only its own tag
+        local other="${src#same:}" from
+        from="$(images "${other%%:*}" | sed -n "s/^${other#*:}=//p")"
+        [ -n "$from" ] || { echo "$m: no image ${other#*:} of ${other%%:*}" >&2; return 1; }
+        ref="qd-dev/$m-$name:$stamp"
+        docker tag "$from" "$ref" || return 1 ;;
     esac
     echo "$name=$ref" >>"$file.new"
   done
