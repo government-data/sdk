@@ -257,6 +257,13 @@ pub trait Host {
     fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
         Ok(None)
     }
+    /// Each machine role an installed module declares that the core could
+    /// not be told, with why (`lake-rustfs's role lake: …`): its machines
+    /// get nothing of the module, so the version is not Updated. By
+    /// default none.
+    fn untold_roles(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
     /// The core's own module started alone, after its database was
     /// restored and before any other module: the lake's copy kept apart

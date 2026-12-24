@@ -56,6 +56,12 @@ pub trait Compose {
     fn roles(&self, _module: &str, _manifest: &Manifest) -> Vec<ModuleRole> {
         Vec::new()
     }
+    /// The roles its manifest declares that [`Compose::roles`] cannot
+    /// tell, each with why (a folder `compose.yml` mounts missing from the
+    /// package, an image not set): their machines would get nothing of it.
+    fn untold_roles(&self, _module: &str, _manifest: &Manifest) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// The installed module's events with their schemas (decision 0017),
     /// read from its package.
     fn events(&self, _module: &str, _manifest: &Manifest) -> Option<ModuleEvents> {

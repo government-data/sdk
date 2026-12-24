@@ -205,11 +205,26 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   # The images' vulnerability scan (decision 0031) warns here and never
   # stops a development version (QD_DEV_SCAN=enforce to see a release's
   # refusal); its report is kept beside the version.
+  # qsdk's own status decides (a signed index already there from an
+  # earlier version said nothing of this one: a refused publish was
+  # reported "published", 2026-12-24), then the index must list it.
+  local out rc
+  out="$(mktemp)"
   QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
     "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
     --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem" \
-    --scan "${QD_DEV_SCAN:-warn}" --scan-report "$rel/image-scan.json" "$toml" 2>&1 | tee -a "$DEV/logs/floci" |
-    grep -E '^(index|warning|error|scan .*BLOCKS)' || true
+    --scan "${QD_DEV_SCAN:-warn}" --scan-report "$rel/image-scan.json" "$toml" >"$out" 2>&1
+  rc=$?
+  tee -a "$DEV/logs/floci" <"$out" | grep -E '^(index|warning|error|scan .*BLOCKS)' || true
+  if [ "$rc" -ne 0 ]; then
+    tail -n 20 "$out" >&2
+    rm -f "$out"
+    die "qsdk publish refused $version (exit $rc; see $DEV/logs/floci)"
+  fi
+  rm -f "$out"
+  floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -e --arg v "$version" 'any(.versions[]?; .version == $v and .withdrawn == null)' >/dev/null 2>&1 ||
+    die "$version is not in Floci's signed index after qsdk publish (see $DEV/logs/floci)"
   floci_aws s3api head-object --bucket "$FLOCI_BUCKET" --key index/stable.json.sig >/dev/null 2>&1 ||
     die "qsdk publish did not write the signed index (see $DEV/logs/floci)"
 }

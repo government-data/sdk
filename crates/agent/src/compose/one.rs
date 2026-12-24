@@ -213,3 +213,36 @@ impl DockerCompose {
         crate::route_site::Site::read(&self.install.join("core/.env"))
     }
 }
+
+impl DockerCompose {
+    /// A module's roles from `current/compose.yml` and the `.env` beside
+    /// it, with the declared ones that cannot be told and why; a file that
+    /// does not read tells no role (logged).
+    pub(super) fn derive_roles(
+        &self,
+        module: &str,
+        manifest: &module_manifest::Manifest,
+    ) -> (Vec<crate::module_roles::ModuleRole>, Vec<(String, String)>) {
+        if manifest.topology.is_none() {
+            return (Vec::new(), Vec::new());
+        }
+        let dir = self.install.join(module);
+        let read = |path: std::path::PathBuf| {
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        match read(dir.join("current/compose.yml")).and_then(|c| Ok((c, read(dir.join(".env"))?))) {
+            Ok((compose, env)) => {
+                let package = crate::role_files::Dir(dir.join("current"));
+                crate::module_roles::derive_all(module, manifest, &compose, &env, &package)
+            }
+            Err(err) => {
+                tracing::warn!(%module, "its roles are not told: {err}");
+                let untold = crate::module_roles::declared(manifest)
+                    .into_iter()
+                    .map(|r| (r, err.clone()))
+                    .collect();
+                (Vec::new(), untold)
+            }
+        }
+    }
+}

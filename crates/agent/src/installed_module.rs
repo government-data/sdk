@@ -90,6 +90,14 @@ pub struct InstalledModule {
     /// module's `compose.yml`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<crate::module_roles::ModuleRole>,
+    /// Every role its manifest's `topology` declares, told in `roles` or
+    /// not (`every-machine` for its `every_machine` one; absent: none; an
+    /// older core ignores it). A role declared and not told is one the
+    /// core withholds: a joined machine of it keeps the module running
+    /// rather than remove it (an update whose package lacked a mounted
+    /// folder had the lake removed from its machine, 2026-12-24).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declared_roles: Vec<String>,
     /// The topics it provides, with their schemas, and consumes (decision
     /// 0017; absent: none; a core without `module-events` ignores it). Set
     /// by the host, which reads the schemas from the package.
@@ -229,6 +237,9 @@ impl InstalledModule {
                 })
                 .unwrap_or_default(),
             roles: Vec::new(),
+            declared_roles: manifest
+                .map(crate::module_roles::declared)
+                .unwrap_or_default(),
             events: None,
             internal_hosts: manifest
                 .map(|m| {

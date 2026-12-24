@@ -73,14 +73,50 @@ pub fn derive(
     env: &str,
     package: &dyn Package,
 ) -> Vec<ModuleRole> {
+    derive_all(module, manifest, compose, env, package).0
+}
+
+/// Every role name the manifest's `topology` declares, its
+/// `every_machine` one as [`EVERY_MACHINE_ROLE`]: what its machines are
+/// meant to run, told or not.
+pub fn declared(manifest: &Manifest) -> Vec<String> {
     let Some(topology) = &manifest.topology else {
         return Vec::new();
+    };
+    let mut names: Vec<String> = topology.roles.iter().map(|r| r.name.clone()).collect();
+    if topology.every_machine.is_some() {
+        names.push(EVERY_MACHINE_ROLE.into());
+    }
+    names
+}
+
+/// [`derive`], with each declared role that is not told and why (its
+/// machines would get nothing of the module: an update must not end
+/// Updated so).
+pub fn derive_all(
+    module: &str,
+    manifest: &Manifest,
+    compose: &str,
+    env: &str,
+    package: &dyn Package,
+) -> (Vec<ModuleRole>, Vec<(String, String)>) {
+    let Some(topology) = &manifest.topology else {
+        return (Vec::new(), Vec::new());
+    };
+    let all_untold = |why: String| -> Vec<(String, String)> {
+        declared(manifest)
+            .into_iter()
+            .map(|r| (r, why.clone()))
+            .collect()
     };
     let services = match serde_saphyr::from_str::<ComposeFile>(compose) {
         Ok(file) => file.services,
         Err(e) => {
             tracing::warn!(%module, "its roles are not told: compose.yml does not read: {e}");
-            return Vec::new();
+            return (
+                Vec::new(),
+                all_untold(format!("compose.yml does not read: {e}")),
+            );
         }
     };
     let env = variables(env);
@@ -91,6 +127,7 @@ pub fn derive(
         strategy: module_manifest::Strategy::All,
         secrets: Vec::new(),
     });
+    let mut untold = Vec::new();
     let told: Vec<ModuleRole> = topology
         .roles
         .iter()
@@ -111,6 +148,7 @@ pub fn derive(
             });
             made.map_err(|why| {
                 tracing::warn!(%module, role = %role.name, "the role is not told: {why}");
+                untold.push((role.name.clone(), why));
             })
             .ok()
         })
@@ -126,9 +164,14 @@ pub fn derive(
             bytes,
             "its roles are not told: their files are above {MAX_MODULE_BYTES} bytes"
         );
-        return Vec::new();
+        return (
+            Vec::new(),
+            all_untold(format!(
+                "its roles' files are {bytes} bytes, above {MAX_MODULE_BYTES}"
+            )),
+        );
     }
-    told
+    (told, untold)
 }
 
 /// `compose.yml` and the package files the role's services mount.
