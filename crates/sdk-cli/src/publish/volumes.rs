@@ -33,7 +33,7 @@ fn resolve(path: &str) -> Option<String> {
 }
 
 /// The files a Compose file includes, relative to the package.
-pub(super) fn includes(compose: &serde_json::Value) -> Vec<String> {
+fn includes(compose: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
     let Some(items) = compose.get("include").and_then(|i| i.as_array()) else {
         return out;

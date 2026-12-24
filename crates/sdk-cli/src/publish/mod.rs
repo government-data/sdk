@@ -238,7 +238,7 @@ pub fn publish(
         .collect();
     shared::check(&version.to_string(), &shared_images, &manifests)?;
     logs::check(&release.packages)?;
-    mounts::check(&release.packages)?;
+    mounts::check(&release.packages, &manifests)?;
     volumes::check(&release.packages, &manifests)?;
     icons::check(&release.packages, &manifests)?;
     images::check(registry, added)?;
