@@ -671,3 +671,36 @@ fn the_joined_machines_are_read_with_their_state() {
     let (base, _) = server(&[]);
     assert!(api(&base).rollout().is_err(), "an older core");
 }
+
+#[test]
+fn the_rollouts_clocks_are_the_fresh_reports_of_machines_not_offline() {
+    let now = chrono::Utc::now();
+    let at = |mins: i64| (now - chrono::Duration::minutes(mins)).to_rfc3339();
+    let v = serde_json::json!({ "machines": [
+        { "name": "lake-1", "state": "current",
+          "clock": { "offset_ms": -70_250, "synchronized": false, "reported_at": at(1) } },
+        { "name": "trino-worker", "state": "current",
+          "clock": { "offset_ms": 4, "synchronized": null, "reported_at": at(0) } },
+        { "name": "lake-2", "state": "offline",
+          "clock": { "offset_ms": 0, "synchronized": true, "reported_at": at(1) } },
+        { "name": "old", "state": "current",
+          "clock": { "offset_ms": 0, "synchronized": true, "reported_at": at(9) } },
+        { "name": "legacy", "state": "legacy" }
+    ]});
+    let clocks = super::clocks_of(&v, now);
+    assert_eq!(
+        clocks,
+        [
+            crate::machine_clock::MachineClock {
+                name: "lake-1".into(),
+                offset_ms: -70_250,
+                synchronized: Some(false)
+            },
+            crate::machine_clock::MachineClock {
+                name: "trino-worker".into(),
+                offset_ms: 4,
+                synchronized: None
+            },
+        ]
+    );
+}

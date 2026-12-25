@@ -180,6 +180,12 @@ pub trait Api {
     fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
         Err("this API does not say what the joined machines run".into())
     }
+    /// `GET /updater/v1/machines/rollout`'s `clock` of each joined machine
+    /// with a report of the last minutes ([`crate::machine_clock`]); none
+    /// from an API without it.
+    fn machine_clocks(&self) -> Result<Vec<crate::machine_clock::MachineClock>, String> {
+        Ok(Vec::new())
+    }
     /// `GET /updater/v1/lake/drbd`'s `disks`: each lake machine's disks
     /// ([`crate::lake_room`]); none from an API without them.
     fn lake_disks(&self) -> Result<Vec<crate::lake_room::LakeDisk>, String> {
