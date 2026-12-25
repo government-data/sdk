@@ -303,6 +303,13 @@ impl AgentHost {
                 ),
             )),
         }
+        // Each joined machine's clock against the master's (2026-12-24).
+        if let Ok(clocks) = self.adapters.api.machine_clocks() {
+            out.push(crate::machine_clock::doctor(
+                &clocks,
+                crate::machine_clock::master_synchronized(),
+            ));
+        }
         if let Ok(disks) = self.adapters.api.lake_disks() {
             let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
             let full = crate::lake_room::full_percent(threshold.as_deref());
