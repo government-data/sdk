@@ -201,6 +201,17 @@ fn submission(release: &Release, sha256: &str, operator: &str) -> Result<Submiss
             .into_iter()
             .map(|(path, yaml)| crate::api::configuration::DocumentBody { path, yaml })
             .collect(),
+        layouts: release
+            .layouts()
+            .into_iter()
+            .map(
+                |(source, series, yaml)| crate::api::configuration::LayoutsBody {
+                    source,
+                    series,
+                    yaml,
+                },
+            )
+            .collect(),
     })
 }
 

@@ -7,6 +7,7 @@
 //! catalog/datasets/<dataset>.yaml
 //! catalog/rules/<dataset>/<file>.yaml
 //! catalog/sources/<source>.yaml          (its driver and fields, never a secret)
+//! catalog/sources/<source>/layouts/<series>.yaml  (a files source's formats, quality 0114)
 //! catalog/campaigns/<name>.yaml          (made as a draft once on main)
 //! catalog/schedules/<name>.yaml          (made once on main)
 //! catalog/dimensions.yaml               (the map form's defaults, quality 0111)
@@ -45,6 +46,10 @@ pub enum Kind {
     /// A source the mappings read, declared without its secrets,
     /// `catalog/sources/<source>.yaml` (decision 0025, point 4).
     Source { name: String },
+    /// A files source's formats of one series,
+    /// `catalog/sources/<source>/layouts/<series>.yaml` (quality decision
+    /// 0114, amendment of 2026-12-27): checked and saved by quality.
+    Layouts { source: String, series: String },
     /// A campaign, `catalog/campaigns/<name>.yaml`, made as a draft once the
     /// release is on `main` (decision 0025, point 5).
     Campaign { name: String },
@@ -91,6 +96,10 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
         ["catalog", "sources", _] => Ok(Kind::Source {
             name: stem.to_string(),
         }),
+        ["catalog", "sources", source, "layouts", _] => Ok(Kind::Layouts {
+            source: (*source).to_string(),
+            series: stem.to_string(),
+        }),
         ["catalog", "campaigns", _] => Ok(Kind::Campaign {
             name: stem.to_string(),
         }),
@@ -108,7 +117,8 @@ pub fn classify(path: &str) -> Result<Kind, Refusal> {
         ["dashboards", "dashboards" | "charts" | "datasets", _] => Ok(Kind::Dashboards),
         ["seed", "steps", _] => Ok(Kind::Seed),
         _ => Err(refuse(
-            "outside catalog/datasets, catalog/rules/<dataset>, catalog/sources, catalog/campaigns, \
+            "outside catalog/datasets, catalog/rules/<dataset>, catalog/sources, \
+             catalog/sources/<source>/layouts, catalog/campaigns, \
              catalog/schedules, catalog/dimensions.yaml, catalog/governed.yaml, dashboards and \
              seed/steps",
         )),
