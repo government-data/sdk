@@ -154,3 +154,18 @@ fn the_map_forms_documents_are_allowed() {
     assert_eq!(classify("catalog/governed.yaml").unwrap(), Kind::Governed);
     assert!(classify("catalog/other.yaml").is_err());
 }
+
+#[test]
+fn a_files_sources_formats_are_allowed_by_series() {
+    use config_model::paths::{classify, Kind};
+    assert_eq!(
+        classify("catalog/sources/entregas/layouts/planos.yaml").unwrap(),
+        Kind::Layouts {
+            source: "entregas".into(),
+            series: "planos".into()
+        }
+    );
+    assert!(classify("catalog/sources/entregas/layouts/planos.txt").is_err());
+    assert!(classify("catalog/sources/entregas/otros/planos.yaml").is_err());
+    assert!(classify("catalog/sources/entregas/layouts/a/planos.yaml").is_err());
+}

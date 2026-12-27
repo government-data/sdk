@@ -131,6 +131,7 @@ impl Release {
                 Kind::Manifest
                 | Kind::Dashboards
                 | Kind::Source { .. }
+                | Kind::Layouts { .. }
                 | Kind::Campaign { .. }
                 | Kind::Schedule { .. }
                 | Kind::Dimensions
@@ -154,6 +155,19 @@ impl Release {
             .iter()
             .filter_map(|(p, b)| match classify(p) {
                 Ok(Kind::Source { name }) => Some((name, b.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The files sources' formats the release carries
+    /// (`catalog/sources/<source>/layouts/<series>.yaml`): source, series
+    /// and YAML each, checked by quality.
+    pub fn layouts(&self) -> Vec<(String, String, String)> {
+        self.files
+            .iter()
+            .filter_map(|(p, b)| match classify(p) {
+                Ok(Kind::Layouts { source, series }) => Some((source, series, b.clone())),
                 _ => None,
             })
             .collect()

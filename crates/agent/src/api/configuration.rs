@@ -60,6 +60,20 @@ pub struct Submission {
     /// when none, as a quality that knows none expects.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub documents: Vec<DocumentBody>,
+    /// Its files sources' formats (quality decision 0114, amendment of
+    /// 2026-12-27); left out when none, as a quality that knows none
+    /// expects.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<LayoutsBody>,
+}
+
+/// A files source's formats of one series,
+/// `catalog/sources/<source>/layouts/<series>.yaml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LayoutsBody {
+    pub source: String,
+    pub series: String,
+    pub yaml: String,
 }
 
 /// A document the release carries for quality's map form: its path in
