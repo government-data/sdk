@@ -16,7 +16,7 @@ pub const CONFIG_KIT_REPOSITORY: &str = "tools/config-kit";
 
 /// The image's digest: `tools/config-kit/image.sh digest` of this commit.
 pub const CONFIG_KIT_DIGEST: &str =
-    "sha256:96a8b94195a39e7db3c7e69bf1e19d5a9b193b3645389aed5b3ce83b9b07cc6c";
+    "sha256:2f067820ca53ca7953a04b9548ab5af0a2c6d9e7f57eac45fd7c530ee8b64294";
 
 /// Names another image (development: a local build, pinned by digest).
 pub const IMAGE_VARIABLE: &str = "QD_CONFIG_KIT_IMAGE";
