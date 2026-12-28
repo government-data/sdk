@@ -27,7 +27,7 @@ minute and try again", and any `5xx` as "try again later".
 ## POST /v1/register
 
 ```json
-{"entity": "Confiar Cooperativa Financiera", "email": "ti@confiar.example", "domain": "calidad.confiar.example"}
+{"entity": "Confiar Cooperativa Financiera", "email": "infraestructura@confiar.example", "domain": "calidad.confiar.example"}
 ```
 
 - `entity`: 2 to 120 characters, no control characters.
@@ -39,7 +39,7 @@ minute and try again", and any `5xx` as "try again later".
 `202`:
 
 ```json
-{"registration": "reg-01m9x3c23hm86drmntfeqqhp1s", "email": "t***@confiar.example", "expires_in": 600}
+{"registration": "reg-01m9x3c23hm86drmntfeqqhp1s", "email": "i***@confiar.example", "expires_in": 600}
 ```
 
 The code (6 digits) is valid for `expires_in` seconds (10 minutes) and 5
