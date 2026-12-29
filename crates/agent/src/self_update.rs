@@ -167,8 +167,16 @@ impl SelfUpdate {
                 return AgentStep::Refused(reason(&r));
             }
         }
-        if let Ok(offered) = semver::Version::parse(&a.version) {
-            if offered < self.version {
+        // The downgrade guard's own comparison (precedence); a version
+        // that does not parse is never put, rather than skip the check.
+        match updater::engine::compare_versions(&a.version, &self.version.to_string()) {
+            None => {
+                return AgentStep::Refused(format!(
+                    "the release's agent version {:?} is not a version: not put in place",
+                    a.version
+                ));
+            }
+            Some(std::cmp::Ordering::Less) => {
                 tracing::info!(
                     offered = %a.version,
                     running = %self.version,
@@ -176,6 +184,7 @@ impl SelfUpdate {
                 );
                 return AgentStep::Current;
             }
+            Some(_) => {}
         }
         if self.exe != self.file(BINARY) {
             tracing::warn!(

@@ -21,6 +21,7 @@ mod replicas;
 mod role_backups;
 mod updating;
 mod urgent;
+mod versions;
 
 #[derive(Default)]
 struct Fake {
@@ -58,6 +59,9 @@ struct Fake {
     /// What `machines` answers, one each time it is asked; when one is
     /// left it is answered again; none: the core does not say.
     machines: RefCell<VecDeque<Result<Option<Vec<Machine>>, String>>>,
+    /// What `untold_roles` answers while the new version is up (empty:
+    /// every role told).
+    untold: RefCell<Vec<String>>,
     /// The failing containers' lines a failed start leaves.
     logs: RefCell<Vec<String>>,
     /// What `agent_step` answers, one each time it is asked; when none is
@@ -293,6 +297,13 @@ impl Host for Fake {
             return Err("pg_restore --list failed".into());
         }
         Ok("/backups/government-data-1".into())
+    }
+    fn untold_roles(&self) -> Vec<String> {
+        if self.up.borrow().as_str() == "1.3.0" {
+            self.untold.borrow().clone()
+        } else {
+            Vec::new()
+        }
     }
     fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
         self.note(format!("machines:{}", self.up.borrow()));

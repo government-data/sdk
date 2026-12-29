@@ -14,7 +14,9 @@
 //!
 //! Pure: no file, no archive, no network.
 
+pub mod dimensions;
 mod error;
+pub mod governed;
 mod manifest;
 pub mod paths;
 mod release;
@@ -23,7 +25,7 @@ pub mod sums;
 
 pub use error::Refusal;
 pub use manifest::{FileHash, Manifest, FORMAT, MANIFEST};
-pub use release::{hashes, DatasetFiles, Expected, Release};
+pub use release::{hashes, DatasetFiles, Expected, Release, SeedStep};
 
 /// The archive's name for `version`: `configuration-<version>.tar.gz`.
 pub fn archive_name(version: &semver::Version) -> String {

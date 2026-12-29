@@ -205,11 +205,26 @@ floci_publish() { # copy the version, rewrite it to Floci, publish it with qsdk
   # The images' vulnerability scan (decision 0031) warns here and never
   # stops a development version (QD_DEV_SCAN=enforce to see a release's
   # refusal); its report is kept beside the version.
+  # qsdk's own status decides (a signed index already there from an
+  # earlier version said nothing of this one: a refused publish was
+  # reported "published", 2026-12-24), then the index must list it.
+  local out rc
+  out="$(mktemp)"
   QSDK_TRIVY_ADD_HOST="${FLOCI_REGISTRY%:*}:127.0.0.1" \
     "$QSDK" publish --channel stable --bucket "$FLOCI_BUCKET" --region "$FLOCI_REGION" \
     --kms-key "$FLOCI_KEY" --index-key "$FD/index-key.pem" \
-    --scan "${QD_DEV_SCAN:-warn}" --scan-report "$rel/image-scan.json" "$toml" 2>&1 | tee -a "$DEV/logs/floci" |
-    grep -E '^(index|warning|error|scan .*BLOCKS)' || true
+    --scan "${QD_DEV_SCAN:-warn}" --scan-report "$rel/image-scan.json" "$toml" >"$out" 2>&1
+  rc=$?
+  tee -a "$DEV/logs/floci" <"$out" | grep -E '^(index|warning|error|scan .*BLOCKS)' || true
+  if [ "$rc" -ne 0 ]; then
+    tail -n 20 "$out" >&2
+    rm -f "$out"
+    die "qsdk publish refused $version (exit $rc; see $DEV/logs/floci)"
+  fi
+  rm -f "$out"
+  floci_aws s3 cp "s3://$FLOCI_BUCKET/index/stable.json" - 2>/dev/null |
+    jq -e --arg v "$version" 'any(.versions[]?; .version == $v and .withdrawn == null)' >/dev/null 2>&1 ||
+    die "$version is not in Floci's signed index after qsdk publish (see $DEV/logs/floci)"
   floci_aws s3api head-object --bucket "$FLOCI_BUCKET" --key index/stable.json.sig >/dev/null 2>&1 ||
     die "qsdk publish did not write the signed index (see $DEV/logs/floci)"
 }
@@ -235,7 +250,7 @@ floci_install() { # the master: install.sh with --code, the agent of this checko
     profile_arn: {value: "arn:aws:rolesanywhere:\($r):\($a):profile/qd-dev"},
     installation_role_arn: {value: "arn:aws:iam::\($a):role/government-data-installation"},
     index_public_key_pem: {value: $k}}' >"$outputs"
-  [ -s "$FD/code" ] || "$QSDK" new-installation --domain "$QS_VERIFY_DOMAIN" --outputs "$outputs" >"$FD/code" 2>>"$DEV/logs/floci" ||
+  [ -s "$FD/code" ] || "$QSDK" new-installation --domain "$QS_VERIFY_DOMAIN" --entity "${QD_DEV_ENTITY:-qd-dev}" --outputs "$outputs" >"$FD/code" 2>>"$DEV/logs/floci" ||
     die "qsdk new-installation failed"
   code="$(cat "$FD/code")"
   # Never run in the development mode (no Roles Anywhere): a stub, pinned by its own hash.
@@ -248,7 +263,7 @@ floci_install() { # the master: install.sh with --code, the agent of this checko
   if [ "$rc" = 10 ]; then
     floci_ca
     sudo -n cat "$root/etc/government-data/enrolment/request.csr" >"$FD/request.csr"
-    "$QSDK" sign-enrolment --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
+    "$QSDK" sign-enrolment --outputs "$outputs" --ca-cert "$FD/ca/ca.pem" --ca-key "$FD/ca/ca.key" --days 30 \
       --out "$FD/certificate.pem" "$FD/request.csr" 2>>"$DEV/logs/floci" || die "sign-enrolment failed"
     rc=0; "${run[@]}" --certificate "$FD/certificate.pem" >>"$DEV/logs/floci" 2>&1 || rc=$?
   fi

@@ -1,6 +1,6 @@
 [package]
 name = "agent"
-version = "0.25.5"
+version = "0.26.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -58,3 +58,4 @@ x509-cert.workspace = true
 # client (ring, as ureq's rustls uses).
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+proptest.workspace = true

@@ -303,6 +303,13 @@ impl AgentHost {
                 ),
             )),
         }
+        // Each joined machine's clock against the master's (2026-12-24).
+        if let Ok(clocks) = self.adapters.api.machine_clocks() {
+            out.push(crate::machine_clock::doctor(
+                &clocks,
+                crate::machine_clock::master_synchronized(),
+            ));
+        }
         if let Ok(disks) = self.adapters.api.lake_disks() {
             let threshold = std::env::var(crate::lake_room::FULL_PERCENT_VAR).ok();
             let full = crate::lake_room::full_percent(threshold.as_deref());
@@ -566,6 +573,24 @@ impl Host for AgentHost {
     /// neither until told again: done here, else the machines could not
     /// take the version before the next round); `None` from a core without
     /// `role-rollout`.
+    /// Each installed module's declared role its `compose.yml`, `.env`
+    /// and package cannot tell (read again here, as the modules were told).
+    fn untold_roles(&self) -> Vec<String> {
+        let compose = &self.adapters.compose;
+        let Ok(i) = compose.installed() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for name in i.modules.keys() {
+            let Ok(Some(manifest)) = compose.manifest(name) else {
+                continue;
+            };
+            for (role, why) in compose.untold_roles(name, &manifest) {
+                out.push(format!("{name}'s role {role} ({why})"));
+            }
+        }
+        out
+    }
     fn machines(&self) -> Result<Option<Vec<updater::engine::Machine>>, String> {
         let features = self.adapters.api.features()?;
         if !features.has(Features::ROLE_ROLLOUT) {

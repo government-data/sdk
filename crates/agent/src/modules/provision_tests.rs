@@ -338,6 +338,43 @@ fn a_new_version_gets_its_new_needs_and_twice_is_once() {
     assert_eq!(notes[1], notes[3]);
 }
 
+/// An update's provision (the updater runs it for every new package)
+/// sends the new version's role claim: the core replaces the stored one
+/// (quality 0112 renamed the claim's actions in bi-superset's manifest).
+#[test]
+fn a_new_version_sends_its_new_role_claim() {
+    let f = fake();
+    add(&f, "bi").unwrap();
+    let next = super::tests::manifest(
+        "bi",
+        &BI.replace(
+            "values: { author: 'bi:Author' }",
+            "values: { owner: 'bi:Owner', supervisor: 'bi:Supervisor' }",
+        )
+        .replace(
+            "permissions: { actions: [{ name: 'bi:Author', description: { en: Author, es: Autor } }] }",
+            "permissions: { actions: [{ name: 'bi:Author', description: { en: Author, es: Autor } }, \
+             { name: 'bi:Owner', description: { en: Owner, es: Dueño } }, \
+             { name: 'bi:Supervisor', description: { en: Supervisor, es: Supervisor } }] }",
+        ),
+    )
+    .unwrap();
+    let p = &f.provision;
+    provision::provision(p, &next, &["trino".into()], &[], &mut |_| Ok(())).unwrap();
+    let sent = p.sent.borrow();
+    let claim = |i: usize| sent[i].people.as_ref().unwrap().role_claim.clone().unwrap();
+    assert_eq!(claim(0).values.keys().collect::<Vec<_>>(), ["author"]);
+    let new = claim(sent.len() - 1);
+    assert_eq!(new.name, "bi_roles");
+    assert_eq!(
+        new.values.into_iter().collect::<Vec<_>>(),
+        [
+            ("owner".to_string(), "bi:Owner".to_string()),
+            ("supervisor".to_string(), "bi:Supervisor".to_string())
+        ]
+    );
+}
+
 /// Invented: an orchestrator whose machine client asks for the core's own
 /// audience beside its consumed capability's.
 const ORCH: &str =

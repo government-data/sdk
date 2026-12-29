@@ -257,6 +257,13 @@ pub trait Host {
     fn machines(&self) -> Result<Option<Vec<Machine>>, String> {
         Ok(None)
     }
+    /// Each machine role an installed module declares that the core could
+    /// not be told, with why (`lake-rustfs's role lake: …`): its machines
+    /// get nothing of the module, so the version is not Updated. By
+    /// default none.
+    fn untold_roles(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn restore_database(&self, backup: &Path) -> Result<(), String>;
     /// The core's own module started alone, after its database was
     /// restored and before any other module: the lake's copy kept apart
@@ -376,22 +383,24 @@ fn fit_block(block: &str, max: usize) -> String {
     format!("{head}\n…\n{}", kept.join("\n"))
 }
 
-/// `X.Y.Z` as numbers (`None` if it is not a version).
-fn semver(v: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = v.trim().trim_start_matches('v').split('.');
-    let n = |p: Option<&str>| p?.parse::<u64>().ok();
-    let version = (n(parts.next())?, n(parts.next())?, n(parts.next())?);
-    parts.next().is_none().then_some(version)
+/// A version as semantic versioning reads it (a leading `v` allowed), or
+/// `None`. Pre-releases and build metadata are part of it.
+pub fn parse_version(v: &str) -> Option<semver::Version> {
+    semver::Version::parse(v.trim().trim_start_matches('v')).ok()
 }
 
-/// Whether `offered` is newer than `current`. An installation with a version
-/// that does not parse (a development one) takes any other published version.
+/// How `a` stands to `b` by semantic versioning's precedence (build
+/// metadata does not count; a pre-release comes before its release), or
+/// `None` when either does not parse. The one comparison of the downgrade
+/// guards: the engine's, the cloud's offer and the agent's own.
+pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    Some(parse_version(a)?.cmp_precedence(&parse_version(b)?))
+}
+
+/// Whether `offered` is newer than `current`. A version that does not
+/// parse, on either side, is never newer: nothing is taken over it.
 pub fn is_newer(offered: &str, current: &str) -> bool {
-    match (semver(offered), semver(current)) {
-        (Some(o), Some(c)) => o > c,
-        (Some(_), None) => offered != current,
-        (None, _) => false,
-    }
+    compare_versions(offered, current) == Some(std::cmp::Ordering::Greater)
 }
 
 fn difference(a: &[String], b: &[String]) -> Vec<String> {

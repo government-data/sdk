@@ -33,6 +33,7 @@ pub mod lake_pools;
 pub mod lake_room;
 pub mod lake_tiebreaker;
 pub mod log_tail;
+pub mod machine_clock;
 pub mod machine_copies;
 pub mod manifests;
 pub mod menu_icon;

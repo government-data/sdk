@@ -35,6 +35,10 @@ pub enum Refusal {
     /// A file in the archive but not listed.
     #[error("{0}: in the archive but not listed in configuration.yaml")]
     Unlisted(String),
+    /// `catalog/dimensions.yaml` or `catalog/governed.yaml` does not hold:
+    /// the file and every reason.
+    #[error("{path}: {why}")]
+    Invalid { path: String, why: String },
     /// A rules folder without its dataset's mapping.
     #[error("catalog/rules/{0}/: no mapping catalog/datasets/{0}.yaml")]
     NoMapping(String),

@@ -37,6 +37,32 @@ pub struct Permissions {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub policies: Vec<Policy>,
+    /// The words its descriptions name as `{{word}}` / `{{Word}}`, with
+    /// their defaults (quality decision 0112). Needs a core with the
+    /// feature `module-labels`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<crate::labels::Labels>,
+}
+
+impl Permissions {
+    /// Its texts with the default words put in and no words left: for a
+    /// core that does not take them (quality decision 0112).
+    pub fn with_default_words(mut self) -> Self {
+        let Some(labels) = self.labels.take() else {
+            return self;
+        };
+        let both = |d: &mut InLanguages| {
+            d.en = crate::labels::render(&d.en, &labels.en);
+            d.es = crate::labels::render(&d.es, &labels.es);
+        };
+        self.actions
+            .iter_mut()
+            .for_each(|a| both(&mut a.description));
+        self.policies
+            .iter_mut()
+            .for_each(|p| both(&mut p.description));
+        self
+    }
 }
 
 /// An action, `<module>:<Verb>`.
@@ -49,6 +75,11 @@ pub struct Action {
     /// whole. Needs a core that takes it (1.4.0 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
+    /// The names it had before (renamed): a core that takes them rewrites
+    /// its custom policies naming one, so they keep allowing what they did.
+    /// Each with the module's prefix, not a name declared now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formerly: Vec<String>,
 }
 
 /// A resource kind: a lower-case letter, then lower-case letters, digits
@@ -67,6 +98,10 @@ pub struct Policy {
     pub name: String,
     pub description: InLanguages,
     pub actions: Vec<String>,
+    /// The names it had before (renamed): a core that takes them moves
+    /// whatever was attached to one onto this policy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formerly: Vec<String>,
 }
 
 fn invalid(why: String) -> ManifestError {
@@ -126,8 +161,17 @@ pub(crate) fn validate<'a>(
     let Some(p) = permissions else {
         return Ok(declared);
     };
+    if let Some(labels) = &p.labels {
+        crate::labels::validate(labels)?;
+    }
+    let words = |name: &str, d: &InLanguages| {
+        [&d.en, &d.es]
+            .iter()
+            .try_for_each(|t| crate::labels::check_placeholders(name, t, p.labels.as_ref()))
+    };
     for a in &p.actions {
         check_own(module, "permissions.actions", &a.name, &a.description)?;
+        words(&a.name, &a.description)?;
         if a.resource.as_deref().is_some_and(|k| !resource_kind(k)) {
             return Err(invalid(format!(
                 "permissions.actions: {:?}: its resource is lower-case letters, digits and -, at most 32",
@@ -149,6 +193,7 @@ pub(crate) fn validate<'a>(
             &policy.name,
             &policy.description,
         )?;
+        words(&policy.name, &policy.description)?;
         if !policies.insert(policy.name.as_str()) {
             return Err(invalid(format!(
                 "permissions.policies: {:?} appears twice",
@@ -162,7 +207,45 @@ pub(crate) fn validate<'a>(
             declared.check(&policy.name, a)?;
         }
     }
+    let actions_before = p.actions.iter().map(|a| (a.name.as_str(), &a.formerly));
+    formerly(
+        module,
+        "permissions.actions",
+        &declared.actions,
+        actions_before,
+    )?;
+    let policies_before = p.policies.iter().map(|p| (p.name.as_str(), &p.formerly));
+    formerly(module, "permissions.policies", &policies, policies_before)?;
     Ok(declared)
+}
+
+/// `formerly`: each earlier name with the module's prefix, not a name
+/// declared now, given once across the actions (or the policies).
+fn formerly<'a>(
+    module: &str,
+    what: &str,
+    now: &BTreeSet<&str>,
+    entries: impl Iterator<Item = (&'a str, &'a Vec<String>)>,
+) -> Result<(), ManifestError> {
+    let mut seen = BTreeSet::new();
+    for (name, before) in entries {
+        for old in before {
+            if prefix(old) != Some(module) {
+                return Err(invalid(format!(
+                    "{what}: {name:?}: formerly {old:?} is not <module>:<Name> with the module's name"
+                )));
+            }
+            if now.contains(old.as_str()) {
+                return Err(invalid(format!(
+                    "{what}: {name:?}: formerly {old:?} is a name declared now"
+                )));
+            }
+            if !seen.insert(old.as_str()) {
+                return Err(invalid(format!("{what}: formerly {old:?} appears twice")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A name with the module's prefix and its description.

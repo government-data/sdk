@@ -316,3 +316,33 @@ fn every_machine_is_told_as_one_more_role_marked_so() {
         true
     );
 }
+
+#[test]
+fn a_role_left_out_is_named_with_why_and_every_declared_role_is_listed() {
+    let m = manifest(
+        "    - { name: lake, services: [rustfs], strategy: all }\n\
+         \x20   - { name: lake-gate, services: [gate], strategy: all }\n",
+    );
+    assert_eq!(declared(&m), ["lake", "lake-gate"]);
+    let mut missing = package();
+    missing.0.remove("compose/rustfs-tls.sh");
+    let (told, untold) = derive_all("lake-rustfs", &m, MOUNTS, &env(), &missing);
+    assert_eq!(told.len(), 1);
+    assert_eq!(untold.len(), 1);
+    assert_eq!(untold[0].0, "lake");
+    assert!(
+        untold[0]
+            .1
+            .starts_with("compose.yml mounts ./compose/rustfs-tls.sh, which the package lacks"),
+        "{}",
+        untold[0].1
+    );
+    let (told, untold) = derive_all("lake-rustfs", &m, "services: [", &env(), &package());
+    assert!(told.is_empty());
+    let names: Vec<&str> = untold.iter().map(|(r, _)| r.as_str()).collect();
+    assert_eq!(
+        names,
+        ["lake", "lake-gate"],
+        "compose.yml unread: every role"
+    );
+}

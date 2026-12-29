@@ -56,6 +56,12 @@ pub trait Compose {
     fn roles(&self, _module: &str, _manifest: &Manifest) -> Vec<ModuleRole> {
         Vec::new()
     }
+    /// The roles its manifest declares that [`Compose::roles`] cannot
+    /// tell, each with why (a folder `compose.yml` mounts missing from the
+    /// package, an image not set): their machines would get nothing of it.
+    fn untold_roles(&self, _module: &str, _manifest: &Manifest) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// The installed module's events with their schemas (decision 0017),
     /// read from its package.
     fn events(&self, _module: &str, _manifest: &Manifest) -> Option<ModuleEvents> {
@@ -173,6 +179,12 @@ pub trait Api {
     /// against the installed version. An API without the call refuses.
     fn rollout(&self) -> Result<Vec<updater::engine::Machine>, String> {
         Err("this API does not say what the joined machines run".into())
+    }
+    /// `GET /updater/v1/machines/rollout`'s `clock` of each joined machine
+    /// with a report of the last minutes ([`crate::machine_clock`]); none
+    /// from an API without it.
+    fn machine_clocks(&self) -> Result<Vec<crate::machine_clock::MachineClock>, String> {
+        Ok(Vec::new())
     }
     /// `GET /updater/v1/lake/drbd`'s `disks`: each lake machine's disks
     /// ([`crate::lake_room`]); none from an API without them.

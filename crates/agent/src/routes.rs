@@ -215,12 +215,20 @@ pub fn core_internal(install: &Path, dir: &Path) -> Result<bool, String> {
 /// into `dir`, on `site` (its error returned only when a file is to be
 /// written), and remove every other module's route file there. A route
 /// `via: gate` is [`crate::gate_routes`]'s: its file is kept as it is.
+///
+/// A module's internal router names the core's `machines` TLS options,
+/// which `internal.yml` defines; until install.sh puts that file in `dir`
+/// (once the internal certificate is issued) the routes are written
+/// without it, so Traefik does not log "unknown TLS options" for each such
+/// router at the install's first start. The provision step's sync, with
+/// `internal.yml` there, adds them.
 pub fn sync(
     dir: &Path,
     installed: &[(String, Option<Manifest>)],
     site: &Result<Site, String>,
 ) -> Result<(), String> {
     let site = || site.as_ref().map_err(Clone::clone);
+    let tls_options = dir.join("internal.yml").exists();
     let mut keep = Vec::new();
     for (module, manifest) in installed {
         let Some(m) = manifest else { continue };
@@ -236,7 +244,7 @@ pub fn sync(
             continue;
         }
         let site = site()?;
-        let text = render(module, route, m.auth, called_inside(m), site);
+        let text = render(module, route, m.auth, tls_options && called_inside(m), site);
         write(
             dir,
             module,

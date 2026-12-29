@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use module_manifest::{Frame, Manifest, MenuRequires, Permissions};
+use module_manifest::{Frame, Landing, Manifest, MenuRequires, Permissions};
 use serde::Serialize;
 
 /// What a core understands beyond the first `updater/v1` calls (decision
@@ -50,6 +50,15 @@ impl Features {
     /// `GET /updater/v1/machines/rollout`: whether each joined machine runs
     /// the installed version (gap 5 of the update tests).
     pub const ROLE_ROLLOUT: &'static str = "role-rollout";
+    /// `menu.landing` in `PUT /updater/v1/modules` (quality decision 0112).
+    pub const MENU_LANDING: &'static str = "menu-landing";
+    /// `permissions.labels` in `PUT /updater/v1/modules` (quality decision
+    /// 0112): words in the permissions' texts.
+    pub const MODULE_LABELS: &'static str = "module-labels";
+    /// `GET /updater/v1/config-orders/next` and `PUT …/{id}` (core
+    /// decision 0114): a configuration release or a seed asked from
+    /// Settings, taken by the agent.
+    pub const CONFIG_ORDERS: &'static str = "config-orders";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)
@@ -85,6 +94,14 @@ pub struct InstalledModule {
     /// module's `compose.yml`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<crate::module_roles::ModuleRole>,
+    /// Every role its manifest's `topology` declares, told in `roles` or
+    /// not (`every-machine` for its `every_machine` one; absent: none; an
+    /// older core ignores it). A role declared and not told is one the
+    /// core withholds: a joined machine of it keeps the module running
+    /// rather than remove it (an update whose package lacked a mounted
+    /// folder had the lake removed from its machine, 2026-12-24).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declared_roles: Vec<String>,
     /// The topics it provides, with their schemas, and consumes (decision
     /// 0017; absent: none; a core without `module-events` ignores it). Set
     /// by the host, which reads the schemas from the package.
@@ -137,6 +154,10 @@ pub struct ModuleMenu {
     /// core ignores it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
+    /// Who lands on which of its pages (quality decision 0112; only to a
+    /// core with the feature `menu-landing`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landing: Option<Landing>,
 }
 
 /// A text in each language the web speaks.
@@ -181,6 +202,10 @@ impl InstalledModule {
                     requires: menu.requires.clone(),
                     icon: None,
                     frame: menu.frame.clone(),
+                    landing: menu
+                        .landing
+                        .clone()
+                        .filter(|_| features.has(Features::MENU_LANDING)),
                 }
             });
         Self {
@@ -196,7 +221,16 @@ impl InstalledModule {
             menu,
             permissions: manifest
                 .and_then(|m| m.permissions.clone())
-                .filter(|_| features.has(Features::MODULE_PERMISSIONS)),
+                .filter(|_| features.has(Features::MODULE_PERMISSIONS))
+                // A core without the words gets the texts with the
+                // defaults put in, never `{{owner}}` (quality decision 0112).
+                .map(|p| {
+                    if features.has(Features::MODULE_LABELS) {
+                        p
+                    } else {
+                        p.with_default_words()
+                    }
+                }),
             provides: manifest
                 .map(|m| {
                     m.provides
@@ -207,6 +241,9 @@ impl InstalledModule {
                 })
                 .unwrap_or_default(),
             roles: Vec::new(),
+            declared_roles: manifest
+                .map(crate::module_roles::declared)
+                .unwrap_or_default(),
             events: None,
             internal_hosts: manifest
                 .map(|m| {

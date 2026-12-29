@@ -196,3 +196,46 @@ fn an_action_may_name_the_kind_of_resource_it_acts_on() {
         assert!(with(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_renamed_action_or_policy_names_what_it_was() {
+    let m = Manifest::parse(&bi_with(
+        "- name: bi-superset:Author\n      description:",
+        "- name: bi-superset:Author\n      formerly: [bi-superset:Write]\n      description:",
+    ))
+    .unwrap();
+    let p = m.permissions.unwrap();
+    assert_eq!(p.actions[0].formerly, ["bi-superset:Write"]);
+    assert!(p.actions[1].formerly.is_empty());
+    let m = Manifest::parse(&bi_with(
+        "- name: bi-superset:Authors\n",
+        "- name: bi-superset:Authors\n      formerly: [bi-superset:Writers]\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        m.permissions.unwrap().policies[0].formerly,
+        ["bi-superset:Writers"]
+    );
+    let action = |former: &str| {
+        bi_with(
+            "- name: bi-superset:Author\n      description:",
+            &format!("- name: bi-superset:Author\n      formerly: [{former}]\n      description:"),
+        )
+    };
+    refused(&action("quality:Write"), "the module's name");
+    refused(&action("bi-superset:write"), "the module's name");
+    refused(&action("bi-superset:Administer"), "declared now");
+    refused(
+        &bi_with(
+            "- name: bi-superset:Administrators\n",
+            "- name: bi-superset:Administrators\n      formerly: [bi-superset:Authors]\n",
+        ),
+        "declared now",
+    );
+    let twice = action("bi-superset:Write").replacen(
+        "- name: bi-superset:Administer\n",
+        "- name: bi-superset:Administer\n      formerly: [bi-superset:Write]\n",
+        1,
+    );
+    refused(&twice, "appears twice");
+}

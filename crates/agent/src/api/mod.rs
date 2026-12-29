@@ -34,6 +34,7 @@ use updater::state::State;
 
 use crate::host::{Api, Features, InstalledModule};
 
+pub mod config_orders;
 pub mod configuration;
 pub mod internal_files;
 pub mod modules;
@@ -473,6 +474,12 @@ impl Api for UpdaterApi {
             .collect())
     }
 
+    fn machine_clocks(&self) -> Result<Vec<crate::machine_clock::MachineClock>, String> {
+        let path = "/machines/rollout";
+        let v = self.call("GET", path, None)?;
+        Ok(clocks_of(&v, chrono::Utc::now()))
+    }
+
     fn role_backup(
         &self,
         module: &str,
@@ -486,6 +493,30 @@ impl Api for UpdaterApi {
         let v = self.call("GET", &path, None)?;
         serde_json::from_value(v).map_err(|e| format!("GET {PREFIX}{path}: {e}"))
     }
+}
+
+/// The rollout's machines' clocks reported within five minutes of `now`
+/// (an offline machine's last word is not its clock now).
+fn clocks_of(
+    v: &serde_json::Value,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<crate::machine_clock::MachineClock> {
+    v["machines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["state"] != "offline")
+        .filter_map(|m| {
+            let c = &m["clock"];
+            let at = chrono::DateTime::parse_from_rfc3339(c["reported_at"].as_str()?).ok()?;
+            (now - at.with_timezone(&chrono::Utc) <= chrono::Duration::minutes(5)).then_some(())?;
+            Some(crate::machine_clock::MachineClock {
+                name: m["name"].as_str()?.to_string(),
+                offset_ms: c["offset_ms"].as_i64()?,
+                synchronized: c["synchronized"].as_bool(),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

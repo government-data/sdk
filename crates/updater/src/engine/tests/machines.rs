@@ -182,3 +182,34 @@ fn a_core_that_does_not_say_is_not_waited_for() {
     assert!(f.did("machines:1.3.0"));
     assert_eq!(f.now.get() - before, 0);
 }
+
+#[test]
+fn a_role_the_core_was_not_told_sends_it_back_though_the_machines_report_current() {
+    // 2026-12-24: lake-rustfs's package lacked a folder its compose.yml
+    // mounts; its role was not told, lake-1 got nothing of it and reported
+    // current. The version must not be Updated so.
+    let f = Fake::new();
+    *f.untold.borrow_mut() =
+        vec!["lake-rustfs's role lake: compose.yml mounts ./lake, which the package lacks".into()];
+    answers(
+        &f,
+        vec![Ok(Some(vec![machine(
+            "lake-1",
+            MachineState::Current,
+            true,
+        )]))],
+    );
+    let mut s = State::new("1.2.0");
+    run(&f, &mut s, Who::Person);
+    let last = s.last.as_ref().unwrap();
+    assert_eq!(last.kind, OutcomeKind::RolledBack, "{}", last.detail);
+    assert!(
+        last.detail.contains(
+            "the core was not told lake-rustfs's role lake: compose.yml mounts ./lake, \
+             which the package lacks"
+        ),
+        "{}",
+        last.detail
+    );
+    assert_eq!(s.installed_version, "1.2.0");
+}

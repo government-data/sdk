@@ -88,7 +88,28 @@ impl Release {
             files: texts,
         };
         release.catalog()?;
+        release.documents()?;
         Ok(release)
+    }
+
+    /// `catalog/dimensions.yaml` and `catalog/governed.yaml`, if carried,
+    /// checked (quality decision 0111).
+    pub fn documents(&self) -> Result<(), Refusal> {
+        let datasets: Vec<String> = self.catalog()?.into_iter().map(|d| d.dataset).collect();
+        for (path, body) in &self.files {
+            let why = match classify(path)? {
+                Kind::Dimensions => crate::dimensions::check(body),
+                Kind::Governed => crate::governed::check(body, &datasets),
+                _ => continue,
+            };
+            if !why.is_empty() {
+                return Err(Refusal::Invalid {
+                    path: path.clone(),
+                    why: why.join("; "),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The catalog's datasets, by name, each with its mapping; a rules
@@ -110,8 +131,11 @@ impl Release {
                 Kind::Manifest
                 | Kind::Dashboards
                 | Kind::Source { .. }
+                | Kind::Layouts { .. }
                 | Kind::Campaign { .. }
                 | Kind::Schedule { .. }
+                | Kind::Dimensions
+                | Kind::Governed
                 | Kind::Seed => {}
             }
         }
@@ -131,6 +155,19 @@ impl Release {
             .iter()
             .filter_map(|(p, b)| match classify(p) {
                 Ok(Kind::Source { name }) => Some((name, b.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The files sources' formats the release carries
+    /// (`catalog/sources/<source>/layouts/<series>.yaml`): source, series
+    /// and YAML each, checked by quality.
+    pub fn layouts(&self) -> Vec<(String, String, String)> {
+        self.files
+            .iter()
+            .filter_map(|(p, b)| match classify(p) {
+                Ok(Kind::Layouts { source, series }) => Some((source, series, b.clone())),
                 _ => None,
             })
             .collect()
@@ -160,6 +197,17 @@ impl Release {
             .collect()
     }
 
+    /// The map form's documents (`catalog/dimensions.yaml`,
+    /// `catalog/governed.yaml`, quality decision 0111), by path with their
+    /// YAML: sent to the core with the release.
+    pub fn form_documents(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter(|(p, _)| matches!(classify(p), Ok(Kind::Dimensions | Kind::Governed)))
+            .map(|(p, b)| (p.clone(), b.clone()))
+            .collect()
+    }
+
     /// The seed's files (`seed/README.md`, `seed/steps/*.yaml`), by path:
     /// carried for the config kit, never sent to the core.
     pub fn seed(&self) -> Vec<(&str, &str)> {
@@ -170,6 +218,39 @@ impl Release {
             .collect()
     }
 
+    /// Its seed's steps (`seed/steps/<step>.yaml`), sorted, each with its
+    /// `description` (empty when it has none or does not read): what
+    /// Settings shows before a seed (core decision 0114).
+    pub fn seed_steps(&self) -> Vec<SeedStep> {
+        #[derive(serde::Deserialize)]
+        struct Head {
+            #[serde(default)]
+            description: String,
+        }
+        let mut out: Vec<SeedStep> = self
+            .seed()
+            .into_iter()
+            .filter_map(|(p, body)| {
+                let name = p.strip_prefix("seed/steps/")?;
+                let step = name
+                    .strip_suffix(".yaml")
+                    .or_else(|| name.strip_suffix(".yml"))?;
+                if step.contains('/') {
+                    return None;
+                }
+                let description = serde_saphyr::from_str::<Head>(body)
+                    .map(|h| h.description.trim().to_string())
+                    .unwrap_or_default();
+                Some(SeedStep {
+                    step: step.to_string(),
+                    description,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.step.cmp(&b.step));
+        out
+    }
+
     /// The dashboards' files, by path under `dashboards/`.
     pub fn dashboards(&self) -> Vec<(&str, &str)> {
         self.files
@@ -177,6 +258,13 @@ impl Release {
             .filter_map(|(p, b)| Some((p.strip_prefix("dashboards/")?, b.as_str())))
             .collect()
     }
+}
+
+/// A seed step of a release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedStep {
+    pub step: String,
+    pub description: String,
 }
 
 /// The manifest's entries for `files` (path to bytes), sorted, after the

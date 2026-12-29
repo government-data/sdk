@@ -183,3 +183,52 @@ fn the_version_names_the_build_when_there_is_one() {
     assert!(version_line().starts_with("government-data-agent "));
     assert!(version().starts_with(env!("CARGO_PKG_VERSION")));
 }
+
+#[test]
+fn an_agent_whose_version_does_not_parse_is_refused() {
+    let (d, me, mut a) = setup("unparsed", "echo government-data-agent 0.26.0");
+    for v in ["", "latest", "0.26", "v0.26.0.1"] {
+        a.version = v.into();
+        assert!(
+            matches!(me.step(&a), AgentStep::Refused(_)),
+            "{v:?} must not be put"
+        );
+        assert!(!d.join("pending").exists(), "{v:?} was put");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn an_older_pre_release_agent_keeps_itself() {
+    let (d, me, mut a) = setup("pre", "echo government-data-agent 0.25.0-rc.1");
+    a.version = "0.25.0-rc.1".into();
+    assert_eq!(me.step(&a), AgentStep::Current);
+    assert!(!d.join("pending").exists());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+    /// Whatever the release names, an agent older than this one (by
+    /// precedence) is never put in its place.
+    #[test]
+    fn an_older_agent_is_never_put(
+        minor in 0u64..30, patch in 0u64..3, pre in proptest::option::of("[a-z]{1,3}(\\.(0|[1-9][0-9]?))?"),
+    ) {
+        let mut v = semver::Version::new(0, minor, patch);
+        if let Some(p) = &pre {
+            v.pre = semver::Prerelease::new(p).unwrap();
+        }
+        let (d, me, mut a) = setup("prop", &format!("echo government-data-agent {v}"));
+        a.version = v.to_string();
+        let older = v.cmp_precedence(&semver::Version::new(0, 25, 0)) == std::cmp::Ordering::Less;
+        let step = me.step(&a);
+        if older {
+            proptest::prop_assert_eq!(step, AgentStep::Current);
+            proptest::prop_assert!(!d.join("pending").exists());
+        } else {
+            proptest::prop_assert_eq!(step, AgentStep::Restart);
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

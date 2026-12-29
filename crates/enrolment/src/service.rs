@@ -664,8 +664,8 @@ fn code_mail(entity: &str, domain: &str, code: &str, minutes: i64) -> (String, S
     (
         format!("Código de verificación / Verification code: {code}"),
         format!(
-            "Su código de verificación para instalar Government Data ({entity}, {domain}) es:\n\n    {code}\n\n\
-             Escríbalo en el instalador. Vence en {minutes} minutos. Si usted no está instalando la plataforma, ignore este correo.\n\n\
+            "El código de verificación para instalar Government Data ({entity}, {domain}) es:\n\n    {code}\n\n\
+             Escribirlo en el instalador. Vence en {minutes} minutos. Si no se está instalando la plataforma, ignorar este correo.\n\n\
              ---\n\n\
              Your verification code to install Government Data ({entity}, {domain}) is:\n\n    {code}\n\n\
              Type it in the installer. It expires in {minutes} minutes. If you are not installing the platform, ignore this e-mail.\n"

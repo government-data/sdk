@@ -42,9 +42,11 @@ fn release(version: &str, state: &str, conflicts: &[(&str, &str)]) -> Listed {
         datasets: vec!["loans".into(), "people".into()],
         main_commit: None,
         reason: None,
+        dashboards_requested_at: None,
         conflicts: conflicts
             .iter()
             .map(|(d, f)| Conflict {
+                exported: false,
                 dataset: d.to_string(),
                 file: f.to_string(),
             })
@@ -280,6 +282,28 @@ fn status_lists_the_pending_releases_and_their_conflicts() {
             "approve     sudo qd config approve 0.1.3",
         ]
     );
+}
+
+#[test]
+fn an_exported_edit_is_listed_but_does_not_hold_the_approval() {
+    let mut r = release("0.1.5", "pending_approval", &[]);
+    r.conflicts.push(Conflict {
+        dataset: "loans".into(),
+        file: "Id.yaml".into(),
+        exported: true,
+    });
+    let o = Overview {
+        releases: vec![r],
+        compatibility: None,
+    };
+    let lines = pending_lines(&o);
+    assert_eq!(lines[0], "pending     0.1.5 (2 dataset(s), 0 conflict(s))");
+    assert!(
+        lines[1].starts_with("exported    0.1.5 loans/Id.yaml: exported from here"),
+        "{}",
+        lines[1]
+    );
+    assert_eq!(lines[2], "approve     sudo qd config approve 0.1.5");
 }
 
 #[test]

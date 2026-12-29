@@ -18,8 +18,8 @@ fn it_never_downgrades() {
     assert!(is_newer("1.10.0", "1.9.9"));
     assert!(!is_newer("1.2.0", "1.2.0"));
     assert!(
-        is_newer("1.2.0", "dev"),
-        "a development one takes the published one"
+        !is_newer("1.2.0", "dev"),
+        "an installed version that does not parse takes nothing"
     );
     assert!(!is_newer("dev", "1.2.0"));
 }

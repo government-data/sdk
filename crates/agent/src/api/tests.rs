@@ -319,6 +319,46 @@ fn a_menu_requiring_any_of_several_goes_only_to_a_core_that_reads_lists() {
 }
 
 #[test]
+fn words_and_a_landing_go_to_a_core_that_takes_them_and_the_defaults_to_one_that_does_not() {
+    let owned = BI
+        .replace(
+            "requires: 'bi:Author' }",
+            "requires: 'bi:Author', landing: { actions: ['bi:Author'], path: { en: /bi/own/, es: /bi/own/ } } }",
+        )
+        .replace(
+            "permissions:\n",
+            "permissions:\n  labels: { en: { owner: owner }, es: { owner: responsable } }\n",
+        )
+        .replace("{ en: Author, es: Autor }", "{ en: 'As {{owner}}', es: '{{Owner}}' }");
+    let owned = module_manifest::Manifest::parse(&owned).unwrap();
+    let base = ["menu-requires", "module-permissions"].map(String::from);
+    let older = InstalledModule::new("bi", "1.0.0", Some(&owned), &Features(base.clone().into()));
+    let body = serde_json::to_value(&older).unwrap();
+    assert!(body["menu"].get("landing").is_none(), "{body}");
+    assert!(body["permissions"].get("labels").is_none(), "{body}");
+    let said = &body["permissions"]["actions"][0]["description"];
+    assert_eq!(
+        (said["en"].as_str(), said["es"].as_str()),
+        (Some("As owner"), Some("Responsable"))
+    );
+    let mut all: Vec<String> = base.to_vec();
+    all.extend(["menu-landing", "module-labels"].map(String::from));
+    let newer = InstalledModule::new(
+        "bi",
+        "1.0.0",
+        Some(&owned),
+        &Features(all.into_iter().collect()),
+    );
+    let body = serde_json::to_value(&newer).unwrap();
+    assert_eq!(body["menu"]["landing"]["actions"], json!(["bi:Author"]));
+    assert_eq!(body["permissions"]["labels"]["es"]["owner"], "responsable");
+    assert_eq!(
+        body["permissions"]["actions"][0]["description"]["en"],
+        "As {{owner}}"
+    );
+}
+
+#[test]
 fn the_features_are_read_and_a_core_without_them_has_none() {
     let (base, _) = server(&[(
         "GET /updater/v1/version",
@@ -630,4 +670,37 @@ fn the_joined_machines_are_read_with_their_state() {
     );
     let (base, _) = server(&[]);
     assert!(api(&base).rollout().is_err(), "an older core");
+}
+
+#[test]
+fn the_rollouts_clocks_are_the_fresh_reports_of_machines_not_offline() {
+    let now = chrono::Utc::now();
+    let at = |mins: i64| (now - chrono::Duration::minutes(mins)).to_rfc3339();
+    let v = serde_json::json!({ "machines": [
+        { "name": "lake-1", "state": "current",
+          "clock": { "offset_ms": -70_250, "synchronized": false, "reported_at": at(1) } },
+        { "name": "trino-worker", "state": "current",
+          "clock": { "offset_ms": 4, "synchronized": null, "reported_at": at(0) } },
+        { "name": "lake-2", "state": "offline",
+          "clock": { "offset_ms": 0, "synchronized": true, "reported_at": at(1) } },
+        { "name": "old", "state": "current",
+          "clock": { "offset_ms": 0, "synchronized": true, "reported_at": at(9) } },
+        { "name": "legacy", "state": "legacy" }
+    ]});
+    let clocks = super::clocks_of(&v, now);
+    assert_eq!(
+        clocks,
+        [
+            crate::machine_clock::MachineClock {
+                name: "lake-1".into(),
+                offset_ms: -70_250,
+                synchronized: Some(false)
+            },
+            crate::machine_clock::MachineClock {
+                name: "trino-worker".into(),
+                offset_ms: 4,
+                synchronized: None
+            },
+        ]
+    );
 }

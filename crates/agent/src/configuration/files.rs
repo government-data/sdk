@@ -56,6 +56,11 @@ impl ConfigFiles {
             .join(format!("{version}-{sha256}.tar.gz"))
     }
 
+    /// Where a seed's folder for the config kit's container is made.
+    pub fn seed_dir(&self) -> PathBuf {
+        self.dir.join("seed")
+    }
+
     /// Where the release's files are unpacked.
     pub fn release_dir(&self, version: &str) -> PathBuf {
         self.dir.join("releases").join(version)

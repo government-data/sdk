@@ -19,6 +19,16 @@ floci_capabilities() { # MODULE_YAML KEY
     inside && /^ +- name: / { sub(/^ +- name: */, ""); gsub(/["'\'']/, ""); print }' "$1"
 }
 
+# The image `images MODULE --build` recorded for MODULE's NAME
+# ($DEV/images/MODULE), when this machine still has it: a build that Docker
+# answered from its cache keeps the creation time of an older image, so
+# "the newest by creation" may be another tag with that same time.
+floci_recorded() { # MODULE NAME
+  local ref
+  ref="$(sed -n "s/^$2=\(qd-dev\/.*\)$/\1/p" "$DEV/images/$1" 2>/dev/null | head -1)"
+  [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 && echo "$ref"
+}
+
 # The newest local image of REPOSITORY (by its creation), as REPOSITORY:TAG.
 floci_newest() {
   docker image ls --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' "$1" |
@@ -67,7 +77,7 @@ floci_module_section() {
       lake-admin) ref="local/$m/$name@$FLOCI_LOCAL_DIGEST"
         echo "$m/$name=$(floci_newest lake-rustfs-admin)" >>"$IMAGES" ;;
       *) ref="local/$m/$name@$FLOCI_LOCAL_DIGEST"
-        echo "$m/$name=$(floci_newest "qd-dev/$m-$name")" >>"$IMAGES" ;;
+        echo "$m/$name=$(floci_recorded "$m" "$name" || floci_newest "qd-dev/$m-$name")" >>"$IMAGES" ;;
     esac
     echo "$name = \"$ref\"" >>"$TOML"
   done

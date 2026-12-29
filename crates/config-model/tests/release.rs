@@ -50,6 +50,15 @@ fn the_seed_travels_but_is_no_part_of_the_catalog() {
     assert_eq!(release.sources(), without.sources());
     assert_eq!(release.dashboards(), without.dashboards());
     assert!(without.seed().is_empty());
+    let steps = release.seed_steps();
+    assert_eq!(
+        steps,
+        [config_model::SeedStep {
+            step: "0001-base".into(),
+            description: "tables".into(),
+        }]
+    );
+    assert!(without.seed_steps().is_empty());
 }
 
 #[test]
