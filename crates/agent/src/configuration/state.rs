@@ -26,6 +26,9 @@ pub enum ConfigPhase {
     Superseded,
     /// Its draft was discarded by a steward.
     Discarded,
+    /// Loaded in stages from Settings (core decision 0114): followed at
+    /// each round for its dashboards; it holds nothing.
+    Staged,
 }
 
 impl ConfigPhase {
@@ -33,7 +36,7 @@ impl ConfigPhase {
     pub fn open(self) -> bool {
         matches!(
             self,
-            Self::Received | Self::Submitted | Self::Approved | Self::Dashboards
+            Self::Received | Self::Submitted | Self::Approved | Self::Dashboards | Self::Staged
         )
     }
 
@@ -53,6 +56,7 @@ impl ConfigPhase {
             Self::Refused => "refused",
             Self::Superseded => "superseded",
             Self::Discarded => "discarded",
+            Self::Staged => "staged",
         }
     }
 }
@@ -93,6 +97,12 @@ pub struct Current {
     /// Whether the core was told what the dashboards' step did.
     #[serde(default)]
     pub reported: bool,
+    /// Sent to be loaded in stages (core decision 0114).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub staged: bool,
+    /// A staged release: the last dashboards' request taken on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboards_request: Option<String>,
 }
 
 /// The whole file.

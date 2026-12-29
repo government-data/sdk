@@ -65,6 +65,27 @@ pub struct Submission {
     /// expects.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layouts: Vec<LayoutsBody>,
+    /// Loaded in stages from Settings (core decision 0114): kept whole,
+    /// nothing written until a person loads a stage; left out when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub staged: bool,
+    /// Its seed's steps, for the page (left out when none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seed: Vec<SeedStepBody>,
+    /// How many dashboards' files it carries (left out when none).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dashboards: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A seed step of the release: its id (`0001-base`) and its description.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SeedStepBody {
+    pub step: String,
+    pub description: String,
 }
 
 /// A files source's formats of one series,
@@ -172,6 +193,9 @@ pub struct Listed {
     pub reason: Option<String>,
     #[serde(default)]
     pub conflicts: Vec<Conflict>,
+    /// A staged release: when a stage last asked for its dashboards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboards_requested_at: Option<String>,
 }
 
 /// `GET …/configuration`.

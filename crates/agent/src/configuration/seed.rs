@@ -141,7 +141,7 @@ pub fn applied(state: &ConfigState) -> Result<&Current, String> {
          from it",
     )?;
     match c.phase {
-        ConfigPhase::Done | ConfigPhase::Dashboards => Ok(c),
+        ConfigPhase::Done | ConfigPhase::Dashboards | ConfigPhase::Staged => Ok(c),
         ConfigPhase::Approved => Err(format!(
             "configuration {} waits for a steward's approval: seed once it is applied \
              (qd config status)",
@@ -358,6 +358,71 @@ pub fn run(
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Vec<String>, String> {
     let a = parse(rest)?;
+    let mut ask_secret = |prompt: &str| read_secret(prompt);
+    let first = secrets(&a, &mut ask_secret)?;
+    sow(paths, &a, &first, confirm, None)
+}
+
+/// A seed asked from Settings (core decision 0114): the passwords given
+/// (never written), every question answered yes; the kit's standard error
+/// kept, its last lines returned with the outcome (masked: the passwords
+/// and anything that looks like a credential).
+pub fn run_order(
+    paths: &crate::paths::Paths,
+    a: &SeedArgs,
+    passwords: &[(&str, &str)],
+) -> (Result<Vec<String>, String>, Vec<String>) {
+    let mut found = serde_json::Map::new();
+    for (k, v) in passwords {
+        if matches!(*k, "sql_password" | "reader_password") && !v.is_empty() {
+            found.insert((*k).to_string(), Value::String((*v).to_string()));
+        }
+    }
+    let mut need = vec!["sql_password"];
+    if !a.undo {
+        need.push("reader_password");
+    }
+    if let Some(k) = need.iter().find(|k| !found.contains_key(**k)) {
+        return (Err(format!("the seed needs {k}")), Vec::new());
+    }
+    let first = json!({ "secrets": found });
+    let mut said = Vec::new();
+    let mut yes = |_: &str| true;
+    let done = sow(paths, a, &first, &mut yes, Some(&mut said));
+    let secrets: Vec<&str> = passwords
+        .iter()
+        .map(|(_, v)| *v)
+        .filter(|v| !v.is_empty())
+        .collect();
+    (done, masked(&said, &secrets))
+}
+
+/// The kit's lines with `secrets` and credential-looking text masked, the
+/// last 200 at most, each cut at 400 characters.
+pub fn masked(lines: &[String], secrets: &[&str]) -> Vec<String> {
+    let start = lines.len().saturating_sub(200);
+    lines[start..]
+        .iter()
+        .map(|l| {
+            let mut l = l.clone();
+            for s in secrets {
+                l = l.replace(s, "[redacted]");
+            }
+            let l = crate::log_tail::redact(&l);
+            l.chars().take(400).collect()
+        })
+        .collect()
+}
+
+/// The kit run with its first line (`first`, the passwords) given; its
+/// standard error to this terminal, or into `said`.
+fn sow(
+    paths: &crate::paths::Paths,
+    a: &SeedArgs,
+    first: &Value,
+    confirm: &mut dyn FnMut(&str) -> bool,
+    said: Option<&mut Vec<String>>,
+) -> Result<Vec<String>, String> {
     let files = super::files::ConfigFiles::new(paths);
     let state = ConfigState::load(&files.state_file())?;
     let current = applied(&state)?.clone();
@@ -375,20 +440,35 @@ pub fn run(
         .ok_or("no installed module consumes the configuration's catalog")?
         .module;
     let image = crate::config_kit::image(&config)?;
-    let mut ask_secret = |prompt: &str| read_secret(prompt);
-    let first = secrets(&a, &mut ask_secret)?;
     ensure_image(paths, &config, &image)?;
     let (mounted, archive) = mount(&current, &bytes)?;
     tracing::info!(version = %current.version, server = %a.server, "config seed: started");
     let mut child = Command::new("docker")
         .args(docker_args(&mounted.0))
         .arg(&image)
-        .args(kit_args(&a, &archive))
+        .args(kit_args(a, &archive))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(if said.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
         .spawn()
         .map_err(|e| format!("docker run: {e}"))?;
+    let reader = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut lines = Vec::new();
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                lines.push(line);
+                if lines.len() > 400 {
+                    lines.drain(..200);
+                }
+            }
+            lines
+        })
+    });
     let mut to_kit = child.stdin.take().ok_or("the kit's input")?;
     let from_kit = child.stdout.take().ok_or("the kit's output")?;
     let mut line = first.to_string();
@@ -409,6 +489,9 @@ pub fn run(
         });
     drop(to_kit);
     let status = child.wait().map_err(|e| format!("docker run: {e}"))?;
+    if let (Some(said), Some(reader)) = (said, reader) {
+        *said = reader.join().unwrap_or_default();
+    }
     let Served { calls, refused } = served?;
     tracing::info!(version = %current.version, calls, refused, ok = status.success(),
                    "config seed: ended");
@@ -418,7 +501,7 @@ pub fn run(
             current.version
         ));
     }
-    Ok(vec![ended(&a, &current.version, calls)])
+    Ok(vec![ended(a, &current.version, calls)])
 }
 
 /// The last line: what the run did, by its options (a dry run changed

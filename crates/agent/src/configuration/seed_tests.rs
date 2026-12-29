@@ -20,6 +20,8 @@ fn current(phase: ConfigPhase) -> Current {
         main_commit: None,
         dashboards: None,
         reported: false,
+        staged: false,
+        dashboards_request: None,
     }
 }
 

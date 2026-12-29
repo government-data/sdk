@@ -127,6 +127,7 @@ pub fn run_apply(
         sha256: &sha256,
         operator: a.operator,
         dry_run: a.dry_run,
+        staged: false,
     };
     match apply(host, &request)? {
         Applied::Checked(answer) => lines.extend(checked(&answer)),
@@ -197,6 +198,16 @@ pub fn phase(c: &Current) -> Vec<String> {
             if let Some(main) = &c.main_commit {
                 out.push(format!("main        {main}"));
             }
+            if let Some(d) = &c.dashboards {
+                out.push(format!("dashboards  {}", dashboards(d)));
+            }
+        }
+        ConfigPhase::Staged => {
+            out.push(
+                "staged      loaded in stages from Settings → Entity configuration; what is \
+                 loaded and what is pending is listed there"
+                    .into(),
+            );
             if let Some(d) = &c.dashboards {
                 out.push(format!("dashboards  {}", dashboards(d)));
             }

@@ -11,6 +11,7 @@
 //! | `approved` | waits for the core: a steward approves the draft |
 //! | `dashboards` | the module providing `dashboards` imports them |
 //! | `done` | the core told what was imported |
+//! | `staged` | loaded in stages from Settings (core decision 0114): the dashboards imported whenever a stage asks |
 //!
 //! An apply is refused while the update engine is not idle; the engine
 //! waits while a release is `received`, `submitted` or `dashboards`, not
@@ -27,6 +28,7 @@ pub mod archive;
 pub mod cli;
 pub mod decide;
 pub mod files;
+pub mod orders;
 pub mod seed;
 pub mod seed_link;
 pub mod state;
@@ -68,6 +70,9 @@ pub struct Apply<'a> {
     pub sha256: &'a str,
     pub operator: &'a str,
     pub dry_run: bool,
+    /// Kept whole to be loaded in stages from Settings (core decision
+    /// 0114): nothing written until a person loads a stage.
+    pub staged: bool,
 }
 
 /// What an apply ended in.
@@ -127,6 +132,7 @@ pub fn apply(host: &dyn ConfigHost, request: &Apply<'_>) -> Result<Applied, Stri
         }
     }
     let mut submission = submission(&release, &got, request.operator)?;
+    submission.staged = request.staged;
     if request.dry_run {
         submission.dry_run = true;
         return host
@@ -149,6 +155,8 @@ pub fn apply(host: &dyn ConfigHost, request: &Apply<'_>) -> Result<Applied, Stri
         main_commit: None,
         dashboards: None,
         reported: false,
+        staged: request.staged,
+        dashboards_request: None,
     });
     host.save(&state)?;
     advance(host).map(|c| Applied::Phase(Box::new(c)))
@@ -212,6 +220,16 @@ fn submission(release: &Release, sha256: &str, operator: &str) -> Result<Submiss
                 },
             )
             .collect(),
+        staged: false,
+        seed: release
+            .seed_steps()
+            .into_iter()
+            .map(|s| crate::api::configuration::SeedStepBody {
+                step: s.step,
+                description: s.description,
+            })
+            .collect(),
+        dashboards: u32::try_from(release.dashboards().len()).unwrap_or(u32::MAX),
     })
 }
 
@@ -231,7 +249,9 @@ pub fn advance(host: &dyn ConfigHost) -> Result<Current, String> {
             ConfigPhase::Received => {
                 let bytes = host.kept(&c.version, &c.sha256)?;
                 let release = verify(&bytes, host)?;
-                let answer = host.submit(&submission(&release, &c.sha256, &c.operator)?)?;
+                let mut body = submission(&release, &c.sha256, &c.operator)?;
+                body.staged = c.staged;
+                let answer = host.submit(&body)?;
                 c.phase = ConfigPhase::Submitted;
                 follow(&mut c, &answer.state, answer.main_commit, answer.reason);
             }
@@ -250,6 +270,11 @@ pub fn advance(host: &dyn ConfigHost) -> Result<Current, String> {
                     save(host, &mut state, &c)?;
                     return Ok(c);
                 }
+            }
+            ConfigPhase::Staged => {
+                staged(host, &mut c)?;
+                save(host, &mut state, &c)?;
+                return Ok(c);
             }
             ConfigPhase::Dashboards if c.dashboards.is_none() => {
                 c.dashboards = Some(host.import_dashboards(&c.version)?);
@@ -280,11 +305,41 @@ fn follow(c: &mut Current, state: &str, main: Option<String>, reason: Option<Str
         "refused" => ConfigPhase::Refused,
         "superseded" => ConfigPhase::Superseded,
         "discarded" => ConfigPhase::Discarded,
+        "staged" => ConfigPhase::Staged,
         _ => c.phase,
     };
     if let Some(reason) = reason {
         c.detail = reason;
     }
+}
+
+/// A staged release's round: the dashboards imported (and the core told)
+/// when a stage asked since the last import; superseded or discarded
+/// ends it. It stays `staged` once every item is loaded (`applied` at the
+/// core): a stage undone may ask again.
+fn staged(host: &dyn ConfigHost, c: &mut Current) -> Result<(), String> {
+    let listed = host
+        .overview()?
+        .releases
+        .into_iter()
+        .find(|r| r.version == c.version && r.sha256 == c.sha256)
+        .ok_or_else(|| format!("the core does not know release {}", c.version))?;
+    if listed.dashboards_requested_at.is_some()
+        && listed.dashboards_requested_at != c.dashboards_request
+    {
+        let d = host.import_dashboards(&c.version)?;
+        host.report_dashboards(&c.version, &c.sha256, &d)?;
+        c.dashboards = Some(d);
+        c.reported = true;
+        c.dashboards_request = listed.dashboards_requested_at;
+    }
+    match listed.state.as_str() {
+        "applied" => c.main_commit = listed.main_commit.or(c.main_commit.take()),
+        "superseded" => c.phase = ConfigPhase::Superseded,
+        "discarded" => c.phase = ConfigPhase::Discarded,
+        _ => {}
+    }
+    Ok(())
 }
 
 fn save(host: &dyn ConfigHost, state: &mut ConfigState, c: &Current) -> Result<(), String> {
@@ -319,8 +374,10 @@ pub fn dashboards_after_add(
     let mut state = host.load().ok()?;
     let mut c = state.current.clone()?;
     match (&c.phase, &c.dashboards) {
-        (state::ConfigPhase::Done, Some(state::Dashboards::Imported { module, .. }))
-            if *module == m.name => {}
+        (
+            state::ConfigPhase::Done | state::ConfigPhase::Staged,
+            Some(state::Dashboards::Imported { module, .. }),
+        ) if *module == m.name => {}
         _ => return None,
     }
     let again = host

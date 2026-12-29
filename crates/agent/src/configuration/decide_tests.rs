@@ -42,6 +42,7 @@ fn release(version: &str, state: &str, conflicts: &[(&str, &str)]) -> Listed {
         datasets: vec!["loans".into(), "people".into()],
         main_commit: None,
         reason: None,
+        dashboards_requested_at: None,
         conflicts: conflicts
             .iter()
             .map(|(d, f)| Conflict {

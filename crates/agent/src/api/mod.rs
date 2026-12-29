@@ -34,6 +34,7 @@ use updater::state::State;
 
 use crate::host::{Api, Features, InstalledModule};
 
+pub mod config_orders;
 pub mod configuration;
 pub mod internal_files;
 pub mod modules;
