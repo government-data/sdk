@@ -73,6 +73,8 @@ pub(super) struct Fake {
     core: RefCell<BTreeMap<String, String>>,
     imported: Cell<u32>,
     reported: Cell<u32>,
+    /// A staged release's last dashboards' request, as the core lists it.
+    requested: RefCell<Option<String>>,
     /// The step that fails once, as a crash would stop it: `submit`,
     /// `overview`, `import`, `report`, `save`.
     crash: RefCell<Option<&'static str>>,
@@ -167,6 +169,7 @@ impl ConfigHost for Fake {
                     main_commit: (st == "applied").then(|| "c0ffee".into()),
                     reason: None,
                     conflicts: Vec::new(),
+                    dashboards_requested_at: self.requested.borrow().clone(),
                 }
             })
             .collect();
@@ -196,6 +199,7 @@ fn request<'a>(bytes: &'a [u8], sha: &'a str) -> Apply<'a> {
         sha256: sha,
         operator: "operator",
         dry_run: false,
+        staged: false,
     }
 }
 
@@ -388,6 +392,55 @@ fn a_release_being_applied_is_not_overtaken() {
 }
 
 #[test]
+fn a_staged_release_holds_nothing_and_imports_dashboards_when_a_stage_asks() {
+    let host = Fake::new();
+    *host.put_answer.borrow_mut() = "staged".into();
+    let bytes = archive("0.1.0", "dataset: people\n");
+    let sha = sha256_hex(&bytes);
+    let staged = Apply {
+        staged: true,
+        ..request(&bytes, &sha)
+    };
+    let Applied::Phase(c) = apply(&host, &staged).unwrap() else {
+        panic!("not a dry run")
+    };
+    assert_eq!(c.phase, ConfigPhase::Staged);
+    let s = &host.submitted.borrow()[0];
+    assert!(s.staged);
+    assert_eq!(s.dashboards, 1, "its dashboards counted for the page");
+    assert!(
+        !host.state.borrow().holds_engine(),
+        "a staged release holds nothing"
+    );
+    // A round with no request: nothing imported.
+    round(&host).unwrap();
+    assert_eq!(host.imported.get(), 0);
+    // A stage asks: imported once, the core told; the same request again
+    // imports nothing more.
+    *host.requested.borrow_mut() = Some("2026-12-28T10:00:00.000000Z".into());
+    round(&host).unwrap();
+    round(&host).unwrap();
+    assert_eq!((host.imported.get(), host.reported.get()), (1, 1));
+    // Every item loaded: still followed (an undone stage may ask again).
+    host.core
+        .borrow_mut()
+        .values_mut()
+        .for_each(|st| *st = "applied".into());
+    round(&host).unwrap();
+    assert_eq!(host.phase(), ConfigPhase::Staged);
+    *host.requested.borrow_mut() = Some("2026-12-28T11:00:00.000000Z".into());
+    round(&host).unwrap();
+    assert_eq!(host.imported.get(), 2);
+    // Superseded by a newer release: it ends.
+    host.core
+        .borrow_mut()
+        .values_mut()
+        .for_each(|st| *st = "superseded".into());
+    round(&host).unwrap();
+    assert_eq!(host.phase(), ConfigPhase::Superseded);
+}
+
+#[test]
 fn a_dry_run_asks_the_core_and_writes_nothing() {
     let host = Fake::new();
     let bytes = archive("0.1.0", "dataset: people\n");
@@ -438,6 +491,8 @@ fn a_dashboards_module_added_again_gets_the_last_release_s_dashboards_again() {
                 uuids: vec![],
             }),
             reported: true,
+            staged: false,
+            dashboards_request: None,
         }),
         received: BTreeMap::new(),
     };

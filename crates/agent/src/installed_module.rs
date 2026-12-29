@@ -55,6 +55,10 @@ impl Features {
     /// `permissions.labels` in `PUT /updater/v1/modules` (quality decision
     /// 0112): words in the permissions' texts.
     pub const MODULE_LABELS: &'static str = "module-labels";
+    /// `GET /updater/v1/config-orders/next` and `PUT …/{id}` (core
+    /// decision 0114): a configuration release or a seed asked from
+    /// Settings, taken by the agent.
+    pub const CONFIG_ORDERS: &'static str = "config-orders";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)

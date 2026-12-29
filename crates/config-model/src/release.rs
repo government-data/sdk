@@ -218,6 +218,39 @@ impl Release {
             .collect()
     }
 
+    /// Its seed's steps (`seed/steps/<step>.yaml`), sorted, each with its
+    /// `description` (empty when it has none or does not read): what
+    /// Settings shows before a seed (core decision 0114).
+    pub fn seed_steps(&self) -> Vec<SeedStep> {
+        #[derive(serde::Deserialize)]
+        struct Head {
+            #[serde(default)]
+            description: String,
+        }
+        let mut out: Vec<SeedStep> = self
+            .seed()
+            .into_iter()
+            .filter_map(|(p, body)| {
+                let name = p.strip_prefix("seed/steps/")?;
+                let step = name
+                    .strip_suffix(".yaml")
+                    .or_else(|| name.strip_suffix(".yml"))?;
+                if step.contains('/') {
+                    return None;
+                }
+                let description = serde_saphyr::from_str::<Head>(body)
+                    .map(|h| h.description.trim().to_string())
+                    .unwrap_or_default();
+                Some(SeedStep {
+                    step: step.to_string(),
+                    description,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.step.cmp(&b.step));
+        out
+    }
+
     /// The dashboards' files, by path under `dashboards/`.
     pub fn dashboards(&self) -> Vec<(&str, &str)> {
         self.files
@@ -225,6 +258,13 @@ impl Release {
             .filter_map(|(p, b)| Some((p.strip_prefix("dashboards/")?, b.as_str())))
             .collect()
     }
+}
+
+/// A seed step of a release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedStep {
+    pub step: String,
+    pub description: String,
 }
 
 /// The manifest's entries for `files` (path to bytes), sorted, after the

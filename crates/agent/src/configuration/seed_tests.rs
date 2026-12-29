@@ -20,6 +20,8 @@ fn current(phase: ConfigPhase) -> Current {
         main_commit: None,
         dashboards: None,
         reported: false,
+        staged: false,
+        dashboards_request: None,
     }
 }
 
@@ -174,7 +176,9 @@ fn the_mounted_folder_holds_the_archive_and_its_sums_and_goes() {
     let bytes = b"not really a tar.gz";
     let mut c = current(ConfigPhase::Done);
     c.sha256 = config_model::sha256_hex(bytes);
-    let (m, name) = mount(&c, bytes).unwrap();
+    let base = std::env::temp_dir().join(format!("qd-seed-mount-{}", std::process::id()));
+    let (m, name) = mount(&base.join("seed"), &c, bytes).unwrap();
+    assert!(m.0.starts_with(&base), "made under the agent's state");
     assert_eq!(name, "configuration-0.1.2.tar.gz");
     let sums = std::fs::read_to_string(m.0.join("SHA256SUMS")).unwrap();
     assert_eq!(config_model::sums::sum_for(&sums, &name).unwrap(), c.sha256);
@@ -182,6 +186,7 @@ fn the_mounted_folder_holds_the_archive_and_its_sums_and_goes() {
     let dir = m.0.clone();
     drop(m);
     assert!(!dir.exists());
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]

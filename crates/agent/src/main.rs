@@ -642,6 +642,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::sync_timezone(paths);
         agent::service::sync_lake_tiebreaker(paths);
         agent::service::configuration_round(paths);
+        agent::configuration::orders::round(paths);
         agent::offsite::round(paths);
         false
     };
