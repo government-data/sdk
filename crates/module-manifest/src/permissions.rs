@@ -75,6 +75,11 @@ pub struct Action {
     /// whole. Needs a core that takes it (1.4.0 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
+    /// The names it had before (renamed): a core that takes them rewrites
+    /// its custom policies naming one, so they keep allowing what they did.
+    /// Each with the module's prefix, not a name declared now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formerly: Vec<String>,
 }
 
 /// A resource kind: a lower-case letter, then lower-case letters, digits
@@ -93,6 +98,10 @@ pub struct Policy {
     pub name: String,
     pub description: InLanguages,
     pub actions: Vec<String>,
+    /// The names it had before (renamed): a core that takes them moves
+    /// whatever was attached to one onto this policy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formerly: Vec<String>,
 }
 
 fn invalid(why: String) -> ManifestError {
@@ -198,7 +207,45 @@ pub(crate) fn validate<'a>(
             declared.check(&policy.name, a)?;
         }
     }
+    let actions_before = p.actions.iter().map(|a| (a.name.as_str(), &a.formerly));
+    formerly(
+        module,
+        "permissions.actions",
+        &declared.actions,
+        actions_before,
+    )?;
+    let policies_before = p.policies.iter().map(|p| (p.name.as_str(), &p.formerly));
+    formerly(module, "permissions.policies", &policies, policies_before)?;
     Ok(declared)
+}
+
+/// `formerly`: each earlier name with the module's prefix, not a name
+/// declared now, given once across the actions (or the policies).
+fn formerly<'a>(
+    module: &str,
+    what: &str,
+    now: &BTreeSet<&str>,
+    entries: impl Iterator<Item = (&'a str, &'a Vec<String>)>,
+) -> Result<(), ManifestError> {
+    let mut seen = BTreeSet::new();
+    for (name, before) in entries {
+        for old in before {
+            if prefix(old) != Some(module) {
+                return Err(invalid(format!(
+                    "{what}: {name:?}: formerly {old:?} is not <module>:<Name> with the module's name"
+                )));
+            }
+            if now.contains(old.as_str()) {
+                return Err(invalid(format!(
+                    "{what}: {name:?}: formerly {old:?} is a name declared now"
+                )));
+            }
+            if !seen.insert(old.as_str()) {
+                return Err(invalid(format!("{what}: formerly {old:?} appears twice")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A name with the module's prefix and its description.
