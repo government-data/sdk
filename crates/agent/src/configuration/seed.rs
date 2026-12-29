@@ -294,7 +294,10 @@ impl SeedCalls for ModuleCalls<'_> {
 }
 
 /// A folder of the archive and its `SHA256SUMS` for the container, removed
-/// when dropped.
+/// when dropped. It is made under the agent's own state (`base`), not the
+/// temporary folder: the agent's service has a private `/tmp`
+/// (`PrivateTmp=yes`), which the Docker daemon, outside it, would mount as
+/// an empty folder.
 struct Mounted(PathBuf);
 
 impl Drop for Mounted {
@@ -303,9 +306,10 @@ impl Drop for Mounted {
     }
 }
 
-fn mount(c: &Current, bytes: &[u8]) -> Result<(Mounted, String), String> {
+fn mount(base: &Path, c: &Current, bytes: &[u8]) -> Result<(Mounted, String), String> {
     let name = format!("configuration-{}.tar.gz", c.version);
-    let dir = std::env::temp_dir().join(format!(
+    std::fs::create_dir_all(base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let dir = base.join(format!(
         "qd-config-seed-{}-{}",
         std::process::id(),
         &c.sha256[..12.min(c.sha256.len())]
@@ -441,7 +445,7 @@ fn sow(
         .module;
     let image = crate::config_kit::image(&config)?;
     ensure_image(paths, &config, &image)?;
-    let (mounted, archive) = mount(&current, &bytes)?;
+    let (mounted, archive) = mount(&files.seed_dir(), &current, &bytes)?;
     tracing::info!(version = %current.version, server = %a.server, "config seed: started");
     let mut child = Command::new("docker")
         .args(docker_args(&mounted.0))
